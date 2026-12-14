@@ -1,0 +1,1064 @@
+// Omybuds Business Manager – MySQL/MariaDB schema
+// Source-of-truth rules are documented in documentation/database-schema.md.
+// WooCommerce IDs are stored as external identifiers (wc_*_id) and never re-used as primary keys.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ───────────────────────── Users & permissions ─────────────────────────
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+model User {
+  id                 Int         @id @default(autoincrement())
+  email              String      @unique @db.VarChar(191)
+  displayName        String      @map("display_name") @db.VarChar(120)
+  phone              String?     @db.VarChar(40)
+  passwordHash       String      @map("password_hash") @db.VarChar(255)
+  status             UserStatus  @default(ACTIVE)
+  mustChangePassword Boolean     @default(false) @map("must_change_password")
+  failedLoginCount   Int         @default(0) @map("failed_login_count")
+  lockedUntil        DateTime?   @map("locked_until")
+  lastLoginAt        DateTime?   @map("last_login_at")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+
+  roles              UserRole[]
+  sessions           UserSession[]
+  driver             Driver?
+  auditLogs          AuditLog[]
+  deviceTokens       DeviceToken[]
+  notificationPrefs  NotificationPreference[]
+
+  @@map("users")
+}
+
+model Role {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique @db.VarChar(40) // ADMINISTRATOR, MANAGER, WAREHOUSE, DRIVER
+  name        String           @db.VarChar(80)
+  description String?          @db.VarChar(255)
+  isSystem    Boolean          @default(false) @map("is_system")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique @db.VarChar(80) // e.g. orders.read, inventory.adjust
+  description String?          @db.VarChar(255)
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       Int        @map("role_id")
+  permissionId Int        @map("permission_id")
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    Int      @map("user_id")
+  roleId    Int      @map("role_id")
+  grantedBy Int?     @map("granted_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+/// One row per refresh-token family member. Rotation: each refresh creates a new row
+/// and marks the previous one as used; re-use of a used token revokes the whole family.
+model UserSession {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  familyId         String    @map("family_id") @db.Char(36)
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.Char(64)
+  deviceName       String?   @map("device_name") @db.VarChar(120)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  userAgent        String?   @map("user_agent") @db.VarChar(255)
+  expiresAt        DateTime  @map("expires_at")
+  usedAt           DateTime? @map("used_at")
+  revokedAt        DateTime? @map("revoked_at")
+  revokedReason    String?   @map("revoked_reason") @db.VarChar(60)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("user_sessions")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  actorUserId Int?     @map("actor_user_id")
+  action      String   @db.VarChar(80) // e.g. order.status.update
+  entityType  String   @map("entity_type") @db.VarChar(60)
+  entityId    String?  @map("entity_id") @db.VarChar(64)
+  before      Json?
+  after       Json?
+  ipAddress   String?  @map("ip_address") @db.VarChar(64)
+  requestId   String?  @map("request_id") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorUserId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Generic idempotency store for mutating API calls and offline-queued operations.
+model IdempotencyKey {
+  key          String   @id @db.VarChar(80)
+  userId       Int?     @map("user_id")
+  scope        String   @db.VarChar(60)
+  requestHash  String   @map("request_hash") @db.Char(64)
+  responseCode Int?     @map("response_code")
+  responseBody Json?    @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+  expiresAt    DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+// ───────────────────────── Drivers ─────────────────────────
+
+enum EmploymentStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  TERMINATED
+}
+
+model Driver {
+  id               Int                     @id @default(autoincrement())
+  userId           Int?                    @unique @map("user_id")
+  name             String                  @db.VarChar(120)
+  phone            String?                 @db.VarChar(40)
+  email            String?                 @db.VarChar(191)
+  employmentStatus EmploymentStatus        @default(ACTIVE) @map("employment_status")
+  createdAt        DateTime                @default(now()) @map("created_at")
+  updatedAt        DateTime                @updatedAt @map("updated_at")
+  user             User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  profile          DriverProfile?
+  vehicles         DriverVehicle[]
+  availability     DriverAvailability[]
+  assignments      DriverAssignment[]
+  history          DriverDeliveryHistory[]
+  compensation     DriverCompensation[]
+  payments         DriverPayment[]
+  deliveryJobs     DeliveryJob[]
+
+  @@index([employmentStatus])
+  @@map("drivers")
+}
+
+model DriverProfile {
+  driverId      Int      @id @map("driver_id")
+  photoPath     String?  @map("photo_path") @db.VarChar(255)
+  assignedArea  String?  @map("assigned_area") @db.VarChar(120)
+  licenseExpiry DateTime? @map("license_expiry") @db.Date
+  notes         String?  @db.Text
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  driver        Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@map("driver_profiles")
+}
+
+model DriverVehicle {
+  id          Int      @id @default(autoincrement())
+  driverId    Int      @map("driver_id")
+  description String   @db.VarChar(120)
+  plate       String?  @db.VarChar(20)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  driver      Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@map("driver_vehicles")
+}
+
+model DriverAvailability {
+  id        Int      @id @default(autoincrement())
+  driverId  Int      @map("driver_id")
+  startsAt  DateTime @map("starts_at")
+  endsAt    DateTime @map("ends_at")
+  note      String?  @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at")
+  driver    Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, startsAt])
+  @@map("driver_availability")
+}
+
+model DriverAssignment {
+  id            Int         @id @default(autoincrement())
+  driverId      Int         @map("driver_id")
+  deliveryJobId Int         @map("delivery_job_id")
+  assignedBy    Int?        @map("assigned_by")
+  assignedAt    DateTime    @default(now()) @map("assigned_at")
+  unassignedAt  DateTime?   @map("unassigned_at")
+  reason        String?     @db.VarChar(255)
+  driver        Driver      @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  deliveryJob   DeliveryJob @relation(fields: [deliveryJobId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, unassignedAt])
+  @@index([deliveryJobId])
+  @@map("driver_assignments")
+}
+
+model DriverDeliveryHistory {
+  id            Int            @id @default(autoincrement())
+  driverId      Int            @map("driver_id")
+  deliveryJobId Int            @map("delivery_job_id")
+  outcome       DeliveryStatus
+  completedAt   DateTime       @map("completed_at")
+  durationMin   Int?           @map("duration_min")
+  driver        Driver         @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([driverId, deliveryJobId])
+  @@index([driverId, completedAt])
+  @@map("driver_delivery_history")
+}
+
+enum CompensationType {
+  PER_DELIVERY
+  HOURLY
+  FLAT
+  BONUS
+  DEDUCTION
+}
+
+model DriverCompensation {
+  id            Int              @id @default(autoincrement())
+  driverId      Int              @map("driver_id")
+  type          CompensationType
+  amount        Decimal          @db.Decimal(12, 2)
+  currency      String           @default("CAD") @db.Char(3)
+  deliveryJobId Int?             @map("delivery_job_id")
+  periodDate    DateTime         @map("period_date") @db.Date
+  note          String?          @db.VarChar(255)
+  driverPaymentId Int?           @map("driver_payment_id")
+  createdBy     Int?             @map("created_by")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  driver        Driver           @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  driverPayment DriverPayment?   @relation(fields: [driverPaymentId], references: [id], onDelete: SetNull)
+
+  @@unique([driverId, deliveryJobId, type])
+  @@index([driverId, periodDate])
+  @@map("driver_compensation")
+}
+
+// ───────────────────────── Orders (cache of WooCommerce) ─────────────────────────
+
+model OrderCache {
+  id               Int       @id @default(autoincrement())
+  wcOrderId        Int       @unique @map("wc_order_id")
+  wcOrderNumber    String    @map("wc_order_number") @db.VarChar(40)
+  wcCustomerId     Int?      @map("wc_customer_id")
+  customerRefId    Int?      @map("customer_ref_id")
+  status           String    @db.VarChar(40) // WooCommerce status slug (owned by WooCommerce)
+  currency         String    @db.Char(3)
+  pricesIncludeTax Boolean   @map("prices_include_tax")
+  subtotal         Decimal   @db.Decimal(12, 2) // sum of line subtotals before discounts
+  discountTotal    Decimal   @map("discount_total") @db.Decimal(12, 2)
+  shippingTotal    Decimal   @map("shipping_total") @db.Decimal(12, 2)
+  feeTotal         Decimal   @map("fee_total") @db.Decimal(12, 2)
+  taxTotal         Decimal   @map("tax_total") @db.Decimal(12, 2)
+  refundTotal      Decimal   @default(0) @map("refund_total") @db.Decimal(12, 2)
+  total            Decimal   @db.Decimal(12, 2)
+  paymentMethod    String?   @map("payment_method") @db.VarChar(60)
+  paymentMethodTitle String? @map("payment_method_title") @db.VarChar(120)
+  datePaid         DateTime? @map("date_paid")
+  dateCreated      DateTime  @map("date_created")
+  dateModified     DateTime  @map("date_modified")
+  dateCompleted    DateTime? @map("date_completed")
+  // Minimal PII needed for delivery; full record stays in WooCommerce.
+  customerName     String?   @map("customer_name") @db.VarChar(160)
+  customerPhone    String?   @map("customer_phone") @db.VarChar(40)
+  customerEmail    String?   @map("customer_email") @db.VarChar(191)
+  deliveryAddress  Json?     @map("delivery_address")
+  customerNote     String?   @map("customer_note") @db.Text
+  shippingMethod   String?   @map("shipping_method") @db.VarChar(120)
+  couponCodes      Json?     @map("coupon_codes")
+  rawHash          String    @map("raw_hash") @db.Char(64) // hash of last applied payload (change detection)
+  syncedAt         DateTime  @default(now()) @map("synced_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  items            OrderItemCache[]
+  statusHistory    OrderStatusHistory[]
+  notes            OrderNote[]
+  deliveryJob      DeliveryJob?
+  profitSnapshot   OrderProfitSnapshot?
+  paymentRecon     PaymentReconciliation?
+  customerRef      CustomerReferenceRecord? @relation(fields: [customerRefId], references: [id], onDelete: SetNull)
+
+  @@index([status, dateCreated])
+  @@index([dateCreated])
+  @@index([wcCustomerId])
+  @@index([dateModified])
+  @@map("orders_cache")
+}
+
+model OrderItemCache {
+  id                 Int        @id @default(autoincrement())
+  orderId            Int        @map("order_id")
+  wcLineItemId       Int        @unique @map("wc_line_item_id")
+  wcProductId        Int        @map("wc_product_id")
+  wcVariationId      Int        @default(0) @map("wc_variation_id")
+  name               String     @db.VarChar(255)
+  quantity           Int
+  subtotal           Decimal    @db.Decimal(12, 2) // before discounts
+  total              Decimal    @db.Decimal(12, 2) // after discounts, excl. tax
+  totalTax           Decimal    @map("total_tax") @db.Decimal(12, 2)
+  /// Mix-and-match: container line has isBundleContainer=true; child lines reference it.
+  isBundleContainer  Boolean    @default(false) @map("is_bundle_container")
+  parentLineItemId   Int?       @map("parent_line_item_id")
+  attributes         Json?
+  order              OrderCache @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([wcProductId, wcVariationId])
+  @@map("order_items_cache")
+}
+
+enum StatusSource {
+  WOOCOMMERCE
+  BUSINESS_MANAGER
+}
+
+model OrderStatusHistory {
+  id         Int          @id @default(autoincrement())
+  orderId    Int          @map("order_id")
+  fromStatus String?      @map("from_status") @db.VarChar(40)
+  toStatus   String       @map("to_status") @db.VarChar(40)
+  source     StatusSource
+  actorUserId Int?        @map("actor_user_id")
+  changedAt  DateTime     @default(now()) @map("changed_at")
+  order      OrderCache   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, changedAt])
+  @@map("order_status_history")
+}
+
+model OrderNote {
+  id           Int        @id @default(autoincrement())
+  orderId      Int        @map("order_id")
+  authorUserId Int?       @map("author_user_id")
+  body         String     @db.Text
+  isInternal   Boolean    @default(true) @map("is_internal") // internal notes never leave Business Manager
+  wcNoteId     Int?       @unique @map("wc_note_id") // set when pushed to WooCommerce as private note
+  createdAt    DateTime   @default(now()) @map("created_at")
+  order        OrderCache @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_notes")
+}
+
+enum DeliveryStatus {
+  READY
+  ASSIGNED
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RETURNED
+  CANCELLED
+}
+
+model DeliveryJob {
+  id              Int              @id @default(autoincrement())
+  orderId         Int              @unique @map("order_id")
+  status          DeliveryStatus   @default(READY)
+  driverId        Int?             @map("driver_id")
+  scheduledFor    DateTime?        @map("scheduled_for")
+  instructions    String?          @db.Text
+  idVerified      Boolean          @default(false) @map("id_verified") // 19+ ID check done at handover
+  proofPhotoPath  String?          @map("proof_photo_path") @db.VarChar(255)
+  failureReason   String?          @map("failure_reason") @db.VarChar(255)
+  deliveredAt     DateTime?        @map("delivered_at")
+  version         Int              @default(0) // optimistic locking
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  order           OrderCache       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  driver          Driver?          @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  events          DeliveryEvent[]
+  assignments     DriverAssignment[]
+  locations       DeliveryLocation[]
+
+  @@index([driverId, status])
+  @@index([status])
+  @@map("delivery_jobs")
+}
+
+model DeliveryEvent {
+  id            Int            @id @default(autoincrement())
+  deliveryJobId Int            @map("delivery_job_id")
+  fromStatus    DeliveryStatus? @map("from_status")
+  toStatus      DeliveryStatus @map("to_status")
+  actorUserId   Int?           @map("actor_user_id")
+  note          String?        @db.VarChar(500)
+  operationId   String?        @unique @map("operation_id") @db.VarChar(80) // offline queue idempotency
+  occurredAt    DateTime       @map("occurred_at") // device time of the action
+  recordedAt    DateTime       @default(now()) @map("recorded_at")
+  deliveryJob   DeliveryJob    @relation(fields: [deliveryJobId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryJobId, occurredAt])
+  @@map("delivery_events")
+}
+
+/// Optional GPS breadcrumbs, only during active deliveries; purged by retention job.
+model DeliveryLocation {
+  id            Int         @id @default(autoincrement())
+  deliveryJobId Int         @map("delivery_job_id")
+  driverId      Int         @map("driver_id")
+  lat           Decimal     @db.Decimal(9, 6)
+  lng           Decimal     @db.Decimal(9, 6)
+  accuracyM     Int?        @map("accuracy_m")
+  recordedAt    DateTime    @map("recorded_at")
+  deliveryJob   DeliveryJob @relation(fields: [deliveryJobId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryJobId, recordedAt])
+  @@index([recordedAt])
+  @@map("delivery_locations")
+}
+
+// ───────────────────────── Customers (reference only) ─────────────────────────
+
+model CustomerReferenceRecord {
+  id             Int       @id @default(autoincrement())
+  wcCustomerId   Int?      @unique @map("wc_customer_id") // null for guest checkouts
+  emailHash      String    @unique @map("email_hash") @db.Char(64) // sha256(lower(email)) to group guest orders
+  displayName    String?   @map("display_name") @db.VarChar(160)
+  firstOrderAt   DateTime? @map("first_order_at")
+  lastOrderAt    DateTime? @map("last_order_at")
+  orderCount     Int       @default(0) @map("order_count")
+  totalSpent     Decimal   @default(0) @map("total_spent") @db.Decimal(12, 2)
+  syncedAt       DateTime  @default(now()) @map("synced_at")
+  orders         OrderCache[]
+  notes          CustomerNote[]
+  segments       CustomerSegmentMember[]
+
+  @@index([lastOrderAt])
+  @@map("customer_reference_records")
+}
+
+model CustomerNote {
+  id           Int                     @id @default(autoincrement())
+  customerId   Int                     @map("customer_id")
+  authorUserId Int?                    @map("author_user_id")
+  body         String                  @db.Text
+  createdAt    DateTime                @default(now()) @map("created_at")
+  customer     CustomerReferenceRecord @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("customer_notes")
+}
+
+model CustomerSegment {
+  id          Int                     @id @default(autoincrement())
+  code        String                  @unique @db.VarChar(40) // NEW, RETURNING, INACTIVE_90D, VIP
+  name        String                  @db.VarChar(80)
+  rule        Json?
+  members     CustomerSegmentMember[]
+
+  @@map("customer_segments")
+}
+
+model CustomerSegmentMember {
+  segmentId  Int                     @map("segment_id")
+  customerId Int                     @map("customer_id")
+  computedAt DateTime                @default(now()) @map("computed_at")
+  segment    CustomerSegment         @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  customer   CustomerReferenceRecord @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@id([segmentId, customerId])
+  @@map("customer_segment_members")
+}
+
+// ───────────────────────── Products & inventory ─────────────────────────
+
+model ProductCache {
+  id            Int                     @id @default(autoincrement())
+  wcProductId   Int                     @unique @map("wc_product_id")
+  name          String                  @db.VarChar(255)
+  slug          String                  @db.VarChar(200)
+  type          String                  @db.VarChar(40) // simple, variable, mix-and-match
+  status        String                  @db.VarChar(20)
+  sku           String?                 @db.VarChar(100)
+  price         Decimal?                @db.Decimal(12, 2)
+  regularPrice  Decimal?                @map("regular_price") @db.Decimal(12, 2)
+  manageStock   Boolean                 @map("manage_stock")
+  stockQuantity Int?                    @map("stock_quantity")
+  stockStatus   String                  @map("stock_status") @db.VarChar(20)
+  imageUrl      String?                 @map("image_url") @db.VarChar(500)
+  categories    Json?
+  dateModified  DateTime                @map("date_modified")
+  syncedAt      DateTime                @default(now()) @map("synced_at")
+  variations    ProductVariationCache[]
+
+  @@index([status])
+  @@map("products_cache")
+}
+
+model ProductVariationCache {
+  id            Int          @id @default(autoincrement())
+  wcVariationId Int          @unique @map("wc_variation_id")
+  wcProductId   Int          @map("wc_product_id")
+  productId     Int          @map("product_id")
+  sku           String?      @db.VarChar(100)
+  attributes    Json
+  label         String       @db.VarChar(255)
+  price         Decimal?     @db.Decimal(12, 2)
+  regularPrice  Decimal?     @map("regular_price") @db.Decimal(12, 2)
+  manageStock   Boolean      @map("manage_stock")
+  stockQuantity Int?         @map("stock_quantity")
+  stockStatus   String       @map("stock_status") @db.VarChar(20)
+  dateModified  DateTime     @map("date_modified")
+  syncedAt      DateTime     @default(now()) @map("synced_at")
+  product       ProductCache @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([wcProductId])
+  @@map("product_variations_cache")
+}
+
+/// Append-only. Applicable cost = latest row with effectiveFrom <= order date.
+model ProductCostHistory {
+  id            Int       @id @default(autoincrement())
+  wcProductId   Int       @map("wc_product_id")
+  wcVariationId Int       @default(0) @map("wc_variation_id")
+  unitCost      Decimal   @map("unit_cost") @db.Decimal(12, 4)
+  currency      String    @default("CAD") @db.Char(3)
+  effectiveFrom DateTime  @map("effective_from")
+  supplierId    Int?      @map("supplier_id")
+  note          String?   @db.VarChar(255)
+  createdBy     Int?      @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  supplier      Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@index([wcProductId, wcVariationId, effectiveFrom])
+  @@map("product_cost_history")
+}
+
+model InventoryItem {
+  id               Int                 @id @default(autoincrement())
+  wcProductId      Int                 @map("wc_product_id")
+  wcVariationId    Int                 @default(0) @map("wc_variation_id")
+  internalSku      String?             @unique @map("internal_sku") @db.VarChar(100)
+  label            String              @db.VarChar(255)
+  /// Operational on-hand quantity from the movement ledger (sum of movements).
+  onHand           Int                 @default(0) @map("on_hand")
+  lowStockThreshold Int                @default(2) @map("low_stock_threshold")
+  isTracked        Boolean             @default(true) @map("is_tracked")
+  version          Int                 @default(0)
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+  movements        InventoryMovement[]
+
+  @@unique([wcProductId, wcVariationId])
+  @@map("inventory_items")
+}
+
+enum MovementType {
+  OPENING_BALANCE
+  PURCHASE_RECEIPT
+  SALE
+  SALE_REVERSAL
+  ADJUSTMENT
+  DAMAGE
+  CUSTOMER_RETURN
+  RECONCILIATION
+}
+
+/// Append-only stock ledger. `reference` + `type` is unique to prevent double counting
+/// (e.g. one SALE per order line, one PURCHASE_RECEIPT per PO line receipt).
+model InventoryMovement {
+  id              Int           @id @default(autoincrement())
+  inventoryItemId Int           @map("inventory_item_id")
+  type            MovementType
+  quantityDelta   Int           @map("quantity_delta")
+  balanceAfter    Int           @map("balance_after")
+  reference       String        @db.VarChar(120) // e.g. wc_line:12345, po_item:7:receipt:1, adj:uuid
+  unitCost        Decimal?      @map("unit_cost") @db.Decimal(12, 4)
+  actorUserId     Int?          @map("actor_user_id")
+  note            String?       @db.VarChar(255)
+  createdAt       DateTime      @default(now()) @map("created_at")
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+
+  @@unique([type, reference])
+  @@index([inventoryItemId, createdAt])
+  @@map("inventory_movements")
+}
+
+enum AdjustmentStatus {
+  PENDING
+  APPLIED
+  REJECTED
+  FAILED
+}
+
+model StockAdjustment {
+  id               Int              @id @default(autoincrement())
+  idempotencyKey   String           @unique @map("idempotency_key") @db.VarChar(80)
+  wcProductId      Int              @map("wc_product_id")
+  wcVariationId    Int              @default(0) @map("wc_variation_id")
+  quantityDelta    Int              @map("quantity_delta")
+  reason           String           @db.VarChar(40) // COUNT_CORRECTION, DAMAGE, RETURN, OTHER
+  note             String?          @db.VarChar(255)
+  status           AdjustmentStatus @default(PENDING)
+  pushToWoo        Boolean          @default(false) @map("push_to_woo")
+  wooVerifiedValue String?          @map("woo_verified_value") @db.VarChar(40)
+  requestedBy      Int              @map("requested_by")
+  approvedBy       Int?             @map("approved_by")
+  error            String?          @db.VarChar(500)
+  createdAt        DateTime         @default(now()) @map("created_at")
+  appliedAt        DateTime?        @map("applied_at")
+
+  @@index([wcProductId, wcVariationId])
+  @@map("stock_adjustments")
+}
+
+model StockReconciliationLog {
+  id            Int      @id @default(autoincrement())
+  wcProductId   Int      @map("wc_product_id")
+  wcVariationId Int      @default(0) @map("wc_variation_id")
+  ledgerOnHand  Int      @map("ledger_on_hand")
+  wooStockStatus String  @map("woo_stock_status") @db.VarChar(20)
+  wooQuantity   Int?     @map("woo_quantity")
+  mismatch      Boolean
+  resolution    String?  @db.VarChar(255)
+  runId         String   @map("run_id") @db.Char(36)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([runId])
+  @@index([mismatch, createdAt])
+  @@map("stock_reconciliation_logs")
+}
+
+// ───────────────────────── Financials ─────────────────────────
+
+enum TransactionDirection {
+  INFLOW
+  OUTFLOW
+}
+
+model FinancialTransaction {
+  id          Int                  @id @default(autoincrement())
+  direction   TransactionDirection
+  category    String               @db.VarChar(60) // ORDER_PAYMENT, REFUND, EXPENSE, SUPPLIER_PAYMENT, DRIVER_PAYMENT
+  amount      Decimal              @db.Decimal(12, 2)
+  currency    String               @default("CAD") @db.Char(3)
+  occurredAt  DateTime             @map("occurred_at")
+  reference   String               @unique @db.VarChar(120)
+  description String?              @db.VarChar(255)
+  createdBy   Int?                 @map("created_by")
+  createdAt   DateTime             @default(now()) @map("created_at")
+
+  @@index([occurredAt])
+  @@map("financial_transactions")
+}
+
+model ExpenseCategory {
+  id        Int       @id @default(autoincrement())
+  code      String    @unique @db.VarChar(40) // PRODUCT_COST, DRIVER, FUEL, PACKAGING, ADVERTISING, MARKETING, HOSTING, SOFTWARE, STAFF, OTHER
+  name      String    @db.VarChar(80)
+  isOperating Boolean @default(true) @map("is_operating")
+  isActive  Boolean   @default(true) @map("is_active")
+  expenses  Expense[]
+
+  @@map("expense_categories")
+}
+
+model Expense {
+  id              Int             @id @default(autoincrement())
+  amount          Decimal         @db.Decimal(12, 2)
+  currency        String          @default("CAD") @db.Char(3)
+  expenseDate     DateTime        @map("expense_date") @db.Date
+  categoryId      Int             @map("category_id")
+  description     String          @db.VarChar(255)
+  paymentMethod   String          @map("payment_method") @db.VarChar(40)
+  receiptPath     String?         @map("receipt_path") @db.VarChar(255)
+  supplierId      Int?            @map("supplier_id")
+  createdBy       Int             @map("created_by")
+  recurringRule   String?         @map("recurring_rule") @db.VarChar(40) // MONTHLY, WEEKLY, null
+  recurringParentId Int?          @map("recurring_parent_id")
+  voidedAt        DateTime?       @map("voided_at")
+  voidReason      String?         @map("void_reason") @db.VarChar(255)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+  category        ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  supplier        Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@index([expenseDate])
+  @@index([categoryId, expenseDate])
+  @@map("expenses")
+}
+
+model DriverPayment {
+  id          Int                  @id @default(autoincrement())
+  driverId    Int                  @map("driver_id")
+  amount      Decimal              @db.Decimal(12, 2)
+  currency    String               @default("CAD") @db.Char(3)
+  periodStart DateTime             @map("period_start") @db.Date
+  periodEnd   DateTime             @map("period_end") @db.Date
+  paidAt      DateTime             @map("paid_at")
+  method      String               @db.VarChar(40)
+  createdBy   Int                  @map("created_by")
+  createdAt   DateTime             @default(now()) @map("created_at")
+  driver      Driver               @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  lines       DriverCompensation[]
+
+  @@index([driverId, paidAt])
+  @@map("driver_payments")
+}
+
+/// Landed cost captured when stock is received (per PO line); feeds product_cost_history.
+model PurchaseCost {
+  id                  Int               @id @default(autoincrement())
+  purchaseOrderItemId Int               @unique @map("purchase_order_item_id")
+  unitCost            Decimal           @map("unit_cost") @db.Decimal(12, 4)
+  freightAllocated    Decimal           @default(0) @map("freight_allocated") @db.Decimal(12, 4)
+  createdAt           DateTime          @default(now()) @map("created_at")
+  purchaseOrderItem   PurchaseOrderItem @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_costs")
+}
+
+/// Frozen at order completion; never recomputed retroactively unless explicitly re-snapshotted (audited).
+model OrderProfitSnapshot {
+  id                 Int        @id @default(autoincrement())
+  orderId            Int        @unique @map("order_id")
+  netProductRevenue  Decimal    @map("net_product_revenue") @db.Decimal(12, 2)
+  shippingRevenue    Decimal    @map("shipping_revenue") @db.Decimal(12, 2)
+  taxCollected       Decimal    @map("tax_collected") @db.Decimal(12, 2)
+  refunds            Decimal    @db.Decimal(12, 2)
+  cogs               Decimal    @db.Decimal(12, 2)
+  grossProfit        Decimal    @map("gross_profit") @db.Decimal(12, 2)
+  missingCostLines   Int        @default(0) @map("missing_cost_lines")
+  costBasis          Json       @map("cost_basis") // per line: cost row id + unit cost used
+  method             String     @db.VarChar(40) // e.g. v1-line-total-excl-tax
+  snapshotAt         DateTime   @default(now()) @map("snapshot_at")
+  order              OrderCache @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([snapshotAt])
+  @@map("order_profit_snapshots")
+}
+
+enum PaymentReconStatus {
+  UNPAID
+  RECEIVED
+  PARTIAL
+  DISPUTED
+  WRITTEN_OFF
+}
+
+model PaymentReconciliation {
+  id             Int                @id @default(autoincrement())
+  orderId        Int                @unique @map("order_id")
+  expectedAmount Decimal            @map("expected_amount") @db.Decimal(12, 2)
+  receivedAmount Decimal            @default(0) @map("received_amount") @db.Decimal(12, 2)
+  method         String?            @db.VarChar(60)
+  status         PaymentReconStatus @default(UNPAID)
+  receivedAt     DateTime?          @map("received_at")
+  confirmedBy    Int?               @map("confirmed_by")
+  note           String?            @db.VarChar(255)
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+  order          OrderCache         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("payment_reconciliation")
+}
+
+model FinancialPeriod {
+  id        Int       @id @default(autoincrement())
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime  @map("end_date") @db.Date
+  label     String    @db.VarChar(40)
+  closedAt  DateTime? @map("closed_at")
+  closedBy  Int?      @map("closed_by")
+
+  @@unique([startDate, endDate])
+  @@map("financial_periods")
+}
+
+// ───────────────────────── Suppliers ─────────────────────────
+
+model Supplier {
+  id           Int                  @id @default(autoincrement())
+  name         String               @db.VarChar(160)
+  contactName  String?              @map("contact_name") @db.VarChar(120)
+  phone        String?              @db.VarChar(40)
+  email        String?              @db.VarChar(191)
+  address      String?              @db.VarChar(255)
+  licenseNumber String?             @map("license_number") @db.VarChar(80)
+  notes        String?              @db.Text
+  isActive     Boolean              @default(true) @map("is_active")
+  createdAt    DateTime             @default(now()) @map("created_at")
+  purchaseOrders PurchaseOrder[]
+  payments     SupplierPayment[]
+  expenses     Expense[]
+  costHistory  ProductCostHistory[]
+
+  @@map("suppliers")
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id            Int                 @id @default(autoincrement())
+  supplierId    Int                 @map("supplier_id")
+  reference     String              @unique @db.VarChar(40)
+  status        PurchaseOrderStatus @default(DRAFT)
+  orderedAt     DateTime?           @map("ordered_at")
+  expectedAt    DateTime?           @map("expected_at")
+  invoiceNumber String?             @map("invoice_number") @db.VarChar(80)
+  invoicePath   String?             @map("invoice_path") @db.VarChar(255)
+  freightCost   Decimal             @default(0) @map("freight_cost") @db.Decimal(12, 2)
+  currency      String              @default("CAD") @db.Char(3)
+  createdBy     Int                 @map("created_by")
+  createdAt     DateTime            @default(now()) @map("created_at")
+  updatedAt     DateTime            @updatedAt @map("updated_at")
+  supplier      Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  items         PurchaseOrderItem[]
+  payments      SupplierPayment[]
+
+  @@index([supplierId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id               Int           @id @default(autoincrement())
+  purchaseOrderId  Int           @map("purchase_order_id")
+  wcProductId      Int           @map("wc_product_id")
+  wcVariationId    Int           @default(0) @map("wc_variation_id")
+  quantityOrdered  Int           @map("quantity_ordered")
+  quantityReceived Int           @default(0) @map("quantity_received")
+  unitCost         Decimal       @map("unit_cost") @db.Decimal(12, 4)
+  purchaseOrder    PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseCost     PurchaseCost?
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_items")
+}
+
+model SupplierPayment {
+  id              Int            @id @default(autoincrement())
+  supplierId      Int            @map("supplier_id")
+  purchaseOrderId Int?           @map("purchase_order_id")
+  amount          Decimal        @db.Decimal(12, 2)
+  currency        String         @default("CAD") @db.Char(3)
+  paidAt          DateTime       @map("paid_at")
+  method          String         @db.VarChar(40)
+  reference       String?        @db.VarChar(80)
+  createdBy       Int            @map("created_by")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  supplier        Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+
+  @@index([supplierId, paidAt])
+  @@map("supplier_payments")
+}
+
+// ───────────────────────── Synchronization ─────────────────────────
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  IGNORED
+  FAILED
+  DEAD
+}
+
+model WebhookEvent {
+  id            Int                @id @default(autoincrement())
+  /// Idempotency: sha256(topic + resource id + date_modified + payload hash)
+  dedupeKey     String             @unique @map("dedupe_key") @db.Char(64)
+  wcDeliveryId  String?            @map("wc_delivery_id") @db.VarChar(64)
+  wcWebhookId   String?            @map("wc_webhook_id") @db.VarChar(32)
+  topic         String             @db.VarChar(60)
+  resourceId    Int?               @map("resource_id")
+  payload       Json
+  status        WebhookEventStatus @default(RECEIVED)
+  attempts      Int                @default(0)
+  nextAttemptAt DateTime           @default(now()) @map("next_attempt_at")
+  lockedUntil   DateTime?          @map("locked_until")
+  lastError     String?            @map("last_error") @db.VarChar(1000)
+  receivedAt    DateTime           @default(now()) @map("received_at")
+  processedAt   DateTime?          @map("processed_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([topic, resourceId])
+  @@map("webhook_events")
+}
+
+enum SyncJobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  DEAD
+}
+
+model SynchronizationJob {
+  id            Int           @id @default(autoincrement())
+  type          String        @db.VarChar(60) // PULL_ORDER, PULL_PRODUCT, PUSH_ORDER_STATUS, PUSH_ORDER_NOTE, PUSH_STOCK_STATUS, RECONCILE_ORDERS, RECONCILE_STOCK
+  dedupeKey     String?       @unique @map("dedupe_key") @db.VarChar(120)
+  payload       Json
+  status        SyncJobStatus @default(PENDING)
+  priority      Int           @default(5)
+  attempts      Int           @default(0)
+  maxAttempts   Int           @default(8) @map("max_attempts")
+  nextAttemptAt DateTime      @default(now()) @map("next_attempt_at")
+  lockedUntil   DateTime?     @map("locked_until")
+  lastError     String?       @map("last_error") @db.VarChar(1000)
+  createdBy     Int?          @map("created_by")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  finishedAt    DateTime?     @map("finished_at")
+  failures      SynchronizationFailure[]
+
+  @@index([status, nextAttemptAt, priority])
+  @@map("synchronization_jobs")
+}
+
+model SynchronizationLog {
+  id         Int      @id @default(autoincrement())
+  runId      String   @map("run_id") @db.Char(36)
+  kind       String   @db.VarChar(40) // CRON_TICK, RECONCILE
+  startedAt  DateTime @map("started_at")
+  finishedAt DateTime @map("finished_at")
+  processed  Int      @default(0)
+  succeeded  Int      @default(0)
+  failed     Int      @default(0)
+  summary    Json?
+
+  @@index([kind, startedAt])
+  @@map("synchronization_logs")
+}
+
+model SynchronizationFailure {
+  id         Int                 @id @default(autoincrement())
+  jobId      Int?                @map("job_id")
+  webhookEventId Int?            @map("webhook_event_id")
+  error      String              @db.VarChar(1000)
+  attempt    Int
+  createdAt  DateTime            @default(now()) @map("created_at")
+  job        SynchronizationJob? @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@map("synchronization_failures")
+}
+
+model SynchronizationCheckpoint {
+  name      String   @id @db.VarChar(60) // orders.modified_after, products.modified_after
+  value     String   @db.VarChar(120)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("synchronization_checkpoints")
+}
+
+// ───────────────────────── Notifications ─────────────────────────
+
+model NotificationPreference {
+  userId    Int     @map("user_id")
+  eventType String  @map("event_type") @db.VarChar(60)
+  enabled   Boolean @default(true)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventType])
+  @@map("notification_preferences")
+}
+
+model DeviceToken {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  token      String   @unique @db.VarChar(255)
+  platform   String   @default("android") @db.VarChar(20)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+model NotificationLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?     @map("user_id")
+  eventType  String   @map("event_type") @db.VarChar(60)
+  dedupeKey  String   @unique @map("dedupe_key") @db.VarChar(120)
+  title      String   @db.VarChar(120) // lock-screen safe text only
+  status     String   @db.VarChar(20) // SENT, FAILED, SKIPPED
+  error      String?  @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("notification_logs")
+}
+
+// ───────────────────────── Configuration ─────────────────────────
+
+model SystemSetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedBy Int?     @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model BusinessSetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedBy Int?     @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("business_settings")
+}
+
+model DeliverySetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedBy Int?     @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("delivery_settings")
+}
+
+model FinancialSetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedBy Int?     @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("financial_settings")
+}

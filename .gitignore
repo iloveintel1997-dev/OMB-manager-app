@@ -1,0 +1,23 @@
+# Secrets – never commit
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+google-services.json
+*service-account*.json
+local.properties
+
+# Build output
+node_modules/
+dist/
+backend/src/generated/
+backend/storage/
+coverage/
+*.log
+.gradle/
+build/
+.idea/
+*.iml
+.DS_Store

@@ -1,0 +1,63 @@
+import { z } from 'zod';
+
+const bool = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((v) => v === 'true' || v === '1');
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  DATABASE_URL: z.string().startsWith('mysql://'),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(20).default(4),
+
+  JWT_ACCESS_SECRET: z.string().min(32),
+  JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+
+  /** Shared secret for the Hostinger cron → /internal/cron/* endpoints. */
+  CRON_SECRET: z.string().min(32),
+
+  WOO_BASE_URL: z.string().url().optional(),
+  WOO_CONSUMER_KEY: z.string().optional(),
+  WOO_CONSUMER_SECRET: z.string().optional(),
+  WOO_WEBHOOK_SECRET: z.string().min(16).optional(),
+  WOO_TIMEOUT_MS: z.coerce.number().int().default(20000),
+  /** When true, order webhooks are re-fetched from the WooCommerce API before being applied. */
+  WOO_REFETCH_ON_WEBHOOK: bool.default(true),
+  /** Master switch for any write to WooCommerce. Off until approved and tested on staging. */
+  WOO_WRITE_ENABLED: bool.default(false),
+
+  SYNC_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
+  SYNC_TICK_BUDGET_MS: z.coerce.number().int().min(5000).max(100000).default(45000),
+
+  FCM_PROJECT_ID: z.string().optional(),
+  FCM_SERVICE_ACCOUNT_JSON_PATH: z.string().optional(),
+
+  UPLOAD_DIR: z.string().default('./storage/uploads'),
+  GPS_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  TRUST_PROXY: bool.default(true),
+  LOGIN_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).max(1000).default(10),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+let cached: Env | undefined;
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new Error(`Invalid environment configuration: ${fields}`);
+  }
+  return parsed.data;
+}
+
+export function env(): Env {
+  if (!cached) cached = loadEnv();
+  return cached;
+}
+
+/** Test helper: forget the cached env so a test can change process.env. */
+export function resetEnvCache(): void {
+  cached = undefined;
+}

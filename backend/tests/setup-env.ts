@@ -1,0 +1,9 @@
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'mysql://omb:omb_local_dev@127.0.0.1:3306/omb_test';
+process.env.JWT_ACCESS_SECRET = 'test-access-secret-that-is-long-enough-1234567890';
+process.env.CRON_SECRET = 'test-cron-secret-that-is-long-enough-1234567890';
+process.env.WOO_WEBHOOK_SECRET = 'test-webhook-secret-123456';
+process.env.WOO_REFETCH_ON_WEBHOOK = 'false';
+process.env.UPLOAD_DIR = '/tmp/omb-test-uploads';
+process.env.DB_POOL_MAX = '4';
+process.env.LOGIN_RATE_LIMIT_PER_MIN = '200';

@@ -1,0 +1,263 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { env } from '../config/env';
+import { WooApiError, WooClient } from '../woocommerce/woo-client';
+import { wooOrderSchema, wooProductSchema, wooCustomerSchema } from '../woocommerce/woo-schemas';
+import { normalizeOrder } from '../woocommerce/order-mapper';
+import { OrderSyncService } from './order-sync.service';
+import { ProductSyncService } from './product-sync.service';
+import { NotificationsService } from '../notifications/notifications.service';
+
+export const MAX_WEBHOOK_ATTEMPTS = 8;
+
+/** Exponential backoff: 1, 2, 4 … minutes, capped at 6 hours. */
+export function backoffMs(attempt: number): number {
+  return Math.min(2 ** Math.max(0, attempt - 1) * 60_000, 6 * 3600_000);
+}
+
+export class PermanentSyncError extends Error {}
+
+export interface TickSummary {
+  runId: string;
+  webhooks: { processed: number; failed: number };
+  jobs: { processed: number; failed: number };
+  reconcile: string | null;
+  durationMs: number;
+}
+
+/**
+ * Durable MySQL-backed queue. No permanent worker: the Hostinger cron calls /internal/cron/tick
+ * every minute and this service drains a bounded batch within a time budget, then returns.
+ * Rows are claimed with SELECT … FOR UPDATE SKIP LOCKED so overlapping ticks never double-process.
+ */
+@Injectable()
+export class SyncQueueService {
+  private readonly log = new Logger(SyncQueueService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly woo: WooClient,
+    private readonly orders: OrderSyncService,
+    private readonly products: ProductSyncService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  async tick(now = new Date()): Promise<TickSummary> {
+    const started = Date.now();
+    const runId = randomUUID();
+    const deadline = started + env().SYNC_TICK_BUDGET_MS;
+    const webhooks = { processed: 0, failed: 0 };
+    const jobs = { processed: 0, failed: 0 };
+
+    while (Date.now() < deadline) {
+      const batch = await this.claimWebhookEvents(env().SYNC_BATCH_SIZE);
+      if (!batch.length) break;
+      for (const id of batch) {
+        if (Date.now() >= deadline) break;
+        (await this.processWebhookEvent(id)) ? webhooks.processed++ : webhooks.failed++;
+      }
+    }
+    while (Date.now() < deadline) {
+      const batch = await this.claimJobs(env().SYNC_BATCH_SIZE);
+      if (!batch.length) break;
+      for (const id of batch) {
+        if (Date.now() >= deadline) break;
+        (await this.processJob(id)) ? jobs.processed++ : jobs.failed++;
+      }
+    }
+    const reconcile = Date.now() < deadline ? await this.scheduleReconciliation(now) : null;
+
+    await this.prisma.synchronizationLog.create({
+      data: { runId, kind: 'CRON_TICK', startedAt: new Date(started), finishedAt: new Date(), processed: webhooks.processed + jobs.processed, succeeded: webhooks.processed + jobs.processed, failed: webhooks.failed + jobs.failed, summary: { webhooks, jobs, reconcile } },
+    });
+    return { runId, webhooks, jobs, reconcile, durationMs: Date.now() - started };
+  }
+
+  async enqueueJob(type: string, payload: Prisma.InputJsonValue, opts: { dedupeKey?: string; priority?: number; createdBy?: number | null; tx?: Prisma.TransactionClient } = {}) {
+    const db = opts.tx ?? this.prisma;
+    if (opts.dedupeKey) {
+      const existing = await db.synchronizationJob.findUnique({ where: { dedupeKey: opts.dedupeKey } });
+      if (existing) return existing;
+    }
+    return db.synchronizationJob.create({ data: { type, payload, dedupeKey: opts.dedupeKey ?? null, priority: opts.priority ?? 5, createdBy: opts.createdBy ?? null } });
+  }
+
+  private async claimWebhookEvents(limit: number): Promise<number[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`
+        SELECT id FROM webhook_events
+        WHERE (status IN ('RECEIVED','FAILED') AND next_attempt_at <= NOW(3))
+           OR (status = 'PROCESSING' AND locked_until < NOW(3))
+        ORDER BY id ASC LIMIT ${limit} FOR UPDATE SKIP LOCKED`;
+      const ids = rows.map((r) => Number(r.id));
+      if (ids.length) {
+        await tx.webhookEvent.updateMany({ where: { id: { in: ids } }, data: { status: 'PROCESSING', lockedUntil: new Date(Date.now() + 120_000), attempts: { increment: 1 } } });
+      }
+      return ids;
+    });
+  }
+
+  private async claimJobs(limit: number): Promise<number[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`
+        SELECT id FROM synchronization_jobs
+        WHERE (status IN ('PENDING','FAILED') AND next_attempt_at <= NOW(3))
+           OR (status = 'RUNNING' AND locked_until < NOW(3))
+        ORDER BY priority ASC, id ASC LIMIT ${limit} FOR UPDATE SKIP LOCKED`;
+      const ids = rows.map((r) => Number(r.id));
+      if (ids.length) {
+        await tx.synchronizationJob.updateMany({ where: { id: { in: ids } }, data: { status: 'RUNNING', lockedUntil: new Date(Date.now() + 120_000), attempts: { increment: 1 } } });
+      }
+      return ids;
+    });
+  }
+
+  async processWebhookEvent(id: number): Promise<boolean> {
+    const ev = await this.prisma.webhookEvent.findUniqueOrThrow({ where: { id } });
+    try {
+      const status = await this.handleWebhook(ev.topic, ev.payload);
+      await this.prisma.webhookEvent.update({ where: { id }, data: { status, processedAt: new Date(), lockedUntil: null, lastError: null } });
+      return true;
+    } catch (err) {
+      const permanent = err instanceof PermanentSyncError || (err instanceof WooApiError && !err.retryable);
+      const dead = permanent || ev.attempts >= MAX_WEBHOOK_ATTEMPTS;
+      const message = (err as Error).message.slice(0, 1000);
+      await this.prisma.webhookEvent.update({
+        where: { id },
+        data: { status: dead ? 'DEAD' : 'FAILED', lastError: message, lockedUntil: null, nextAttemptAt: new Date(Date.now() + backoffMs(ev.attempts)) },
+      });
+      await this.prisma.synchronizationFailure.create({ data: { webhookEventId: id, error: message, attempt: ev.attempts } });
+      if (dead) await this.notifications.notifyRoles(['ADMINISTRATOR'], 'sync.failure', 'Sync event failed permanently', `sync.dead.webhook:${id}`);
+      return false;
+    }
+  }
+
+  private async handleWebhook(topic: string, payload: unknown): Promise<'PROCESSED' | 'IGNORED'> {
+    const [resource, action] = topic.split('.');
+    if (resource === 'order') {
+      const id = (payload as { id?: unknown })?.id;
+      if (typeof id !== 'number') throw new PermanentSyncError('order payload without numeric id');
+      if (action === 'deleted') {
+        // Trashed/deleted in WooCommerce: mark cached copy, keep history (never hard-delete business data).
+        const order = await this.prisma.orderCache.findUnique({ where: { wcOrderId: id } });
+        if (order && order.status !== 'trash') {
+          await this.prisma.$transaction([
+            this.prisma.orderCache.update({ where: { id: order.id }, data: { status: 'trash' } }),
+            this.prisma.orderStatusHistory.create({ data: { orderId: order.id, fromStatus: order.status, toStatus: 'trash', source: 'WOOCOMMERCE' } }),
+          ]);
+        }
+        return 'PROCESSED';
+      }
+      const source = env().WOO_REFETCH_ON_WEBHOOK && this.woo.configured ? await this.woo.getOrder(id) : this.parseOrThrow(wooOrderSchema, payload);
+      await this.orders.apply(normalizeOrder(source));
+      return 'PROCESSED';
+    }
+    if (resource === 'product') {
+      const p = this.parseOrThrow(wooProductSchema, payload);
+      await this.products.applyProduct(p, this.woo.configured);
+      return 'PROCESSED';
+    }
+    if (resource === 'customer') {
+      const c = this.parseOrThrow(wooCustomerSchema, payload);
+      const name = `${c.first_name} ${c.last_name}`.trim();
+      await this.prisma.customerReferenceRecord.updateMany({ where: { wcCustomerId: c.id }, data: { displayName: name || undefined, syncedAt: new Date() } });
+      return 'PROCESSED';
+    }
+    return 'IGNORED';
+  }
+
+  private parseOrThrow<T>(schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { message: string } } }, payload: unknown): T {
+    const r = schema.safeParse(payload);
+    if (!r.success) throw new PermanentSyncError(`Invalid payload: ${r.error.message.slice(0, 500)}`);
+    return r.data;
+  }
+
+  async processJob(id: number): Promise<boolean> {
+    const job = await this.prisma.synchronizationJob.findUniqueOrThrow({ where: { id } });
+    try {
+      await this.handleJob(job.type, job.payload as Record<string, unknown>);
+      await this.prisma.synchronizationJob.update({ where: { id }, data: { status: 'DONE', finishedAt: new Date(), lockedUntil: null, lastError: null } });
+      return true;
+    } catch (err) {
+      const permanent = err instanceof PermanentSyncError || (err instanceof WooApiError && !err.retryable);
+      const dead = permanent || job.attempts >= job.maxAttempts;
+      const message = (err as Error).message.slice(0, 1000);
+      await this.prisma.synchronizationJob.update({ where: { id }, data: { status: dead ? 'DEAD' : 'FAILED', lastError: message, lockedUntil: null, nextAttemptAt: new Date(Date.now() + backoffMs(job.attempts)) } });
+      await this.prisma.synchronizationFailure.create({ data: { jobId: id, error: message, attempt: job.attempts } });
+      if (dead) await this.notifications.notifyRoles(['ADMINISTRATOR'], 'sync.failure', 'Sync job failed permanently', `sync.dead.job:${id}`);
+      return false;
+    }
+  }
+
+  private async handleJob(type: string, p: Record<string, unknown>): Promise<void> {
+    switch (type) {
+      case 'PULL_ORDER':
+        await this.orders.apply(normalizeOrder(await this.woo.getOrder(Number(p.wcOrderId))));
+        return;
+      case 'PUSH_ORDER_STATUS': {
+        const updated = await this.woo.updateOrderStatus(Number(p.wcOrderId), String(p.status));
+        if (updated.status !== p.status) throw new Error(`WooCommerce kept status ${updated.status}`);
+        await this.orders.apply(normalizeOrder(updated));
+        return;
+      }
+      case 'PUSH_ORDER_NOTE': {
+        const note = await this.prisma.orderNote.findUniqueOrThrow({ where: { id: Number(p.noteId) }, include: { order: true } });
+        if (note.wcNoteId) return; // already pushed (idempotent)
+        const created = await this.woo.addOrderNote(note.order.wcOrderId, note.body, false);
+        await this.prisma.orderNote.update({ where: { id: note.id }, data: { wcNoteId: created.id } });
+        return;
+      }
+      case 'PUSH_STOCK_STATUS': {
+        const status = p.stockStatus === 'outofstock' ? 'outofstock' : 'instock';
+        await this.woo.updateStockStatus(Number(p.wcProductId), Number(p.wcVariationId ?? 0), status);
+        const verify = await this.woo.getStock(Number(p.wcProductId), Number(p.wcVariationId ?? 0));
+        if (verify.stock_status !== status) throw new Error(`Stock status verification failed: ${verify.stock_status}`);
+        if (p.adjustmentId) await this.prisma.stockAdjustment.update({ where: { id: Number(p.adjustmentId) }, data: { wooVerifiedValue: verify.stock_status } });
+        return;
+      }
+      case 'RECONCILE_ORDERS':
+        await this.reconcileOrders();
+        return;
+      case 'RECONCILE_PRODUCTS':
+        await this.products.reconcile();
+        return;
+      default:
+        throw new PermanentSyncError(`Unknown job type ${type}`);
+    }
+  }
+
+  /** Incremental pull of orders modified since the checkpoint (catches missed or disabled webhooks). */
+  async reconcileOrders(): Promise<{ pulled: number }> {
+    if (!this.woo.configured) return { pulled: 0 };
+    const cp = await this.prisma.synchronizationCheckpoint.findUnique({ where: { name: 'orders.modified_after' } });
+    const since = cp ? new Date(cp.value) : new Date(Date.now() - 3 * 86400_000);
+    let page = 1;
+    let pulled = 0;
+    let maxModified = since;
+    for (;;) {
+      const rows = await this.woo.listOrdersModifiedAfter(since, page, 50);
+      for (const o of rows) {
+        const n = normalizeOrder(o);
+        await this.orders.apply(n);
+        if (n.dateModified > maxModified) maxModified = n.dateModified;
+        pulled++;
+      }
+      if (rows.length < 50 || page >= 10) break;
+      page++;
+    }
+    await this.prisma.synchronizationCheckpoint.upsert({ where: { name: 'orders.modified_after' }, create: { name: 'orders.modified_after', value: maxModified.toISOString() }, update: { value: maxModified.toISOString() } });
+    return { pulled };
+  }
+
+  /** Every 10 minutes enqueue an incremental order reconcile; products every 6 hours. */
+  private async scheduleReconciliation(now: Date): Promise<string | null> {
+    if (!this.woo.configured) return null;
+    const slot10 = Math.floor(now.getTime() / 600_000);
+    const slot6h = Math.floor(now.getTime() / 21_600_000);
+    await this.enqueueJob('RECONCILE_ORDERS', {}, { dedupeKey: `reconcile-orders:${slot10}`, priority: 8 });
+    await this.enqueueJob('RECONCILE_PRODUCTS', {}, { dedupeKey: `reconcile-products:${slot6h}`, priority: 9 });
+    return `orders:${slot10}`;
+  }
+}

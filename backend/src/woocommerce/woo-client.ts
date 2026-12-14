@@ -1,0 +1,122 @@
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { env } from '../config/env';
+import { WooOrder, wooOrderSchema, WooProduct, wooProductSchema, WooVariation, wooVariationSchema } from './woo-schemas';
+
+export class WooApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+  }
+}
+
+export interface WooClientConfig {
+  baseUrl: string;
+  consumerKey: string;
+  consumerSecret: string;
+  timeoutMs: number;
+  writeEnabled: boolean;
+}
+
+/**
+ * Minimal WooCommerce REST v3 client. Credentials are sent with HTTP Basic auth over HTTPS only.
+ * All writes are gated by WOO_WRITE_ENABLED so nothing reaches production until approved.
+ */
+@Injectable()
+export class WooClient {
+  private readonly cfg: WooClientConfig | null;
+
+  constructor() {
+    const e = env();
+    this.cfg =
+      e.WOO_BASE_URL && e.WOO_CONSUMER_KEY && e.WOO_CONSUMER_SECRET
+        ? { baseUrl: e.WOO_BASE_URL.replace(/\/$/, ''), consumerKey: e.WOO_CONSUMER_KEY, consumerSecret: e.WOO_CONSUMER_SECRET, timeoutMs: e.WOO_TIMEOUT_MS, writeEnabled: e.WOO_WRITE_ENABLED }
+        : null;
+    if (this.cfg && !this.cfg.baseUrl.startsWith('https://') && e.NODE_ENV !== 'test') throw new Error('WOO_BASE_URL must use https');
+  }
+
+  get configured(): boolean {
+    return this.cfg !== null;
+  }
+
+  get writeEnabled(): boolean {
+    return !!this.cfg?.writeEnabled;
+  }
+
+  async getOrder(id: number): Promise<WooOrder> {
+    return wooOrderSchema.parse(await this.request('GET', `orders/${id}`));
+  }
+
+  async listOrdersModifiedAfter(after: Date, page: number, perPage: number): Promise<WooOrder[]> {
+    const qs = new URLSearchParams({ modified_after: after.toISOString(), dates_are_gmt: 'true', orderby: 'modified', order: 'asc', per_page: String(perPage), page: String(page), status: 'any' });
+    const rows = (await this.request('GET', `orders?${qs}`)) as unknown[];
+    return rows.map((r) => wooOrderSchema.parse(r));
+  }
+
+  async getProduct(id: number): Promise<WooProduct> {
+    return wooProductSchema.parse(await this.request('GET', `products/${id}`));
+  }
+
+  async listProducts(page: number, perPage: number, modifiedAfter?: Date): Promise<WooProduct[]> {
+    const qs = new URLSearchParams({ per_page: String(perPage), page: String(page), status: 'any' });
+    if (modifiedAfter) {
+      qs.set('modified_after', modifiedAfter.toISOString());
+      qs.set('dates_are_gmt', 'true');
+    }
+    const rows = (await this.request('GET', `products?${qs}`)) as unknown[];
+    return rows.map((r) => wooProductSchema.parse(r));
+  }
+
+  async listVariations(productId: number): Promise<WooVariation[]> {
+    const rows = (await this.request('GET', `products/${productId}/variations?per_page=100`)) as unknown[];
+    return rows.map((r) => wooVariationSchema.parse(r));
+  }
+
+  async updateOrderStatus(id: number, status: string): Promise<WooOrder> {
+    return wooOrderSchema.parse(await this.request('PUT', `orders/${id}`, { status }));
+  }
+
+  async addOrderNote(id: number, note: string, customerNote = false): Promise<{ id: number }> {
+    return (await this.request('POST', `orders/${id}/notes`, { note, customer_note: customerNote })) as { id: number };
+  }
+
+  async updateStockStatus(productId: number, variationId: number, stockStatus: 'instock' | 'outofstock'): Promise<{ stock_status: string }> {
+    const path = variationId ? `products/${productId}/variations/${variationId}` : `products/${productId}`;
+    return (await this.request('PUT', path, { stock_status: stockStatus })) as { stock_status: string };
+  }
+
+  async getStock(productId: number, variationId: number): Promise<{ manage_stock: boolean; stock_quantity: number | null; stock_status: string }> {
+    const path = variationId ? `products/${productId}/variations/${variationId}` : `products/${productId}`;
+    const r = (await this.request('GET', path)) as { manage_stock: boolean | 'parent'; stock_quantity: number | null; stock_status: string };
+    return { manage_stock: r.manage_stock === true, stock_quantity: r.stock_quantity, stock_status: r.stock_status };
+  }
+
+  private async request(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<unknown> {
+    if (!this.cfg) throw new ServiceUnavailableException('WooCommerce integration is not configured');
+    if (method !== 'GET' && !this.cfg.writeEnabled) throw new WooApiError('WooCommerce writes are disabled (WOO_WRITE_ENABLED=false)', 0, false);
+    const auth = Buffer.from(`${this.cfg.consumerKey}:${this.cfg.consumerSecret}`).toString('base64');
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.baseUrl}/wp-json/wc/v3/${path}`, {
+        method,
+        headers: { Authorization: `Basic ${auth}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), 'User-Agent': 'OmybudsBusinessManager/0.1' },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(this.cfg.timeoutMs),
+      });
+    } catch (err) {
+      throw new WooApiError(`Network error calling WooCommerce: ${(err as Error).message}`, 0, true);
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      const retryable = res.status === 429 || res.status >= 500;
+      throw new WooApiError(`WooCommerce ${method} ${path.split('?')[0]} failed: HTTP ${res.status} ${text.slice(0, 200)}`, res.status, retryable);
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new WooApiError(`WooCommerce returned non-JSON for ${path.split('?')[0]}`, res.status, true);
+    }
+  }
+}
