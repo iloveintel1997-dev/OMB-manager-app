@@ -236,7 +236,8 @@ data class FinancialSummary(
     val missingCostLines: Int = 0,
     val expensesByCategory: Map<String, String> = emptyMap(),
     val daily: List<ReportDay> = emptyList(),
-    val method: String? = null,
+    /** Server sends the calculation notes as a list of sentences. */
+    val method: List<String> = emptyList(),
 )
 
 @Serializable data class InventoryValue(val value: String, val itemsWithoutCost: Int)

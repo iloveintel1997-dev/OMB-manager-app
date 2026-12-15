@@ -157,7 +157,7 @@ fun FinancialScreen(api: OmbApi, me: Me) {
                         }) { Text("Share ${ext.uppercase()}") }
                     }
                 }
-                f.method?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp)) }
+                f.method.takeIf { it.isNotEmpty() }?.joinToString("\n")?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp)) }
             }
         }
     }
