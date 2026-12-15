@@ -18,6 +18,7 @@ import { env } from './config/env';
 import { PrismaService } from './prisma/prisma.service';
 import { seed } from './bootstrap/seed';
 import { handleWebsiteSwitch, resetStockOnce } from './bootstrap/website-switch';
+import { repairStaffLogins } from './bootstrap/staff-logins';
 import { refreshAllWaiting } from './deliveries/zones';
 import { ProductSyncService } from './synchronization/product-sync.service';
 
@@ -62,6 +63,7 @@ async function bootstrap() {
     // eslint-disable-next-line no-console
     if (sw.switched) console.log(`Website switched from ${sw.from} to ${sw.to}: old website data cleared, fresh import queued`);
     if (await resetStockOnce(app.get(PrismaService))) console.log('Stock reset to 0 for the live start: the owner counts stock in the app');
+    for (const line of await repairStaffLogins(app.get(PrismaService))) console.log(line);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('Website switch check failed', err instanceof Error ? err.message : err);

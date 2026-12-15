@@ -499,16 +499,23 @@ export class DeliveriesController {
       await tx.deliveryJob.updateMany({ where: { suggestedDriverId: id }, data: { suggestedDriverId: null } });
       await tx.driverZone.deleteMany({ where: { driverId: id } });
       if (d.userId) {
-        await tx.user.update({ where: { id: d.userId }, data: { status: 'DISABLED' } });
-        await tx.userSession.updateMany({ where: { userId: d.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+        // Only a driver-only login is turned off. Staff (admin, manager, warehouse) linked to a driver profile keep
+        // their account: they just lose the driver role.
+        const roles = await tx.userRole.findMany({ where: { userId: d.userId }, include: { role: true } });
+        if (roles.every((r) => r.role.code === 'DRIVER')) {
+          await tx.user.update({ where: { id: d.userId }, data: { status: 'DISABLED' } });
+          await tx.userSession.updateMany({ where: { userId: d.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+        } else {
+          await tx.userRole.deleteMany({ where: { userId: d.userId, role: { code: 'DRIVER' } } });
+        }
       }
       if (archived) {
-        await tx.driver.update({ where: { id }, data: { employmentStatus: 'TERMINATED' } });
+        await tx.driver.update({ where: { id }, data: { employmentStatus: 'TERMINATED', userId: null } });
       } else {
         await tx.deliveryLocation.deleteMany({ where: { driverId: id } });
         await tx.driver.delete({ where: { id } });
       }
-      await this.audit.record({ actorUserId: u.id, action: archived ? 'driver.archive' : 'driver.delete', entityType: 'driver', entityId: id, before: { name: d.name, zoneIds: d.zones.map((z) => z.zoneId) } }, tx);
+      await this.audit.record({ actorUserId: u.id, action: archived ? 'driver.archive' : 'driver.delete', entityType: 'driver', entityId: id, before: { name: d.name, userId: d.userId, zoneIds: d.zones.map((z) => z.zoneId) } }, tx);
     });
     await this.refreshWaitingSuggestions();
     return { ok: true, archived };

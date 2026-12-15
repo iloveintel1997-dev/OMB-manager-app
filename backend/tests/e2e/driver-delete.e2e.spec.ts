@@ -35,4 +35,26 @@ describe('Delete driver (e2e)', () => {
   it('managers without driver rights cannot delete', async () => {
     await h.http().delete(`/drivers/${h.driverIds.driver2}`).set(auth(h.tokens.driver)).expect(403);
   });
+
+  it('keeps an administrator able to sign in when their driver profile is deleted', async () => {
+    const admin = await h.prisma.user.findFirstOrThrow({ where: { roles: { some: { role: { code: 'ADMINISTRATOR' } } } } });
+    const driverRole = await h.prisma.role.findUniqueOrThrow({ where: { code: 'DRIVER' } });
+    await h.prisma.userRole.create({ data: { userId: admin.id, roleId: driverRole.id } });
+    const d = (await h.http().post('/drivers').set(auth(h.tokens.admin)).send({ name: 'Owner Driving', userId: admin.id }).expect(201)).body;
+    await h.http().delete(`/drivers/${d.id}`).set(auth(h.tokens.admin)).expect(200);
+    const after = await h.prisma.user.findUniqueOrThrow({ where: { id: admin.id }, include: { roles: { include: { role: true } } } });
+    expect(after.status).toBe('ACTIVE');
+    expect(after.roles.map((r) => r.role.code)).not.toContain('DRIVER');
+    await h.http().get('/auth/me').set(auth(h.tokens.admin)).expect(200);
+  });
+
+  it('turns back on a staff login that the first version turned off', async () => {
+    const { repairStaffLogins } = await import('../../src/bootstrap/staff-logins');
+    const mgr = await h.prisma.user.findFirstOrThrow({ where: { roles: { some: { role: { code: 'MANAGER' } } } } });
+    await h.prisma.user.update({ where: { id: mgr.id }, data: { status: 'DISABLED' } });
+    await h.prisma.auditLog.create({ data: { action: 'driver.archive', entityType: 'driver', entityId: '99', before: { name: 'Old' } } });
+    const lines = await repairStaffLogins(h.prisma);
+    expect(lines.some((l) => l.startsWith(`re-enabled staff login #${mgr.id}`))).toBe(true);
+    expect((await h.prisma.user.findUniqueOrThrow({ where: { id: mgr.id } })).status).toBe('ACTIVE');
+  });
 });
