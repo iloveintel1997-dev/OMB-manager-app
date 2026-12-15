@@ -211,63 +211,9 @@ private fun DriverZonesDialog(driver: Driver, zones: List<Zone>, onDismiss: () -
 }
 
 /** Delivery zones: postal-code prefixes / cities and the drivers who cover them. */
-@Composable
-fun ZonesScreen(api: OmbApi, canManage: Boolean) {
-    val loader = rememberLoader(Unit) { api.zones() }
-    var editing by remember { mutableStateOf<Zone?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var driversFor by remember { mutableStateOf<Zone?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var testCode by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        if (canManage) Button(onClick = { creating = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text(t("Add zone")) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(testCode, { testCode = it }, label = { Text(t("Test a postal code")) }, singleLine = true, modifier = Modifier.weight(1f))
-            TextButton(enabled = testCode.isNotBlank(), onClick = { scope.launch { message = try { api.matchZone(testCode, null).let { (it.zone ?: "No zone") + " — " + it.reason } } catch (e: Exception) { e.userMessage() } } }) { Text(t("Check")) }
-        }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-        LoadView(loader) { data ->
-            if (data.unmatchedReadyDeliveries > 0) Text(tf("%s waiting deliveries match no zone.", data.unmatchedReadyDeliveries), color = MaterialTheme.colorScheme.error)
-            if (data.items.isEmpty()) EmptyBox(t("No zones yet. Add one with postal-code prefixes like V8W.")) else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                items(data.items, key = { it.id }) { z ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(z.name, fontWeight = FontWeight.SemiBold)
-                                StatusChip(if (z.isActive) "active" else "inactive")
-                            }
-                            if (z.postcodePrefixes.isNotEmpty()) Text(t("Postal codes: ") + z.postcodePrefixes.joinToString(), style = MaterialTheme.typography.bodySmall)
-                            if (z.cities.isNotEmpty()) Text(t("Cities: ") + z.cities.joinToString(), style = MaterialTheme.typography.bodySmall)
-                            Text(t("Drivers: ") + z.drivers.joinToString { it.name + if (it.isPrimary) " ★" else "" }.ifEmpty { "none" }, style = MaterialTheme.typography.bodySmall)
-                            Text(tf("%s waiting for a driver", z.readyDeliveries), style = MaterialTheme.typography.bodySmall)
-                            if (canManage) Row {
-                                TextButton(onClick = { editing = z }) { Text(t("Edit")) }
-                                TextButton(onClick = { driversFor = z }) { Text(t("Drivers")) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (creating || editing != null) ZoneDialog(editing, onDismiss = { creating = false; editing = null }) { req ->
-        val z = editing
-        creating = false; editing = null
-        scope.launch {
-            message = try { if (z == null) api.createZone(req) else api.updateZone(z.id, req); loader.reload(); "Zone saved. Waiting deliveries were re-checked." } catch (e: Exception) { e.userMessage() }
-        }
-    }
-    driversFor?.let { z ->
-        ZoneDriversDialog(api, z, onDismiss = { driversFor = null }) { links ->
-            driversFor = null
-            scope.launch { message = try { api.setZoneDrivers(z.id, ZoneDriversRequest(links)); loader.reload(); "Drivers updated for ${z.name}." } catch (e: Exception) { e.userMessage() } }
-        }
-    }
-}
 
 @Composable
-private fun ZoneDialog(zone: Zone?, onDismiss: () -> Unit, onSave: (ZoneRequest) -> Unit) {
+internal fun ZoneDialog(zone: Zone?, onDismiss: () -> Unit, onSave: (ZoneRequest) -> Unit) {
     var name by remember { mutableStateOf(zone?.name ?: "") }
     var codes by remember { mutableStateOf(zone?.postcodePrefixes?.joinToString(", ") ?: "") }
     var cities by remember { mutableStateOf(zone?.cities?.joinToString(", ") ?: "") }
@@ -293,7 +239,7 @@ private fun ZoneDialog(zone: Zone?, onDismiss: () -> Unit, onSave: (ZoneRequest)
 }
 
 @Composable
-private fun ZoneDriversDialog(api: OmbApi, zone: Zone, onDismiss: () -> Unit, onSave: (List<ZoneDriverLink>) -> Unit) {
+internal fun ZoneDriversDialog(api: OmbApi, zone: Zone, onDismiss: () -> Unit, onSave: (List<ZoneDriverLink>) -> Unit) {
     val loader = rememberLoader(Unit) { api.drivers().items.filter { it.employmentStatus == "ACTIVE" || zone.drivers.any { z -> z.id == it.id } } }
     val selected = remember { mutableStateMapOf<Int, Boolean>().apply { zone.drivers.forEach { put(it.id, true) } } }
     var primary by remember { mutableStateOf(zone.drivers.firstOrNull { it.isPrimary }?.id) }

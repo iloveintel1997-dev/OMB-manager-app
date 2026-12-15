@@ -99,7 +99,7 @@ describe('Weight stock pools (e2e)', () => {
     expect((await h.prisma.inventoryItem.findUniqueOrThrow({ where: { id: poolId } })).onHand).toBe(405);
   });
 
-  it('website stock status follows the counts only when the owner turns it on and writes are enabled', async () => {
+  it('the app does not write stock to the website (WordPress only lists products)', async () => {
     const r = (await h.http().post('/inventory/settings').set(auth(h.tokens.admin)).send({ autoWebsiteStock: true }).expect(200)).body;
     expect(r.writeEnabled).toBe(false);
     expect(r.queued).toBe(0); // writes disabled in tests: nothing is sent to the website

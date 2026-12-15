@@ -22,10 +22,15 @@ export class ReportsController {
   @RequirePermissions(P.DASHBOARD_VIEW)
   async dashboard(@CurrentUser() u: AuthUser, @Query(new ZodPipe(rangeSchema)) q: z.infer<typeof rangeSchema>) {
     const { from, to } = parseDateRange(q.from, q.to);
-    const ops = await this.reports.operationalSummary(from, to);
-    if (!hasPermission(u, P.FINANCIALS_VIEW)) return { operations: ops };
-    const [fin, inv] = await Promise.all([this.reports.financialSummary(from, to, q.tzOffsetMinutes), hasPermission(u, P.INVENTORY_COSTS_VIEW) ? this.reports.inventoryValue() : Promise.resolve(null)]);
-    return { operations: ops, financials: fin, inventoryValue: inv };
+    const [ops, attention] = await Promise.all([this.reports.operationalSummary(from, to), this.reports.attention()]);
+    if (!hasPermission(u, P.FINANCIALS_VIEW)) return { operations: ops, attention };
+    const [fin, inv, top, msg] = await Promise.all([
+      this.reports.financialSummary(from, to, q.tzOffsetMinutes),
+      hasPermission(u, P.INVENTORY_COSTS_VIEW) ? this.reports.inventoryValue() : Promise.resolve(null),
+      this.reports.topProducts(from, to),
+      this.reports.messageOrders(from, to),
+    ]);
+    return { operations: ops, attention, financials: fin, inventoryValue: inv, topProducts: top, messageOrders: msg };
   }
 
   @Get('reports/financial')

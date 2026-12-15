@@ -145,6 +145,43 @@ export class ReportService {
     };
   }
 
+  /** What needs the owner now: unassigned deliveries, delivered orders still open on the website, failures. */
+  async attention() {
+    const [readyUnassigned, deliveredNotCompleted, failedDeliveries, uncounted] = await Promise.all([
+      this.prisma.deliveryJob.count({ where: { status: 'READY', driverId: null } }),
+      this.prisma.deliveryJob.count({ where: { status: 'DELIVERED', order: { status: { in: ['processing', 'on-hold', 'pending'] } } } }),
+      this.prisma.deliveryJob.count({ where: { status: 'FAILED' } }),
+      this.prisma.inventoryItem.count({ where: { isTracked: true, movements: { none: {} }, poolItemId: null } }),
+    ]);
+    return { readyUnassigned, deliveredNotCompleted, failedDeliveries, uncountedStockItems: uncounted };
+  }
+
+  /** Best sellers in the range (website orders that were not cancelled), by net revenue. */
+  async topProducts(from: Date, to: Date, limit = 5) {
+    const rows = await this.prisma.orderItemCache.groupBy({
+      by: ['wcProductId'],
+      where: { isBundleContainer: false, order: { dateCreated: { gte: from, lt: to }, status: { in: ['processing', 'on-hold', 'completed'] } } },
+      _sum: { quantity: true, total: true },
+      orderBy: { _sum: { total: 'desc' } },
+      take: limit,
+    });
+    if (!rows.length) return [];
+    const names = await this.prisma.productCache.findMany({ where: { wcProductId: { in: rows.map((r) => r.wcProductId) } }, select: { wcProductId: true, name: true, imageUrl: true } });
+    return rows.map((r) => {
+      const p = names.find((n) => n.wcProductId === r.wcProductId);
+      return { wcProductId: r.wcProductId, name: p?.name ?? `#${r.wcProductId}`, imageUrl: p?.imageUrl ?? null, quantity: r._sum.quantity ?? 0, revenue: (r._sum.total ?? 0).toString() };
+    });
+  }
+
+  /** Orders taken by text / WhatsApp / phone in the range (not part of the website figures). */
+  async messageOrders(from: Date, to: Date) {
+    const rows = await this.prisma.manualSale.findMany({ where: { status: 'ACTIVE', createdAt: { gte: from, lt: to } }, select: { total: true, costTotal: true } });
+    const cents = (v: { toString(): string } | null) => (v == null ? 0 : Math.round(Number(v.toString()) * 100));
+    const total = rows.reduce((a, r) => a + cents(r.total), 0);
+    const known = rows.every((r) => r.costTotal != null);
+    return { count: rows.length, total: fromCents(total), profit: known ? fromCents(total - rows.reduce((a, r) => a + cents(r.costTotal), 0)) : null };
+  }
+
   async inventoryValue(): Promise<{ value: string; itemsWithoutCost: number }> {
     const items = await this.prisma.inventoryItem.findMany({ where: { onHand: { gt: 0 } } });
     if (!items.length) return { value: '0.00', itemsWithoutCost: 0 };
@@ -152,7 +189,8 @@ export class ReportService {
     let total = 0, missing = 0;
     for (const i of items) {
       const c = costs.find((x) => x.wcProductId === i.wcProductId && x.wcVariationId === i.wcVariationId);
-      if (c) total += costTimesQty(c.unitCost.toString(), i.onHand);
+      // Weight pools count tenths of a gram and their cost is per gram.
+      if (c) total += Math.round(costTimesQty(c.unitCost.toString(), i.onHand) / (i.unit === 'GRAM' ? 10 : 1));
       else missing++;
     }
     return { value: fromCents(total), itemsWithoutCost: missing };

@@ -119,7 +119,7 @@ data class OrderDetail(
 
 @Serializable data class NoteRequest(val body: String, val pushToWoo: Boolean = false)
 @Serializable data class OrderStatusRequest(val status: String, val reason: String? = null)
-@Serializable data class JobAccepted(val jobId: Int, val status: String)
+@Serializable data class JobAccepted(val jobId: Int, val status: String, val orderStatus: String? = null)
 @Serializable data class AssignRequest(val driverId: Int, val reason: String? = null)
 
 @Serializable
@@ -132,7 +132,8 @@ data class StaffDelivery(
     val suggestionReason: String? = null,
     val order: DeliveryOrder,
 )
-@Serializable data class DeliveryOrder(val wcOrderNumber: String, val customerName: String? = null, val total: String, val status: String, val dateCreated: String)
+@Serializable data class DeliveryOrder(val id: Int = 0, val wcOrderNumber: String, val customerName: String? = null, val total: String, val status: String, val dateCreated: String, val deliveryAddress: kotlinx.serialization.json.JsonElement? = null, val paymentMethodTitle: String? = null)
+@Serializable data class DeliveryPage(val items: List<StaffDelivery> = emptyList(), val total: Int = 0, val counts: Map<String, Int> = emptyMap())
 
 @Serializable
 data class Driver(
@@ -253,7 +254,17 @@ data class FinancialSummary(
 )
 
 @Serializable data class InventoryValue(val value: String, val itemsWithoutCost: Int)
-@Serializable data class Dashboard(val operations: Operations, val financials: FinancialSummary? = null, val inventoryValue: InventoryValue? = null)
+@Serializable data class Attention(val readyUnassigned: Int = 0, val deliveredNotCompleted: Int = 0, val failedDeliveries: Int = 0, val uncountedStockItems: Int = 0)
+@Serializable data class TopProduct(val wcProductId: Int, val name: String, val imageUrl: String? = null, val quantity: Int = 0, val revenue: String = "0")
+@Serializable data class MessageOrdersSummary(val count: Int = 0, val total: String = "0.00", val profit: String? = null)
+@Serializable data class Dashboard(
+    val operations: Operations,
+    val financials: FinancialSummary? = null,
+    val inventoryValue: InventoryValue? = null,
+    val attention: Attention? = null,
+    val topProducts: List<TopProduct> = emptyList(),
+    val messageOrders: MessageOrdersSummary? = null,
+)
 
 @Serializable data class DeviceTokenRequest(val token: String)
 

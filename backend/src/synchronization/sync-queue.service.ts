@@ -188,6 +188,19 @@ export class SyncQueueService {
     return r.data;
   }
 
+  /**
+   * Runs one queued job right away (e.g. the owner tapped Complete) instead of waiting for the next cron tick.
+   * Claims it the same way the tick does, so the tick never runs it twice. Returns null if someone else holds it.
+   */
+  async runNow(id: number): Promise<boolean | null> {
+    const claimed = await this.prisma.synchronizationJob.updateMany({
+      where: { id, status: 'PENDING' },
+      data: { status: 'RUNNING', lockedUntil: new Date(Date.now() + 120_000), attempts: { increment: 1 } },
+    });
+    if (!claimed.count) return null;
+    return this.processJob(id);
+  }
+
   async processJob(id: number): Promise<boolean> {
     const job = await this.prisma.synchronizationJob.findUniqueOrThrow({ where: { id } });
     try {
@@ -245,8 +258,12 @@ export class SyncQueueService {
     }
   }
 
-  /** Owner setting: let the app set the website's in stock / out of stock from its counts. */
+  /**
+   * The app no longer writes stock to the website (owner decision 2026-12-15: WordPress is only for adding
+   * products; quantities live in the app). Kept as a switch point so the push code stays testable.
+   */
   async autoWebsiteStock(): Promise<boolean> {
+    if (process.env.WEBSITE_STOCK_SYNC !== 'true') return false;
     const s = await this.prisma.businessSetting.findUnique({ where: { key: 'inventory.autoWebsiteStock' } });
     return s?.value === true;
   }

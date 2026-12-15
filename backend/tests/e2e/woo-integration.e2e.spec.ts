@@ -72,6 +72,7 @@ describe('WooCommerce REST integration (fake store)', () => {
     failNextPut = true;
     const r = await h.http().post(`/orders/${order.id}/status`).set(auth(h.tokens.manager)).set('Idempotency-Key', 'status-key-001').send({ status: 'completed' }).expect(202);
     await h.http().post(`/orders/${order.id}/status`).set(auth(h.tokens.manager)).set('Idempotency-Key', 'status-key-001').send({ status: 'completed' }).expect(202); // duplicate tap
+    expect(r.body.status).toBe('RETRYING'); // tried at once, WooCommerce answered 503
     expect(await h.prisma.synchronizationJob.count({ where: { type: 'PUSH_ORDER_STATUS' } })).toBe(1);
     await tick(h);
     let job = await h.prisma.synchronizationJob.findUniqueOrThrow({ where: { id: r.body.jobId } });

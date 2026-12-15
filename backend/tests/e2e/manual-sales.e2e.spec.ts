@@ -48,6 +48,17 @@ describe('Message orders (e2e)', () => {
     expect(await h.prisma.manualSale.count()).toBe(1);
   });
 
+  it('shows on the owner dashboard with profit; pool stock is valued per gram', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+    const d = (await h.http().get(`/dashboard?from=${today}&to=${tomorrow}`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(d.messageOrders.count).toBe(1);
+    expect(d.messageOrders.total).toBe('210.00');
+    expect(d.attention).toBeDefined();
+    // 38.5 g left at $5/g (140 per oz / 28) = 192.50; the pipe has no cost.
+    expect(d.inventoryValue.value).toBe('192.50');
+  });
+
   it('rejects a variable product without a size', async () => {
     await h.http().post('/manual-sales').set(auth(h.tokens.admin)).set('Idempotency-Key', 'ms-adm-000002').send({ lines: [{ wcProductId: 900, quantity: 1 }] }).expect(400);
   });

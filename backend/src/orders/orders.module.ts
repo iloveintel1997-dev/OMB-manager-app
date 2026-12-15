@@ -118,7 +118,10 @@ export class OrdersController {
       await this.audit.record({ actorUserId: u.id, action: 'order.status.request', entityType: 'order', entityId: order.wcOrderId, before: { status: order.status }, after: { status: b.status, reason: b.reason, jobId: j.id } }, tx);
       return j;
     });
-    return { jobId: job.id, status: job.status };
+    // Apply it now so the owner sees the result at once; the cron tick retries if WooCommerce is slow or down.
+    const ok = await this.queue.runNow(job.id).catch(() => false);
+    const after = await this.prisma.orderCache.findUnique({ where: { id }, select: { status: true } });
+    return { jobId: job.id, status: ok ? 'DONE' : ok === false ? 'RETRYING' : 'QUEUED', orderStatus: after?.status ?? order.status };
   }
 }
 

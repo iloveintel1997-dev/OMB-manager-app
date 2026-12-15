@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            9, "0.3.2",
+            en = listOf(
+                "\"Complete order\" button: closes the order in the app and on the website at once. No need to open WordPress.",
+                "Stock is kept only in the app; the website is just for listing products.",
+                "New Dashboard: revenue, profit and margin, what needs attention, orders pipeline, profit breakdown, best sellers, message orders and stock value.",
+                "New Deliveries and Zones tabs: counts per status, address and driver on every card, one-tap \"Give to\" the suggested driver, zone cards with drivers and waiting orders, postal code checker.",
+            ),
+            vi = listOf(
+                "Nút \"Hoàn tất đơn\": đóng đơn trong app và trên website cùng lúc. Không cần vào WordPress nữa.",
+                "Số lượng hàng chỉ quản lý trong app; website chỉ để đăng sản phẩm.",
+                "Trang Tổng quan mới: doanh thu, lợi nhuận và biên lợi nhuận, việc cần xử lý, tình trạng đơn, chi tiết lợi nhuận, sản phẩm bán chạy, đơn qua tin nhắn và giá trị kho.",
+                "Tab Giao hàng và Khu vực mới: số đơn theo trạng thái, địa chỉ và tài xế trên mỗi thẻ, \"Giao cho\" tài xế gợi ý một chạm, thẻ khu vực kèm tài xế và đơn đang chờ, kiểm tra mã bưu điện.",
+            ),
+        ),
+        ReleaseNotes(
             8, "0.3.1",
             en = listOf(
                 "New Drivers screen: each driver with WhatsApp, call and SMS buttons, what they carry now, their zones and numbers.",

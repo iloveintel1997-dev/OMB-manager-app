@@ -34,6 +34,9 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -109,7 +112,7 @@ fun deliveryLabel(status: String): String = t(
 
 fun orderStatusLabel(status: String): String = t(Fmt.statusLabel(status))
 
-private fun deliveryColor(status: String): Color = when (status) {
+internal fun deliveryColor(status: String): Color = when (status) {
     "DELIVERED" -> Color(0xFF1E8E4E)
     "FAILED", "RETURNED", "CANCELLED" -> OmbError
     "READY" -> OmbWarn
@@ -218,6 +221,8 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
     var message by remember { mutableStateOf<String?>(null) }
     var showStatus by remember { mutableStateOf(false) }
     var showAssign by remember { mutableStateOf(false) }
+    var confirmComplete by remember { mutableStateOf(false) }
+    var completing by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var pushNote by remember { mutableStateOf(false) }
 
@@ -237,6 +242,20 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
                 Text(Fmt.money(o.total), color = OmbAccent, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
                 Text(listOfNotNull(o.paymentMethodTitle, o.paymentRecon?.let { tf("%s of %s received", Fmt.money(it.receivedAmount), Fmt.money(it.expectedAmount)) }).joinToString(" · "), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
             }
+        }
+        // One tap to finish the order here and on the website, so nobody has to open WordPress.
+        if (me.can(Perm.ORDERS_UPDATE_STATUS) && o.status in setOf("processing", "on-hold", "pending")) {
+            val delivered = job?.status == "DELIVERED"
+            Button(
+                onClick = { confirmComplete = true }, enabled = !completing,
+                colors = ButtonDefaults.buttonColors(containerColor = if (delivered) OmbAccent else OmbGreen, contentColor = if (delivered) OmbGreen else Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
+            ) {
+                if (completing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else { Icon(Icons.Default.CheckCircle, null); Text("  " + t("Complete order"), fontWeight = FontWeight.Bold) }
+            }
+            if (delivered) Text(t("The driver delivered it. Complete it to close the order on the website too."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 10.dp)) }
 
@@ -369,11 +388,35 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
         showStatus = false
         scope.launch {
             message = try {
-                api.setOrderStatus(o.id, UUID.randomUUID().toString(), OrderStatusRequest(status, reason.ifBlank { null }))
-                t("Status change queued. The website is updated by the sync job; refresh in a minute.")
+                val r = api.setOrderStatus(o.id, UUID.randomUUID().toString(), OrderStatusRequest(status, reason.ifBlank { null }))
+                if (r.status == "DONE") { reload(); tf("Done: the order is now %s here and on the website.", orderStatusLabel(r.orderStatus ?: status)) }
+                else t("Status change queued. The website is updated by the sync job; refresh in a minute.")
             } catch (e: Exception) { e.userMessage() }
         }
     }
+    if (confirmComplete) AlertDialog(
+        onDismissRequest = { confirmComplete = false },
+        title = { Text(tf("Complete order #%s?", o.wcOrderNumber)) },
+        text = {
+            Text(
+                if (job?.status == "DELIVERED") t("The order is marked completed in the app and on the website.")
+                else t("The order is marked completed in the app and on the website. The driver has not marked it delivered, so its stock is taken from Inventory now."),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmComplete = false; completing = true
+                scope.launch {
+                    message = try {
+                        val r = api.setOrderStatus(o.id, UUID.randomUUID().toString(), OrderStatusRequest("completed", null))
+                        if (r.status == "DONE") { reload(); t("Completed here and on the website.") }
+                        else t("Saved. The website is busy; the app keeps trying and updates it within a few minutes.")
+                    } catch (e: Exception) { e.userMessage() } finally { completing = false }
+                }
+            }) { Text(t("Complete")) }
+        },
+        dismissButton = { TextButton(onClick = { confirmComplete = false }) { Text(t("Cancel")) } },
+    )
     if (showAssign && job != null) AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { showAssign = false }) { driverId ->
         showAssign = false
         scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); reload(); t("Driver assigned and notified.") } catch (e: Exception) { e.userMessage() } }

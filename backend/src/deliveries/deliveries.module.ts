@@ -215,10 +215,13 @@ export class DeliveriesController {
   async list(@Query(new ZodPipe(paginationSchema.extend({ status: z.enum(STATUSES).optional(), driverId: z.coerce.number().int().optional() }))) q: { page: number; pageSize: number; status?: DeliveryStatus; driverId?: number }) {
     const where = { status: q.status, driverId: q.driverId };
     const [items, total] = await Promise.all([
-      this.prisma.deliveryJob.findMany({ where, include: { driver: { select: { id: true, name: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } }, order: { select: { wcOrderNumber: true, customerName: true, total: true, status: true, dateCreated: true } } }, orderBy: { id: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+      this.prisma.deliveryJob.findMany({ where, include: { driver: { select: { id: true, name: true, phone: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } }, order: { select: { id: true, wcOrderNumber: true, customerName: true, total: true, status: true, dateCreated: true, deliveryAddress: true, paymentMethodTitle: true } } }, orderBy: { id: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       this.prisma.deliveryJob.count({ where }),
     ]);
-    return { items, total, page: q.page, pageSize: q.pageSize };
+    // Counts per status for the board's tabs (not limited by the selected status).
+    const byStatus = await this.prisma.deliveryJob.groupBy({ by: ['status'], where: q.driverId ? { driverId: q.driverId } : {}, _count: { _all: true } });
+    const counts = Object.fromEntries(byStatus.map((b) => [b.status, b._count._all]));
+    return { items, total, page: q.page, pageSize: q.pageSize, counts };
   }
 
   @Post('deliveries/:id/assign')

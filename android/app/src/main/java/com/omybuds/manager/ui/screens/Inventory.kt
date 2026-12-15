@@ -112,19 +112,6 @@ fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(t("Message order (text / WhatsApp / phone)"))
                     }
                 }
-                if (canEdit) item {
-                    WebsiteSyncCard(data) { on ->
-                        scope.launch {
-                            message = try {
-                                val r = api.stockSettings(StockSettingsRequest(on))
-                                loader.reload()
-                                if (!r.writeEnabled) t("Saved. The server cannot write to the website yet, so nothing changes there until that is turned on.")
-                                else if (on) tf("Saved. %s products will be updated on the website within a minute.", r.queued)
-                                else t("Saved. The website stock status is no longer changed by the app.")
-                            } catch (e: Exception) { e.userMessage() }
-                        }
-                    }
-                }
                 item {
                     OutlinedTextField(
                         query, { query = it }, singleLine = true, placeholder = { Text(t("Search product")) },
@@ -206,22 +193,6 @@ private fun FilterTile(label: String, value: String, color: Color, selected: Boo
     }
 }
 
-@Composable
-private fun WebsiteSyncCard(data: StockOverview, onToggle: (Boolean) -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(t("Sync stock to website"), fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (!data.website.writeEnabled) t("Website writing is turned off on the server.")
-                    else t("Sizes show In stock / Out of stock on the website from the app's counts."),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(checked = data.website.autoWebsiteStock, onCheckedChange = onToggle)
-        }
-    }
-}
 
 @Composable
 private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onAction: (StockAction, StockBlock) -> Unit) {
@@ -249,11 +220,6 @@ private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onAction: (Stock
                             Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 Text(v.option, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                 Text(Fmt.money(v.price) + (v.piecesLeft?.let { " · " + tf("%s left", it) } ?: ""), style = MaterialTheme.typography.labelSmall)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val inStock = v.websiteStatus != "outofstock"
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (inStock) OmbAccent else OmbError))
-                                    Text(" " + if (inStock) t("Web: in stock") else t("Web: out of stock"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
                             }
                         }
                     }

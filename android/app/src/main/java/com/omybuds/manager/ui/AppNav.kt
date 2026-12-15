@@ -137,7 +137,7 @@ private fun StaffApp(c: AppDeps, me: Me) {
     val tabs = visibleTabs(me)
     Shell(nav, tabs) { mod ->
         NavHost(nav, startDestination = tabs.first().route, modifier = mod) {
-            composable("dashboard") { DashboardScreen(c.api) }
+            composable("dashboard") { DashboardScreen(c.api) { r -> nav.navigate(r) { launchSingleTop = true } } }
             composable("orders") { OrdersScreen(c.api) { nav.navigate("order/$it") } }
             composable("order/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { OrderDetailScreen(c.api, me, it.arguments!!.getInt("id")) }
             composable("deliveries") { DeliveriesScreen(c.api, me) { nav.navigate("order/$it") } }

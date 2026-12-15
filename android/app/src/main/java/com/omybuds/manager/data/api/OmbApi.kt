@@ -26,7 +26,7 @@ interface OmbApi {
     @POST("orders/{id}/notes") suspend fun addOrderNote(@Path("id") id: Int, @Body body: NoteRequest): JsonObject
     @POST("orders/{id}/status") suspend fun setOrderStatus(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: OrderStatusRequest): JobAccepted
 
-    @GET("deliveries") suspend fun deliveries(@Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): Page<StaffDelivery>
+    @GET("deliveries") suspend fun deliveries(@Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): DeliveryPage
     @POST("deliveries/{id}/assign") suspend fun assign(@Path("id") id: Int, @Body body: AssignRequest): JsonObject
     @POST("deliveries/{id}/status") suspend fun staffDeliveryStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
     @GET("drivers") suspend fun drivers(): Items<Driver>

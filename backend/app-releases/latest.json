@@ -1,10 +1,10 @@
 {
-  "versionCode": 8,
-  "versionName": "0.3.1",
-  "file": "omybuds-manager-8.apk",
-  "sha256": "fee8655544891ce3ded59f67a661b993889f6f72522686f46e0a93d6da992813",
-  "size": 5229078,
-  "notes": "Message orders: pick products, a size or grams, stock is taken right away. User guide: a popup explains each screen, ? to see it again. New Drivers screen with WhatsApp / call / SMS and one-tap order hand-out. A \"What's new\" window after every update.",
-  "notesVi": "\u0110\u01a1n qua tin nh\u1eafn: ch\u1ecdn s\u1ea3n ph\u1ea9m, size ho\u1eb7c s\u1ed1 gram, tr\u1eeb kho ngay. H\u01b0\u1edbng d\u1eabn s\u1eed d\u1ee5ng: popup gi\u1ea3i th\u00edch t\u1eebng m\u00e0n h\u00ecnh, n\u00fat ? \u0111\u1ec3 xem l\u1ea1i. M\u00e0n T\u00e0i x\u1ebf m\u1edbi v\u1edbi WhatsApp / g\u1ecdi / SMS, giao \u0111\u01a1n m\u1ed9t ch\u1ea1m. H\u1ed9p \"C\u00f3 g\u00ec m\u1edbi\" sau m\u1ed7i l\u1ea7n c\u1eadp nh\u1eadt.",
-  "publishedAt": "2026-12-15T09:34:00.738470+00:00"
+  "versionCode": 9,
+  "versionName": "0.3.2",
+  "file": "omybuds-manager-9.apk",
+  "sha256": "d37d9b4c1c2742d80419c4f530079c37b7401f04cd2338e1c9db916c9b941606",
+  "size": 5294614,
+  "notes": "Complete order button: closes the order in the app and on the website at once. Stock kept only in the app. New Dashboard. New Deliveries and Zones tabs.",
+  "notesVi": "N\u00fat Ho\u00e0n t\u1ea5t \u0111\u01a1n: \u0111\u00f3ng \u0111\u01a1n trong app v\u00e0 tr\u00ean website c\u00f9ng l\u00fac. Kho ch\u1ec9 qu\u1ea3n l\u00fd trong app. Trang T\u1ed5ng quan m\u1edbi. Tab Giao h\u00e0ng v\u00e0 Khu v\u1ef1c m\u1edbi.",
+  "publishedAt": "2026-12-15T09:55:23.560464+00:00"
 }
