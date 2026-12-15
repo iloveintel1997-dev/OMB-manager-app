@@ -216,7 +216,7 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
         }
     }
     val job = o.deliveryJob
-    if (showAssign && job != null) AssignDialog(api, onDismiss = { showAssign = false }) { driverId ->
+    if (showAssign && job != null) AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { showAssign = false }) { driverId ->
         showAssign = false
         scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); reload(); "Driver assigned and notified." } catch (e: Exception) { e.userMessage() } }
     }
@@ -243,17 +243,29 @@ private fun StatusDialog(current: String, onDismiss: () -> Unit, onConfirm: (Str
 }
 
 @Composable
-fun AssignDialog(api: OmbApi, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+fun AssignDialog(api: OmbApi, zone: com.omybuds.manager.data.api.ZoneRef?, suggestedId: Int?, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val loader = rememberLoader(Unit) { api.drivers().items.filter { it.employmentStatus == "ACTIVE" } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Choose driver") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(if (zone != null) "Delivery zone: ${zone.name}" else "This address is in no delivery zone. Add its postal code or city to a zone (Drivers → Zones) to get suggestions.",
+                    style = MaterialTheme.typography.bodySmall, color = if (zone != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                 LoadView(loader) { drivers ->
+                    // Suggested driver first, then drivers who cover this zone, then everyone else.
+                    val sorted = drivers.sortedWith(compareBy({ it.id != suggestedId }, { d -> zone == null || d.zones.none { it.id == zone.id } }, { it.activeDeliveries }, { it.name }))
                     Column {
                         if (drivers.isEmpty()) Text("No active drivers.")
-                        drivers.forEach { d -> TextButton(onClick = { onPick(d.id) }) { Text("${d.name} · ${d.activeDeliveries} active") } }
+                        sorted.forEach { d ->
+                            val inZone = zone != null && d.zones.any { it.id == zone.id }
+                            TextButton(onClick = { onPick(d.id) }) {
+                                Column {
+                                    Text((if (d.id == suggestedId) "★ " else "") + "${d.name} · ${d.activeDeliveries} active" + if (d.id == suggestedId) " · suggested" else if (inZone) " · covers this zone" else "")
+                                    Text("Zones: " + d.zones.joinToString { it.name }.ifBlank { "none" }, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
             }

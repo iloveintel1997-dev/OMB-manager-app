@@ -1,4 +1,5 @@
 import { Prisma } from '../generated/prisma/client';
+import { prefixesForCity } from './city-postcodes';
 
 type Tx = Prisma.TransactionClient;
 
@@ -28,7 +29,8 @@ export function toStringArray(v: unknown): string[] {
 
 /**
  * Picks the delivery zone for an address.
- * 1. Longest matching postal-code prefix wins (so "V8W1" beats "V8W").
+ * 1. Longest matching postal-code prefix wins (so "V8W1" beats "V8W"). A city with built-in postal
+ *    areas (see city-postcodes.ts) counts as all of its prefixes, so the whole city matches.
  * 2. Otherwise an exact city match (case and accent insensitive).
  * Inactive zones are ignored. Returns null when nothing matches (staff assign manually).
  */
@@ -38,7 +40,8 @@ export function matchZone(zones: ZoneDef[], address: { postcode?: string | null;
   if (pc) {
     let best: { zone: ZoneDef; len: number } | null = null;
     for (const z of active) {
-      for (const raw of z.postcodePrefixes) {
+      // Typed prefixes plus the built-in postal areas of any city the zone lists (e.g. Mississauga → L4T…L5W).
+      for (const raw of [...z.postcodePrefixes, ...z.cities.flatMap(prefixesForCity), ...prefixesForCity(z.name)]) {
         const p = normalizePostcode(raw);
         if (p && pc.startsWith(p) && (!best || p.length > best.len)) best = { zone: z, len: p.length };
       }
@@ -96,4 +99,11 @@ export async function refreshSuggestion(tx: Tx, jobId: number) {
     data: { zoneId: match?.zone.id ?? null, suggestedDriverId: suggested?.id ?? null, suggestionReason: reason.slice(0, 255) },
     include: { zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } } },
   });
+}
+
+/** Re-checks zone and suggested driver for every delivery still waiting for a driver (e.g. after an update). */
+export async function refreshAllWaiting(prisma: { deliveryJob: Prisma.TransactionClient['deliveryJob']; $transaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T> }) {
+  const jobs = await prisma.deliveryJob.findMany({ where: { status: 'READY', driverId: null }, select: { id: true }, take: 200 });
+  for (const j of jobs) await prisma.$transaction((tx) => refreshSuggestion(tx, j.id));
+  return jobs.length;
 }

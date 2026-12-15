@@ -1,9 +1,9 @@
 {
-  "versionCode": 4,
-  "versionName": "0.2.2",
-  "file": "omybuds-manager-4.apk",
-  "sha256": "3b78f42bb2add7cd4d0210120560ba14a0c838fd8ea46bca6f80016726d92e3e",
-  "size": 4764570,
-  "notes": "Show/hide password button. Order sync fix.",
-  "publishedAt": "2026-12-15T07:40:05.209560+00:00"
+  "versionCode": 5,
+  "versionName": "0.2.3",
+  "file": "omybuds-manager-5.apk",
+  "sha256": "c659e51b577d40d00caf6ef56004901c3ba730a45ce6e1d73bbb5860bb768915",
+  "size": 4764574,
+  "notes": "Choose driver: suggested driver first (\u2605), shows each driver's zones and the order's zone.",
+  "publishedAt": "2026-12-15T07:58:00.269356+00:00"
 }

@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-context';
 import { P } from '../common/permissions';
 import { idParam, ZodPipe } from '../common/validation';
+import { CITY_POSTCODE_PREFIXES } from './city-postcodes';
 import { loadZones, matchZone, normalizePostcode, refreshSuggestion, toStringArray } from './zones';
 
 const prefixes = z.array(z.string().trim().min(1).max(7)).max(200).transform((a) => [...new Set(a.map(normalizePostcode).filter(Boolean))]);
@@ -37,6 +38,13 @@ export class ZonesController {
       })),
       unmatchedReadyDeliveries: waiting.find((w) => w.zoneId === null)?._count._all ?? 0,
     };
+  }
+
+  /** Cities with built-in postal areas: naming one of these in a zone covers the whole city. */
+  @Get('presets')
+  @RequirePermissions(P.DRIVERS_READ)
+  presets() {
+    return { items: Object.entries(CITY_POSTCODE_PREFIXES).map(([city, postcodePrefixes]) => ({ city, postcodePrefixes })) };
   }
 
   /** Preview which zone an address would fall into (for testing zone setup). */

@@ -1,5 +1,6 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.data.api.StaffDelivery
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +69,7 @@ private fun DeliveryBoard(api: OmbApi, me: Me) {
     var status by rememberSaveable { mutableStateOf("READY") }
     val loader = rememberLoader(status) { api.deliveries(status) }
     val scope = rememberCoroutineScope()
-    var assignFor by remember { mutableStateOf<Int?>(null) }
+    var assignFor by remember { mutableStateOf<StaffDelivery?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -92,7 +93,7 @@ private fun DeliveryBoard(api: OmbApi, me: Me) {
                                 if (d.driver == null && suggested != null) TextButton(onClick = {
                                     scope.launch { message = try { api.assign(d.id, AssignRequest(suggested.id)); loader.reload(); "Assigned to ${suggested.name}. The driver was notified." } catch (e: Exception) { e.userMessage() } }
                                 }) { Text("Assign to ${suggested.name.substringBefore(' ')}") }
-                                TextButton(onClick = { assignFor = d.id }) { Text(if (d.driver == null) "Choose driver" else "Reassign") }
+                                TextButton(onClick = { assignFor = d }) { Text(if (d.driver == null) "Choose driver" else "Reassign") }
                             }
                         }
                     }
@@ -100,8 +101,9 @@ private fun DeliveryBoard(api: OmbApi, me: Me) {
             }
         }
     }
-    assignFor?.let { jobId ->
-        AssignDialog(api, onDismiss = { assignFor = null }) { driverId ->
+    assignFor?.let { job ->
+        val jobId = job.id
+        AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { assignFor = null }) { driverId ->
             assignFor = null
             scope.launch { message = try { api.assign(jobId, AssignRequest(driverId)); loader.reload(); "Assigned. The driver was notified." } catch (e: Exception) { e.userMessage() } }
         }
