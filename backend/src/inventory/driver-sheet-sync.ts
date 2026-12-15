@@ -1,0 +1,139 @@
+import { createHash } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { Prisma, PrismaClient } from '../generated/prisma/client';
+import { packBalances, sizeRank, trackedLines } from './driver-packs';
+import { loadCatalog } from './driver-catalog';
+import { matchCells, readDriverSheet, SheetCell } from './driver-sheet-import';
+
+type Db = PrismaClient | Prisma.TransactionClient;
+const log = new Logger('DriverSheetSync');
+
+export interface SheetLine { wcProductId: number; wcVariationId: number; productName: string; option: string; quantity: number; from: string[] }
+export interface UnmatchedLine { product: string; size: string; value: string; reason: string }
+
+/** Reads the spreadsheet id out of a Google Sheets link (or a bare id). */
+export function googleSheetId(input: string): string | null {
+  const s = input.trim();
+  const m = s.match(/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{20,})/);
+  if (m) return m[1];
+  if (/^[A-Za-z0-9_-]{30,}$/.test(s)) return s;
+  return null;
+}
+
+export const googleSheetExportUrl = (id: string) => `https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`;
+
+export class SheetSyncError extends Error {}
+
+/** Downloads the sheet as .xlsx. The sheet must be shared "Anyone with the link can view"; otherwise Google answers with a sign-in page. */
+export async function downloadGoogleSheet(id: string, fetcher: typeof fetch = fetch): Promise<Buffer> {
+  let res: Response;
+  try {
+    res = await fetcher(googleSheetExportUrl(id), { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    throw new SheetSyncError(`Google Sheets could not be reached (${(err as Error).message.slice(0, 80)}). Will try again.`);
+  }
+  if (res.status === 404) throw new SheetSyncError('Sheet not found. Check the link.');
+  if (res.status === 401 || res.status === 403) throw new SheetSyncError('The sheet is not shared. In Google Sheets: Share → General access → Anyone with the link → Viewer.');
+  if (!res.ok) throw new SheetSyncError(`Google Sheets answered ${res.status}. Will try again.`);
+  const type = res.headers.get('content-type') ?? '';
+  if (/text\/html/i.test(type)) throw new SheetSyncError('The sheet is not shared. In Google Sheets: Share → General access → Anyone with the link → Viewer.');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > 8_000_000) throw new SheetSyncError('The sheet is too large to read.');
+  return buf;
+}
+
+/** Reads a driver spreadsheet and matches it to the app's products. Same product and size twice: counts add up. */
+export async function buildSheetLines(db: Db, buf: Buffer): Promise<{ sheets: string[]; cells: SheetCell[]; lines: Map<string, SheetLine>; unmatched: UnmatchedLine[] }> {
+  let parsed: Awaited<ReturnType<typeof readDriverSheet>>;
+  try {
+    parsed = await readDriverSheet(buf);
+  } catch {
+    throw new SheetSyncError('This file could not be read. Choose an Excel file (.xlsx).');
+  }
+  if (!parsed.cells.length) throw new SheetSyncError('No stock table found. The sheet needs a PRODUCT column and size columns such as 1 oz, 1/2 oz, 1/4 oz.');
+  const { matched, unmatched } = matchCells(parsed.cells, await loadCatalog(db));
+  const lines = new Map<string, SheetLine>();
+  for (const m of matched) {
+    const k = `${m.wcProductId}:${m.wcVariationId}`;
+    const l = lines.get(k) ?? { wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, productName: m.productName, option: m.option, quantity: 0, from: [] };
+    l.quantity += m.qty ?? 0;
+    if (!l.from.includes(m.product)) l.from.push(m.product);
+    lines.set(k, l);
+  }
+  return { sheets: parsed.sheets, cells: parsed.cells, lines, unmatched: unmatched.map((x) => ({ product: x.product, size: x.size, value: x.raw, reason: x.reason })) };
+}
+
+export const sortLines = (lines: Iterable<SheetLine>) => [...lines].sort((a, c) => a.productName.localeCompare(c.productName) || sizeRank(a.option) - sizeRank(c.option));
+
+/**
+ * Sets the holder's sheet to the given counts. Lines already on the sheet with the same count are left alone (no
+ * movement), so a re-read that changes one cell writes one row. With `replace`, lines missing from the file come off.
+ * Returns how many lines changed.
+ */
+export async function applySheetLines(tx: Prisma.TransactionClient, holder: number, lines: Map<string, SheetLine>, opts: { ref: string; actorUserId: number | null; note: string; replace: boolean }): Promise<number> {
+  const bal = await packBalances(tx, holder);
+  const tracked = await trackedLines(tx, [holder]);
+  let changed = 0;
+  const rows: Prisma.DriverPackMovementCreateManyInput[] = [];
+  for (const l of lines.values()) {
+    const k = `${l.wcProductId}:${l.wcVariationId}`;
+    const have = bal.get(k) ?? 0;
+    if (tracked.has(`${holder}:${k}`) && have === l.quantity) continue;
+    rows.push({ holderDriverId: holder, wcProductId: l.wcProductId, wcVariationId: l.wcVariationId, type: 'COUNT', quantityDelta: l.quantity - have, reference: `${opts.ref}:${k}`.slice(0, 160), actorUserId: opts.actorUserId, note: opts.note });
+  }
+  if (opts.replace) {
+    for (const t of tracked) {
+      const [, p, v] = t.split(':').map(Number);
+      if (lines.has(`${p}:${v}`)) continue;
+      rows.push({ holderDriverId: holder, wcProductId: p, wcVariationId: v, type: 'CLEAR', quantityDelta: -(bal.get(`${p}:${v}`) ?? 0), reference: `${opts.ref}:clear:${p}:${v}`.slice(0, 160), actorUserId: opts.actorUserId, note: 'Not in the spreadsheet' });
+    }
+  }
+  if (rows.length) changed = (await tx.driverPackMovement.createMany({ data: rows, skipDuplicates: true })).count;
+  return changed;
+}
+
+export interface SheetSyncResult { holderId: number; status: 'updated' | 'unchanged' | 'error'; changed: number; lines: number; unmatched: number; error?: string }
+
+/**
+ * Reads a holder's Google Sheet and, when it changed since the last read, sets the app's sheet to it (the Google Sheet
+ * is the master: lines missing from it come off). When nothing changed in the sheet nothing is written, so deliveries
+ * deducted in the app in the meantime stay until the driver next edits the sheet.
+ */
+export async function syncGoogleSheet(db: PrismaClient, holderId: number, opts: { force?: boolean; actorUserId?: number | null; fetcher?: typeof fetch } = {}): Promise<SheetSyncResult> {
+  const d = await db.driver.findUnique({ where: { id: holderId }, select: { id: true, sheetUrl: true, sheetHash: true } });
+  if (!d?.sheetUrl) return { holderId, status: 'error', changed: 0, lines: 0, unmatched: 0, error: 'No Google Sheet linked' };
+  const now = new Date();
+  try {
+    const id = googleSheetId(d.sheetUrl);
+    if (!id) throw new SheetSyncError('This is not a Google Sheets link.');
+    const buf = await downloadGoogleSheet(id, opts.fetcher);
+    const { lines, unmatched, cells } = await buildSheetLines(db, buf);
+    if (!lines.size) throw new SheetSyncError('No product in the sheet matches the app’s products. Nothing was changed.');
+    // Hash what was read (not the file: Google adds timestamps to every export).
+    const hash = createHash('sha256').update(JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))).digest('hex');
+    const unmatchedJson = unmatched.slice(0, 40) as unknown as Prisma.InputJsonValue;
+    if (!opts.force && hash === d.sheetHash) {
+      await db.driver.update({ where: { id: holderId }, data: { sheetCheckedAt: now, sheetError: null } });
+      return { holderId, status: 'unchanged', changed: 0, lines: lines.size, unmatched: unmatched.length };
+    }
+    const changed = await db.$transaction(async (tx) => {
+      const n = await applySheetLines(tx, holderId, lines, { ref: `gsheet:${holderId}:${now.getTime()}`, actorUserId: opts.actorUserId ?? null, note: 'Google Sheet', replace: true });
+      await tx.driver.update({ where: { id: holderId }, data: { sheetHash: hash, sheetCheckedAt: now, sheetChangedAt: now, sheetError: null, sheetUnmatched: unmatchedJson } });
+      return n;
+    });
+    return { holderId, status: 'updated', changed, lines: lines.size, unmatched: unmatched.length };
+  } catch (err) {
+    const message = err instanceof SheetSyncError ? err.message : `Could not read the sheet: ${(err as Error).message.slice(0, 120)}`;
+    if (!(err instanceof SheetSyncError)) log.warn(`sheet ${holderId}: ${(err as Error).message}`);
+    await db.driver.update({ where: { id: holderId }, data: { sheetCheckedAt: now, sheetError: message.slice(0, 500) } });
+    return { holderId, status: 'error', changed: 0, lines: 0, unmatched: 0, error: message };
+  }
+}
+
+/** Every linked sheet, one after another (a handful of drivers; each read is one small download). */
+export async function syncAllGoogleSheets(db: PrismaClient, fetcher?: typeof fetch): Promise<SheetSyncResult[]> {
+  const holders = await db.driver.findMany({ where: { sheetUrl: { not: null }, employmentStatus: { not: 'TERMINATED' } }, select: { id: true }, orderBy: { id: 'asc' } });
+  const out: SheetSyncResult[] = [];
+  for (const h of holders) out.push(await syncGoogleSheet(db, h.id, { fetcher }));
+  return out;
+}

@@ -42,6 +42,8 @@ interface OmbApi {
     @POST("drivers/{id}/inventory/add") suspend fun sheetAdd(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetAdd): DriverSheet
     @POST("drivers/{id}/inventory/remove") suspend fun sheetRemove(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetRemove): DriverSheet
     @POST("drivers/{id}/inventory/import") suspend fun sheetImport(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetImportRequest): SheetImportResult
+    @POST("drivers/{id}/inventory/google-sheet") suspend fun linkGoogleSheet(@Path("id") id: Int, @Body body: GoogleSheetLinkRequest): GoogleSheetResponse
+    @POST("drivers/{id}/inventory/google-sheet/sync") suspend fun syncGoogleSheet(@Path("id") id: Int): GoogleSheetResponse
     @GET("driver/shift") suspend fun myShift(): MyShift
     @GET("driver/inventory") suspend fun mySheet(): DriverSheet
     @DELETE("drivers/{id}") suspend fun deleteDriver(@Path("id") id: Int): DriverDeleteResult

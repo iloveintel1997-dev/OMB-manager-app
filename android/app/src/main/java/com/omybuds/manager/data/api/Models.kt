@@ -569,9 +569,14 @@ data class StockBlock(
     val team: List<ShiftDriver> = emptyList(),
     val totals: SheetTotals = SheetTotals(),
     val updatedAt: String? = null,
+    val googleSheet: GoogleSheetLink? = null,
     val sections: List<SheetSection> = emptyList(),
     val recent: List<SheetMove> = emptyList(),
 )
+@Serializable data class GoogleSheetLink(val url: String, val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null, val unmatched: List<SheetUnmatched> = emptyList())
+@Serializable data class GoogleSheetLinkRequest(val url: String? = null)
+@Serializable data class GoogleSheetResult(val status: String, val changed: Int = 0, val lines: Int = 0, val unmatched: Int = 0, val error: String? = null)
+@Serializable data class GoogleSheetResponse(val result: GoogleSheetResult? = null, val sheet: DriverSheet)
 @Serializable data class SheetAdjust(val wcProductId: Int, val wcVariationId: Int, val delta: Int)
 @Serializable data class SheetSet(val wcProductId: Int, val wcVariationId: Int, val quantity: Int)
 @Serializable data class SheetAddLine(val wcVariationId: Int, val quantity: Int)

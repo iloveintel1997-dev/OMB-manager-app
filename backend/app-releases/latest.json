@@ -1,10 +1,10 @@
 {
-  "versionCode": 16,
-  "versionName": "0.3.9",
-  "file": "omybuds-manager-16.apk",
-  "sha256": "8d081ea214e5bfef5ee2034922e7801e2ee89329368c6e1e0ecbcbf3630b6171",
-  "size": 5753386,
-  "notes": "Each driver has their own stock like their spreadsheets (Excel import, add/take packs); order notifications show the value and open the order; phone orders in the Orders list; quick \u2212/+ in Inventory; drivers with orders on top.",
-  "notesVi": "Kho ri\u00eang t\u1eebng t\u00e0i x\u1ebf gi\u1ed1ng file sheet (nh\u1eadp Excel, th\u00eam/b\u1edbt g\u00f3i), th\u00f4ng b\u00e1o \u0111\u01a1n ghi gi\u00e1 tr\u1ecb v\u00e0 m\u1edf th\u1eb3ng \u0111\u01a1n, \u0111\u01a1n \u0111i\u1ec7n tho\u1ea1i chung danh s\u00e1ch Orders, Kho h\u00e0ng c\u00f3 n\u00fat \u2212/+ nhanh, t\u00e0i x\u1ebf c\u00f3 \u0111\u01a1n l\u00ean \u0111\u1ea7u.",
-  "publishedAt": "2026-12-15T17:53:53.861849+00:00"
+  "versionCode": 17,
+  "versionName": "0.4.0",
+  "file": "omybuds-manager-17.apk",
+  "sha256": "c88884e34f0026f95f31e19e097017684186573780ee2e22f8b09a029aad1ac5",
+  "size": 5786154,
+  "notes": "Link drivers' Google Sheets: the app reads them every 30 minutes.",
+  "notesVi": "Li\u00ean k\u1ebft Google Sheet c\u1ee7a t\u00e0i x\u1ebf: app t\u1ef1 \u0111\u1ecdc m\u1ed7i 30 ph\u00fat.",
+  "publishedAt": "2026-12-15T18:19:43.090264+00:00"
 }

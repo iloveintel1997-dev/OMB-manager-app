@@ -166,6 +166,13 @@ model Driver {
   employmentStatus EmploymentStatus        @default(ACTIVE) @map("employment_status")
   /// Drivers who work as a pair share one stock sheet: this points at the driver who holds it (null = own stock).
   stockHolderId    Int?                    @map("stock_holder_id")
+  /// Link to the driver's Google Sheet (stock holder only); the app reads it every 30 minutes.
+  sheetUrl         String?                 @map("sheet_url") @db.VarChar(500)
+  sheetHash        String?                 @map("sheet_hash") @db.VarChar(64)
+  sheetCheckedAt   DateTime?               @map("sheet_checked_at")
+  sheetChangedAt   DateTime?               @map("sheet_changed_at")
+  sheetError       String?                 @map("sheet_error") @db.VarChar(500)
+  sheetUnmatched   Json?                   @map("sheet_unmatched")
   createdAt        DateTime                @default(now()) @map("created_at")
   updatedAt        DateTime                @updatedAt @map("updated_at")
   user             User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)

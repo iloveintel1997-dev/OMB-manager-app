@@ -6,6 +6,7 @@ import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { GRAM_SCALE, poolFactor, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
 import { syncWebsiteCities } from '../deliveries/website-cities';
+import { syncAllGoogleSheets } from '../inventory/driver-sheet-sync';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema, wooGmt } from '../woocommerce/woo-schemas';
 import { normalizeOrder } from '../woocommerce/order-mapper';
@@ -81,6 +82,11 @@ export class SyncQueueService {
       } catch (err) {
         this.log.warn(`stock status compare failed: ${err instanceof Error ? err.message : err}`);
       }
+    }
+    // Drivers' Google Sheets: read every 30 minutes (as a job, so a slow download never holds up this tick).
+    if (Date.now() < deadline) {
+      const linked = await this.prisma.driver.count({ where: { sheetUrl: { not: null } } });
+      if (linked) await this.enqueueJob('SYNC_DRIVER_SHEETS', {}, { dedupeKey: `driver-sheets:${Math.floor(now.getTime() / 1_800_000)}`, priority: 6 });
     }
     const webhookSetup = Date.now() < deadline ? await this.ensureWebhooks(now) : null;
 
@@ -251,6 +257,12 @@ export class SyncQueueService {
       case 'RECONCILE_ORDERS':
         await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
+      case 'SYNC_DRIVER_SHEETS': {
+        const r = await syncAllGoogleSheets(this.prisma);
+        const bad = r.filter((x) => x.status === 'error');
+        if (bad.length) this.log.warn(`driver sheets: ${bad.map((x) => `#${x.holderId} ${x.error}`).join('; ')}`);
+        return;
+      }
       case 'SYNC_WEBSITE_CITIES':
         await syncWebsiteCities(this.prisma);
         return;

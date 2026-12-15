@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,9 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -64,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +77,9 @@ import androidx.compose.ui.unit.dp
 import com.omybuds.manager.data.api.CatalogProduct
 import com.omybuds.manager.data.api.Driver
 import com.omybuds.manager.data.api.DriverSheet
+import com.omybuds.manager.data.api.GoogleSheetLink
+import com.omybuds.manager.data.api.GoogleSheetLinkRequest
+import com.omybuds.manager.data.api.GoogleSheetResult
 import com.omybuds.manager.data.api.Me
 import com.omybuds.manager.data.api.OmbApi
 import com.omybuds.manager.data.api.SheetAdd
@@ -163,6 +171,7 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
     var pairing by remember { mutableStateOf(false) }
     var importPreview by remember { mutableStateOf<Pair<String, SheetImportResult>?>(null) }
     var showHistory by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -203,6 +212,24 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
                         Icon(Icons.Filled.UploadFile, null, Modifier.size(18.dp)); Text(" " + t("Import Excel"), maxLines = 1)
                     }
                 }
+            }
+            if (canEdit && driverId != null) item {
+                GoogleSheetCard(
+                    sheet.googleSheet, busy, Modifier.padding(horizontal = 16.dp),
+                    onLink = { linking = true },
+                    onSync = {
+                        busy = true
+                        scope.launch {
+                            message = try { val r = api.syncGoogleSheet(driverId); loader.reload(); r.result?.let { sheetResultText(it) } } catch (e: Exception) { e.userMessage() }
+                            busy = false
+                        }
+                    },
+                )
+            } else if (sheet.googleSheet != null) item {
+                Text(
+                    t("This stock follows the driver's Google Sheet.") + (sheet.googleSheet.changedAt?.let { " · " + tf("updated %s", Fmt.dateTime(it)) } ?: ""),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
             if (canPair && driverId != null) item {
                 val partners = sheet.team.filter { it.id != driverId }
@@ -276,6 +303,17 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
                 }
             }
         }
+        if (linking && driverId != null) GoogleSheetLinkDialog(sheet.googleSheet?.url, onDismiss = { linking = false }) { url ->
+            linking = false
+            busy = true
+            scope.launch {
+                message = try {
+                    val r = api.linkGoogleSheet(driverId, GoogleSheetLinkRequest(url)); loader.reload()
+                    r.result?.let { sheetResultText(it) } ?: t("Google Sheet unlinked. The stock stays as it is.")
+                } catch (e: Exception) { e.userMessage() }
+                busy = false
+            }
+        }
         if (pairing && driverId != null) PairDialog(driverId, sheet, allDrivers, onDismiss = { pairing = false }) { partner ->
             pairing = false
             busy = true
@@ -288,6 +326,78 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
             }
         }
     }
+}
+
+private fun sheetResultText(r: GoogleSheetResult): String = when (r.status) {
+    "updated" -> tf("Read from Google Sheet: %s lines, %s changed.", r.lines, r.changed) + if (r.unmatched > 0) " " + tf("%s lines not recognised.", r.unmatched) else ""
+    "unchanged" -> t("Google Sheet has not changed.")
+    else -> r.error?.let { t(it) } ?: t("Could not read the sheet.")
+}
+
+/** The driver's Google Sheet: the app reads it every 30 minutes and follows it. */
+@Composable
+private fun GoogleSheetCard(g: GoogleSheetLink?, busy: Boolean, modifier: Modifier, onLink: () -> Unit, onSync: () -> Unit) {
+    val uri = LocalUriHandler.current
+    var showUnmatched by remember { mutableStateOf(false) }
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)), modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.TableChart, null, tint = OmbGreen, modifier = Modifier.size(22.dp))
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(t("Google Sheet"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (g == null) t("Not linked. Link the driver's sheet and the app follows it every 30 minutes.")
+                        else listOfNotNull(
+                            g.changedAt?.let { tf("updated %s", Fmt.dateTime(it)) },
+                            g.checkedAt?.let { tf("checked %s", Fmt.dateTime(it)) },
+                        ).joinToString(" · ").ifBlank { t("Waiting for the first read") },
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (g == null) FilledTonalButton(onClick = onLink, enabled = !busy) { Text(t("Link")) }
+            }
+            if (g != null) {
+                g.error?.let { Text(t(it), color = OmbError, style = MaterialTheme.typography.bodySmall) }
+                if (g.unmatched.isNotEmpty()) {
+                    TextButton(onClick = { showUnmatched = !showUnmatched }, contentPadding = PaddingValues(0.dp)) {
+                        Text(tf("%s lines not recognised", g.unmatched.size) + if (showUnmatched) " ▲" else " ▼", color = OmbWarn, style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (showUnmatched) g.unmatched.forEach { u ->
+                        Text("• " + listOf(u.product, u.size, u.value).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = onSync, enabled = !busy, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Sync, null, Modifier.size(18.dp)); Text(" " + t("Sync now"), maxLines = 1) }
+                    OutlinedButton(onClick = { runCatching { uri.openUri(g.url) } }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.OpenInNew, null, Modifier.size(18.dp)); Text(" " + t("Open"), maxLines = 1) }
+                    TextButton(onClick = onLink, enabled = !busy) { Text(t("Change")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoogleSheetLinkDialog(current: String?, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    var url by remember { mutableStateOf(current ?: "") }
+    val ok = url.contains("docs.google.com/spreadsheets/")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Link Google Sheet")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(t("Paste the link of the driver's sheet. In Google Sheets: Share → General access → Anyone with the link → Viewer."), style = MaterialTheme.typography.bodySmall)
+                Text(t("The sheet is the master: every 30 minutes, if the sheet changed, the app sets this stock to it. Products not in the sheet come off."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(url, { url = it.trim() }, placeholder = { Text("https://docs.google.com/spreadsheets/d/…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(url) }, enabled = ok) { Text(t("Save and read now")) } },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = { onSave(null) }) { Text(t("Unlink"), color = OmbError) }
+                TextButton(onClick = onDismiss) { Text(t("Cancel")) }
+            }
+        },
+    )
 }
 
 private fun moveLabel(type: String): String = t(

@@ -10,6 +10,15 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            17, "0.4.0",
+            en = listOf(
+                "Drivers' Google Sheets: tap a driver → Inventory → Google Sheet → Link, and paste the link of their sheet. The app reads it every 30 minutes and follows it (the sheet is the master). \"Sync now\" reads it at once. The sheet must be shared as \"Anyone with the link → Viewer\".",
+            ),
+            vi = listOf(
+                "Google Sheet của tài xế: chạm vào tài xế → Kho hàng → Google Sheet → Liên kết, rồi dán link sheet của họ. App tự đọc sheet mỗi 30 phút và làm theo sheet (sheet là gốc). Nút \"Đồng bộ ngay\" đọc ngay lập tức. Sheet phải được chia sẻ \"Anyone with the link → Viewer\".",
+            ),
+        ),
+        ReleaseNotes(
             16, "0.3.9",
             en = listOf(
                 "Each driver has their own stock, like their spreadsheets: tap a driver → Inventory. One table per category with the sizes as columns; tap a number to add or take packs. Add products, or import the driver's Excel file directly. Two drivers working as a pair can share one stock. The old \"bag\" feature is removed.",

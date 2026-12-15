@@ -8,7 +8,7 @@ import { P } from '../common/permissions';
 import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
 import { packBalances, packsForOrders, sizeRank, trackedLines } from '../inventory/driver-packs';
 import { loadCatalog, shortSize } from '../inventory/driver-catalog';
-import { matchCells, readDriverSheet } from '../inventory/driver-sheet-import';
+import { applySheetLines, buildSheetLines, googleSheetId, SheetSyncError, sortLines, syncGoogleSheet } from '../inventory/driver-sheet-sync';
 import { computeShift, currentShiftStart } from './driver-shift';
 
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
@@ -19,6 +19,8 @@ const setSchema = z.object({ ...lineKey, quantity: z.number().int().min(0).max(1
 const addSchema = z.object({ wcProductId: z.number().int().positive(), lines: z.array(z.object({ wcVariationId: z.number().int().min(0), quantity: z.number().int().min(0).max(100000) })).min(1).max(30) });
 const removeSchema = z.object({ wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0).optional() });
 const importSchema = z.object({ fileBase64: z.string().min(10).max(1_500_000), apply: z.boolean().default(false), replace: z.boolean().default(false) });
+
+const sheetLinkSchema = z.object({ url: z.string().max(500).nullable().optional() });
 
 const sectionRank = (t: string) => {
   const i = SECTION_ORDER.indexOf(t.toLowerCase());
@@ -186,45 +188,57 @@ export class DriverOpsController {
   async importSheet(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(importSchema)) b: z.infer<typeof importSchema>) {
     const d = await this.driver(id);
     const holder = d.stockHolderId ?? d.id;
-    let parsed: Awaited<ReturnType<typeof readDriverSheet>>;
+    let built: Awaited<ReturnType<typeof buildSheetLines>>;
     try {
-      parsed = await readDriverSheet(Buffer.from(b.fileBase64, 'base64'));
-    } catch {
-      throw new BadRequestException('This file could not be read. Choose an Excel file (.xlsx).');
+      built = await buildSheetLines(this.prisma, Buffer.from(b.fileBase64, 'base64'));
+    } catch (err) {
+      if (err instanceof SheetSyncError) throw new BadRequestException(err.message);
+      throw err;
     }
-    if (!parsed.cells.length) throw new BadRequestException('No stock table found. The sheet needs a PRODUCT column and size columns such as 1 oz, 1/2 oz, 1/4 oz.');
-    const { matched, unmatched } = matchCells(parsed.cells, await loadCatalog(this.prisma));
-    // Same product and size twice in the file (e.g. two blocks): counts add up.
-    const lines = new Map<string, { wcProductId: number; wcVariationId: number; productName: string; option: string; quantity: number; from: string[] }>();
-    for (const m of matched) {
-      const k = `${m.wcProductId}:${m.wcVariationId}`;
-      const l = lines.get(k) ?? { wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, productName: m.productName, option: m.option, quantity: 0, from: [] };
-      l.quantity += m.qty ?? 0;
-      if (!l.from.includes(m.product)) l.from.push(m.product);
-      lines.set(k, l);
-    }
+    const { lines, unmatched } = built;
     const bal = await packBalances(this.prisma, holder);
     const preview = {
-      sheets: parsed.sheets,
-      matched: [...lines.values()].sort((a, c) => a.productName.localeCompare(c.productName) || sizeRank(a.option) - sizeRank(c.option)).map((l) => ({ ...l, current: bal.get(`${l.wcProductId}:${l.wcVariationId}`) ?? 0 })),
-      unmatched: unmatched.map((x) => ({ product: x.product, size: x.size, value: x.raw, reason: x.reason })),
+      sheets: built.sheets,
+      matched: sortLines(lines.values()).map((l) => ({ ...l, current: bal.get(`${l.wcProductId}:${l.wcVariationId}`) ?? 0 })),
+      unmatched,
       applied: false,
     };
     if (!b.apply) return preview;
     const idem = parseIdempotencyKey(key);
     await this.prisma.$transaction(async (tx) => {
-      for (const l of lines.values()) await this.count(tx, holder, l.wcProductId, l.wcVariationId, l.quantity, `import:${idem}:${l.wcProductId}:${l.wcVariationId}`, u.id, 'Imported from spreadsheet');
-      if (b.replace) {
-        const balNow = await packBalances(tx, holder);
-        for (const k of await trackedLines(tx, [holder])) {
-          const [, p, v] = k.split(':').map(Number);
-          if (lines.has(`${p}:${v}`)) continue;
-          await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: p, wcVariationId: v, type: 'CLEAR', quantityDelta: -(balNow.get(`${p}:${v}`) ?? 0), reference: `import:${idem}:clear:${p}:${v}`, actorUserId: u.id, note: 'Not in imported spreadsheet' }], skipDuplicates: true });
-        }
-      }
+      await applySheetLines(tx, holder, lines, { ref: `import:${idem}`, actorUserId: u.id, note: 'Imported from spreadsheet', replace: b.replace });
       await this.audit.record({ actorUserId: u.id, action: 'driver.stock.import', entityType: 'driver', entityId: holder, after: { lines: lines.size, unmatched: unmatched.length, replace: b.replace } }, tx);
     });
     return { ...preview, applied: true };
+  }
+
+  /**
+   * Links (or unlinks, with null) the driver's Google Sheet. The sheet becomes the master: it is read at once and then
+   * every 30 minutes; whenever it changed, the app's sheet is set to it.
+   */
+  @Post('drivers/:id/inventory/google-sheet')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async linkGoogleSheet(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(sheetLinkSchema)) b: z.infer<typeof sheetLinkSchema>) {
+    const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
+    const url = b.url?.trim() || null;
+    if (url && !googleSheetId(url)) throw new BadRequestException('Paste the link of a Google Sheet (docs.google.com/spreadsheets/…).');
+    await this.prisma.driver.update({ where: { id: holder }, data: { sheetUrl: url, sheetHash: null, sheetError: null, sheetCheckedAt: null, sheetChangedAt: null, sheetUnmatched: Prisma.DbNull } });
+    await this.audit.record({ actorUserId: u.id, action: url ? 'driver.sheet.link' : 'driver.sheet.unlink', entityType: 'driver', entityId: holder, after: { url } });
+    const result = url ? await syncGoogleSheet(this.prisma, holder, { force: true, actorUserId: u.id }) : null;
+    return { result, sheet: await this.sheetView(id) };
+  }
+
+  /** Reads the linked Google Sheet now and applies it (also when it did not change). */
+  @Post('drivers/:id/inventory/google-sheet/sync')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async syncSheetNow(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
+    const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
+    const result = await syncGoogleSheet(this.prisma, holder, { force: true, actorUserId: u.id });
+    return { result, sheet: await this.sheetView(id) };
   }
 
   // ── Driver's own view ──
@@ -270,7 +284,7 @@ export class DriverOpsController {
     const d = await this.prisma.driver.findUnique({ where: { id: driverId }, select: { id: true, name: true, stockHolderId: true } });
     if (!d) throw new NotFoundException('Unknown driver');
     const holderId = d.stockHolderId ?? d.id;
-    const holder = holderId === d.id ? d : await this.prisma.driver.findUnique({ where: { id: holderId }, select: { id: true, name: true, stockHolderId: true } });
+    const holder = await this.prisma.driver.findUnique({ where: { id: holderId }, select: { id: true, name: true, sheetUrl: true, sheetCheckedAt: true, sheetChangedAt: true, sheetError: true, sheetUnmatched: true } });
     const team = await this.prisma.driver.findMany({ where: { OR: [{ id: holderId }, { stockHolderId: holderId }], employmentStatus: { not: 'TERMINATED' } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
     const tracked = await trackedLines(this.prisma, [holderId]);
     const bal = await packBalances(this.prisma, holderId);
@@ -307,6 +321,9 @@ export class DriverOpsController {
       team,
       totals: { packs, products: catalog.length, low },
       updatedAt: last?.createdAt.toISOString() ?? null,
+      googleSheet: holder?.sheetUrl
+        ? { url: holder.sheetUrl, checkedAt: holder.sheetCheckedAt?.toISOString() ?? null, changedAt: holder.sheetChangedAt?.toISOString() ?? null, error: holder.sheetError, unmatched: Array.isArray(holder.sheetUnmatched) ? holder.sheetUnmatched : [] }
+        : null,
       sections: [...sections.values()]
         .sort((a, c) => sectionRank(a.title) - sectionRank(c.title) || a.title.localeCompare(c.title))
         .map((s) => ({ title: s.title, columns: [...s.columns].sort((a, c) => sizeRank(a) - sizeRank(c)), rows: (s.rows as { name: string }[]).sort((a, c) => a.name.localeCompare(c.name)) })),

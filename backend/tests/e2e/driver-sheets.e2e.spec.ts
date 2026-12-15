@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { auth, createHarness, Harness, signedWebhook, tick } from './harness';
 import { wooOrder } from '../fixtures/woo';
 import { ProductSyncService } from '../../src/synchronization/product-sync.service';
+import { googleSheetId, syncGoogleSheet } from '../../src/inventory/driver-sheet-sync';
 
 /**
  * Paul / Cat: every driver has their own inventory, like their spreadsheets (packs per product and size). The owner
@@ -179,5 +180,47 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     expect(await onHand(vapeId)).toBe(before + 2);
     await post(`/inventory/items/${vapeId}/adjust`, { amount: 999, unit: 'unit', direction: 'remove' }).expect(400);
     await post(`/inventory/items/${poolId}/adjust`, { amount: 0.25, unit: 'oz', direction: 'remove' }).expect(200);
+  });
+
+  it('reads the driver\'s Google Sheet: applies it when it changed, leaves the app alone when it did not', async () => {
+    const xlsx = async (quarter: string) => {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Josh');
+      ws.addRow(['PRODUCT', '1 oz', '1/2 oz', '1/4 oz']);
+      ws.addRow(['TANGILOPE', '', '', quarter]);
+      return Buffer.from(await wb.xlsx.writeBuffer());
+    };
+    let file = await xlsx('6');
+    let calls = 0;
+    const fetcher = (async () => { calls++; return new Response(new Uint8Array(file), { status: 200, headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } }); }) as unknown as typeof fetch;
+    expect(googleSheetId('https://docs.google.com/spreadsheets/d/1_kg1SFRx7mFkXZ__ddJ4xeipDjpe1M4Uva1KUNLrftI/edit?gid=7#gid=7')).toBe('1_kg1SFRx7mFkXZ__ddJ4xeipDjpe1M4Uva1KUNLrftI');
+    await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet`, { url: 'https://example.com/sheet' }).expect(400);
+    await h.prisma.driver.update({ where: { id: h.driverIds.driver }, data: { sheetUrl: 'https://docs.google.com/spreadsheets/d/1_kg1SFRx7mFkXZ__ddJ4xeipDjpe1M4Uva1KUNLrftI/edit' } });
+    const r1 = await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher });
+    expect(r1).toMatchObject({ status: 'updated', lines: 1 });
+    let s = await sheet();
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 6 });
+    expect(cell(s, 1200, 1202)).toMatchObject({ onSheet: false }); // not in the Google Sheet: comes off
+    // A delivery deducts in the app; an unchanged sheet does not undo it.
+    await h.prisma.driverPackMovement.create({ data: { holderDriverId: h.driverIds.driver, wcProductId: 1200, wcVariationId: 1201, type: 'SALE', quantityDelta: -1, reference: 'gs-test-sale' } });
+    const rows = await h.prisma.driverPackMovement.count();
+    expect(await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher })).toMatchObject({ status: 'unchanged' });
+    expect(await h.prisma.driverPackMovement.count()).toBe(rows);
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 5 });
+    // The driver edits the sheet: the sheet wins.
+    file = await xlsx('12');
+    expect(await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher })).toMatchObject({ status: 'updated', changed: 1 });
+    s = await sheet();
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 12 });
+    expect((s as unknown as { googleSheet: { error: string | null } }).googleSheet).toMatchObject({ error: null });
+    // Not shared: Google answers with a sign-in page; nothing changes and the reason shows.
+    const privateFetch = (async () => new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })) as unknown as typeof fetch;
+    expect(await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher: privateFetch, force: true })).toMatchObject({ status: 'error' });
+    s = await sheet();
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 12 });
+    expect((s as unknown as { googleSheet: { error: string } }).googleSheet.error).toMatch(/not shared/);
+    expect(calls).toBe(3);
+    await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet`, { url: null }).expect(200);
+    expect((await sheet() as unknown as { googleSheet: unknown }).googleSheet).toBeNull();
   });
 });
