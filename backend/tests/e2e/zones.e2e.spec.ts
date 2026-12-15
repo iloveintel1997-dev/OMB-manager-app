@@ -59,6 +59,15 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     expect(detail.deliveryJob.zone.name).toBe('Downtown');
   });
 
+  it('a zone that names a known city covers all of its postal areas (Mississauga L5B without typing prefixes)', async () => {
+    const { matchZone } = await import('../../src/deliveries/zones');
+    const zones = [{ id: 1, name: 'West', postcodePrefixes: [], cities: ['mississauga'], isActive: true }, { id: 2, name: 'Brampton', postcodePrefixes: [], cities: [], isActive: true }];
+    expect(matchZone(zones, { postcode: 'L5B 2C9', city: 'Somewhere' })?.zone.name).toBe('West');
+    expect(matchZone(zones, { postcode: 'L6Y 1A1', city: '' })?.zone.name).toBe('Brampton'); // zone name is a known city
+    expect(matchZone(zones, { postcode: 'K1A 0B1', city: 'Ottawa' })).toBeNull();
+    expect((await h.http().get('/delivery-zones/presets').set(auth(h.tokens.manager)).expect(200)).body.items.find((c: { city: string }) => c.city === 'Mississauga').postcodePrefixes).toContain('L5B');
+  });
+
   it('admin adds a driver with only a name and zones (no email or app login); waiting orders get them suggested', async () => {
     const zones = (await h.http().get('/delivery-zones').set(auth(h.tokens.admin)).expect(200)).body.items;
     const miss = zones.find((z: { name: string }) => z.name === 'Mississauga').id;

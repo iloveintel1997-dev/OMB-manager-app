@@ -17,6 +17,7 @@ import { AppModule } from './app.module';
 import { env } from './config/env';
 import { PrismaService } from './prisma/prisma.service';
 import { seed } from './bootstrap/seed';
+import { refreshAllWaiting } from './deliveries/zones';
 
 export async function createApp(): Promise<NestExpressApplication> {
   const e = env();
@@ -45,6 +46,13 @@ async function bootstrap() {
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('Startup seed failed', err instanceof Error ? err.message : err);
+  }
+  // Zone rules can change between versions (e.g. built-in city postal areas): re-check waiting deliveries.
+  try {
+    await refreshAllWaiting(app.get(PrismaService) as never);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('Startup zone refresh failed', err instanceof Error ? err.message : err);
   }
 }
 
