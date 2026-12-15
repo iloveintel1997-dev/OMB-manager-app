@@ -413,8 +413,11 @@ export class SyncQueueService {
     if (!this.woo.configured || !e.WOO_MANAGE_WEBHOOKS || !e.WOO_WEBHOOK_SECRET) return null;
     const key = 'woo.webhooks.lastCheck';
     const last = await this.prisma.systemSetting.findUnique({ where: { key } });
-    const lastAt = (last?.value as { at?: string } | null)?.at;
-    if (!force && lastAt && now.getTime() - new Date(lastAt).getTime() < 3_600_000) return null;
+    const lastAt = (last?.value as { at?: string; site?: string } | null)?.at;
+    const site = e.WOO_BASE_URL ?? '';
+    // Hourly check, and at once when the connected website changed since the last check.
+    const sameSite = (last?.value as { site?: string } | null)?.site === site;
+    if (!force && lastAt && sameSite && now.getTime() - new Date(lastAt).getTime() < 3_600_000) return null;
     const deliveryUrl = `${e.PUBLIC_API_URL.replace(/\/+$/, '')}/webhooks/woocommerce`;
     let result: string;
     try {
@@ -431,7 +434,7 @@ export class SyncQueueService {
       result = `failed: ${(err as Error).message.slice(0, 200)}`;
       this.log.warn(`Webhook setup ${result}`);
     }
-    await this.prisma.systemSetting.upsert({ where: { key }, create: { key, value: { at: now.toISOString(), result } }, update: { value: { at: now.toISOString(), result } } });
+    await this.prisma.systemSetting.upsert({ where: { key }, create: { key, value: { at: now.toISOString(), result, site } }, update: { value: { at: now.toISOString(), result, site } } });
     return result;
   }
 

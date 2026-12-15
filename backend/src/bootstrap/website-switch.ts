@@ -69,6 +69,7 @@ export async function handleWebsiteSwitch(prisma: PrismaService): Promise<{ swit
         for (const t of WEBSITE_TABLES) await tx.$executeRawUnsafe(`DELETE FROM \`${t}\``);
         await tx.$executeRawUnsafe('DELETE FROM `driver_compensation` WHERE `delivery_job_id` IS NOT NULL');
         await tx.$executeRawUnsafe("DELETE FROM `synchronization_checkpoints` WHERE `name` IN ('orders.modified_after', 'products.modified_after')");
+        await tx.$executeRawUnsafe("DELETE FROM `system_settings` WHERE `key` = 'woo.webhooks.lastCheck'"); // set up webhooks on the new site at once
       } finally {
         await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
       }
