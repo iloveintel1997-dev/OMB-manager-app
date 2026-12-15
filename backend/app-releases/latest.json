@@ -1,10 +1,10 @@
 {
-  "versionCode": 15,
-  "versionName": "0.3.8",
-  "file": "omybuds-manager-15.apk",
-  "sha256": "3a57ffdeffc17a83964dbd52b06771fc9978b075c5b6e1cf0c75cb1033a40231",
-  "size": 5655062,
-  "notes": "Driver bags (stock per driver, deducted on delivery); end-of-shift report with cash and EMT.",
-  "notesVi": "T\u00fai h\u00e0ng ri\u00eang cho t\u1eebng t\u00e0i x\u1ebf, t\u1ef1 tr\u1eeb khi giao; b\u00e1o c\u00e1o cu\u1ed1i ca (s\u1ed1 \u0111\u01a1n, ti\u1ec1n m\u1eb7t, EMT) v\u00e0 ch\u1ed1t ca.",
-  "publishedAt": "2026-12-15T16:46:30.099641+00:00"
+  "versionCode": 16,
+  "versionName": "0.3.9",
+  "file": "omybuds-manager-16.apk",
+  "sha256": "8d081ea214e5bfef5ee2034922e7801e2ee89329368c6e1e0ecbcbf3630b6171",
+  "size": 5753386,
+  "notes": "Each driver has their own stock like their spreadsheets (Excel import, add/take packs); order notifications show the value and open the order; phone orders in the Orders list; quick \u2212/+ in Inventory; drivers with orders on top.",
+  "notesVi": "Kho ri\u00eang t\u1eebng t\u00e0i x\u1ebf gi\u1ed1ng file sheet (nh\u1eadp Excel, th\u00eam/b\u1edbt g\u00f3i), th\u00f4ng b\u00e1o \u0111\u01a1n ghi gi\u00e1 tr\u1ecb v\u00e0 m\u1edf th\u1eb3ng \u0111\u01a1n, \u0111\u01a1n \u0111i\u1ec7n tho\u1ea1i chung danh s\u00e1ch Orders, Kho h\u00e0ng c\u00f3 n\u00fat \u2212/+ nhanh, t\u00e0i x\u1ebf c\u00f3 \u0111\u01a1n l\u00ean \u0111\u1ea7u.",
+  "publishedAt": "2026-12-15T17:53:53.861849+00:00"
 }

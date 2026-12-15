@@ -1,0 +1,183 @@
+import ExcelJS from 'exceljs';
+import { auth, createHarness, Harness, signedWebhook, tick } from './harness';
+import { wooOrder } from '../fixtures/woo';
+import { ProductSyncService } from '../../src/synchronization/product-sync.service';
+
+/**
+ * Paul / Cat: every driver has their own inventory, like their spreadsheets (packs per product and size). The owner
+ * can see it, add and take away stock; deliveries and phone orders by that driver come off their sheet.
+ * Also: orders completed and cash / EMT at the end of a shift.
+ */
+describe('Driver stock sheets and shifts (e2e)', () => {
+  let h: Harness;
+  let vapeId: number;
+  let poolId: number;
+  const now = () => new Date().toISOString().slice(0, 19);
+  beforeAll(async () => {
+    h = await createHarness();
+    await h.prisma.productCache.create({ data: { wcProductId: 1100, name: 'Vape Pen', slug: 'vape-pen', type: 'simple', status: 'publish', manageStock: false, stockStatus: 'instock', price: '40.00', categories: ['Vape pen'], dateModified: new Date('2026-12-01') } });
+    vapeId = (await h.prisma.inventoryItem.create({ data: { wcProductId: 1100, wcVariationId: 0, label: 'Vape Pen' } })).id;
+    const p = await h.prisma.productCache.create({ data: { wcProductId: 1200, name: 'Tangilope', slug: 'tangilope', type: 'variable', status: 'publish', manageStock: false, stockStatus: 'instock', categories: ['Flowers'], dateModified: new Date('2026-12-01') } });
+    for (const v of [{ id: 1201, option: '1/4 OZ', price: '75.00' }, { id: 1202, option: '1/2 OZ', price: '140.00' }, { id: 1203, option: '1 OZ', price: '260.00' }]) {
+      await h.prisma.productVariationCache.create({ data: { wcVariationId: v.id, wcProductId: 1200, productId: p.id, attributes: [{ name: 'Weight', option: v.option }], label: `Tangilope – ${v.option}`, price: v.price, manageStock: false, stockStatus: 'instock', dateModified: new Date('2026-12-01') } });
+      await h.prisma.inventoryItem.create({ data: { wcProductId: 1200, wcVariationId: v.id, label: `Tangilope – ${v.option}` } });
+    }
+    await h.app.get(ProductSyncService).rebuildWeightPools();
+    poolId = (await h.prisma.inventoryItem.findUniqueOrThrow({ where: { wcProductId_wcVariationId: { wcProductId: 1200, wcVariationId: 0 } } })).id;
+    await h.http().post(`/inventory/items/${vapeId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'sh-cnt-000001').send({ amount: 10, unit: 'unit' }).expect(200);
+    await h.http().post(`/inventory/items/${poolId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'sh-cnt-000002').send({ amount: 10, unit: 'oz' }).expect(200);
+  });
+  afterAll(async () => h.close());
+
+  type Cell = { wcVariationId: number; option: string; qty: number | null; forOrders: number; onSheet: boolean };
+  type Sheet = { holder: { id: number }; team: { id: number }[]; totals: { packs: number }; sections: { title: string; columns: string[]; rows: { wcProductId: number; name: string; cells: Cell[] }[] }[] };
+  const sheet = async (driverId = h.driverIds.driver) => (await h.http().get(`/drivers/${driverId}/inventory`).set(auth(h.tokens.admin)).expect(200)).body as Sheet;
+  const cell = (s: Sheet, p: number, v: number) => s.sections.flatMap((x) => x.rows).find((r) => r.wcProductId === p)?.cells.find((c) => c.wcVariationId === v);
+  const onHand = async (id: number) => (await h.prisma.inventoryItem.findUniqueOrThrow({ where: { id } })).onHand;
+  const deliver = async (jobId: number, tag: string) => {
+    for (const [i, st] of ['PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED'].entries()) {
+      await h.http().post(`/deliveries/${jobId}/status`).set(auth(h.tokens.admin)).send({ toStatus: st, operationId: `sh-${tag}-00000${i}`, idVerified: true }).expect((r) => expect([200, 201]).toContain(r.status));
+    }
+  };
+  let key = 0;
+  const post = (path: string, body: object) => h.http().post(path).set(auth(h.tokens.admin)).set('Idempotency-Key', `sheet-key-${String(++key).padStart(6, '0')}`).send(body);
+
+  it('puts a product on a driver\'s sheet and adds / takes packs', async () => {
+    await post(`/drivers/${h.driverIds.driver}/inventory/add`, { wcProductId: 1200, lines: [{ wcVariationId: 1201, quantity: 8 }, { wcVariationId: 1202, quantity: 3 }] }).expect(200);
+    await post(`/drivers/${h.driverIds.driver}/inventory/adjust`, { wcProductId: 1200, wcVariationId: 1201, delta: 2 }).expect(200);
+    await post(`/drivers/${h.driverIds.driver}/inventory/adjust`, { wcProductId: 1200, wcVariationId: 1202, delta: -1 }).expect(200);
+    await post(`/drivers/${h.driverIds.driver}/inventory/adjust`, { wcProductId: 1200, wcVariationId: 1202, delta: -5 }).expect(400);
+    const s = await sheet();
+    expect(s.sections[0]).toMatchObject({ title: 'Flowers', columns: ['1 oz', '1/2 oz', '1/4 oz'] });
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 10, onSheet: true });
+    expect(cell(s, 1200, 1202)).toMatchObject({ qty: 2 });
+    expect(cell(s, 1200, 1203)).toMatchObject({ qty: null, onSheet: false });
+    expect(s.totals.packs).toBe(12);
+    // Other drivers' sheets are separate; a driver sees only their own, without costs.
+    expect((await sheet(h.driverIds.driver2)).sections).toEqual([]);
+    const mine = (await h.http().get('/driver/inventory').set(auth(h.tokens.driver)).expect(200)).body;
+    expect(cell(mine, 1200, 1201)).toMatchObject({ qty: 10 });
+    expect(JSON.stringify(mine)).not.toMatch(/cost|profit|price/i);
+    await h.http().get(`/drivers/${h.driverIds.driver2}/inventory`).set(auth(h.tokens.driver)).expect(403);
+    await h.http().post(`/drivers/${h.driverIds.driver}/inventory/adjust`).set(auth(h.tokens.driver)).set('Idempotency-Key', 'sheet-drv-000001').send({ wcProductId: 1200, wcVariationId: 1201, delta: 5 }).expect(403);
+  });
+
+  it('a delivery by that driver comes off their sheet, not the main stock; other products use the main stock', async () => {
+    const before = await onHand(poolId);
+    await signedWebhook(h, 'order.created', wooOrder({ id: 7501, payment: 'cod', created: now(), lines: [{ id: 75011, productId: 1200, variationId: 1201, qty: 2, subtotal: '150.00' }, { id: 75012, productId: 1100, qty: 1, subtotal: '40.00' }] })).expect(200);
+    await tick(h);
+    const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 7501 } } });
+    await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver }).expect(200);
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 10, forOrders: 2 });
+    const send = (body: object) => h.http().post(`/driver/deliveries/${job.id}/status`).set(auth(h.tokens.driver)).send(body);
+    await send({ toStatus: 'PICKED_UP', operationId: 'sh-op-000001' }).expect(200);
+    await send({ toStatus: 'OUT_FOR_DELIVERY', operationId: 'sh-op-000002' }).expect(200);
+    await send({ toStatus: 'DELIVERED', operationId: 'sh-op-000003', idVerified: true }).expect(200);
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 8, forOrders: 0 });
+    expect(await onHand(poolId)).toBe(before);
+    expect(await onHand(vapeId)).toBe(9);
+    // The same order arriving again from the website changes nothing.
+    await signedWebhook(h, 'order.updated', wooOrder({ id: 7501, payment: 'cod', created: now(), modified: now(), lines: [{ id: 75011, productId: 1200, variationId: 1201, qty: 2, subtotal: '150.00' }, { id: 75012, productId: 1100, qty: 1, subtotal: '40.00' }] })).expect(200);
+    await tick(h);
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 8 });
+    expect(await onHand(vapeId)).toBe(9);
+  });
+
+  it('a phone order taken by the driver comes off their sheet; cancelling puts it back', async () => {
+    const sale = (await post('/manual-sales', { customerName: 'Pat', driverId: h.driverIds.driver, paymentMethod: 'EMT', lines: [{ wcProductId: 1200, wcVariationId: 1202, quantity: 1, unitPrice: '40.00' }] }).expect(200)).body;
+    expect(sale).toMatchObject({ driverId: h.driverIds.driver, paymentMethod: 'EMT' });
+    expect(cell(await sheet(), 1200, 1202)).toMatchObject({ qty: 1 });
+    const other = (await post('/manual-sales', { driverId: h.driverIds.driver, paymentMethod: 'CASH', lines: [{ wcProductId: 1200, wcVariationId: 1202, quantity: 1 }] }).expect(200)).body;
+    expect(cell(await sheet(), 1200, 1202)).toMatchObject({ qty: 0 });
+    await h.http().post(`/manual-sales/${other.id}/void`).set(auth(h.tokens.admin)).send({ reason: 'mistake' }).expect(200);
+    expect(cell(await sheet(), 1200, 1202)).toMatchObject({ qty: 1 });
+  });
+
+  it('two drivers working as a pair share one sheet', async () => {
+    await h.http().patch(`/drivers/${h.driverIds.driver2}`).set(auth(h.tokens.admin)).send({ shareStockWith: h.driverIds.driver }).expect(200);
+    const s = await sheet(h.driverIds.driver2);
+    expect(s.holder.id).toBe(h.driverIds.driver);
+    expect(s.team.map((t) => t.id).sort()).toEqual([h.driverIds.driver, h.driverIds.driver2].sort());
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 8 });
+    await signedWebhook(h, 'order.created', wooOrder({ id: 7502, payment: 'bacs', created: now(), lines: [{ id: 75021, productId: 1200, variationId: 1201, qty: 1, subtotal: '75.00' }] })).expect(200);
+    await tick(h);
+    const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 7502 } } });
+    await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver2 }).expect(200);
+    await deliver(job.id, 'pair');
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 7 });
+    await h.http().patch(`/drivers/${h.driverIds.driver2}`).set(auth(h.tokens.admin)).send({ shareStockWith: 0 }).expect(200);
+    expect((await sheet(h.driverIds.driver2)).sections).toEqual([]);
+  });
+
+  it('imports the driver\'s spreadsheet: preview first, then set the counts', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Josh');
+    ws.addRow(['JOSH', '', '', 'WEST']);
+    ws.addRow(['PRODUCT', '1 oz', '1/2 oz', '1/4 oz', '', 'PRODUCT', 'INDICA', 'SATIVA']);
+    ws.addRow(['TANGELOPE', '', '5', '9 new', '', 'VAPE PEN', 3, '']);
+    ws.addRow(['MYSTERY KUSH', '', 2, '', '', '', '', '']);
+    ws.addRow(['BOTTOM LIST', 'BOTTOM LIST', 'BOTTOM LIST', 'BOTTOM LIST']);
+    const fileBase64 = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+    const preview = (await post(`/drivers/${h.driverIds.driver}/inventory/import`, { fileBase64 }).expect(200)).body;
+    expect(preview.applied).toBe(false);
+    expect(preview.matched).toEqual(expect.arrayContaining([
+      expect.objectContaining({ wcProductId: 1200, wcVariationId: 1202, quantity: 5, current: 1 }),
+      expect.objectContaining({ wcProductId: 1200, wcVariationId: 1201, quantity: 9, current: 7 }),
+      expect.objectContaining({ wcProductId: 1100, wcVariationId: 0, quantity: 3 }),
+    ]));
+    expect(preview.unmatched).toEqual([expect.objectContaining({ product: 'MYSTERY KUSH' })]);
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 7 }); // preview changes nothing
+    await post(`/drivers/${h.driverIds.driver}/inventory/import`, { fileBase64, apply: true }).expect(200);
+    const s = await sheet();
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 9 });
+    expect(cell(s, 1200, 1202)).toMatchObject({ qty: 5 });
+    expect(cell(s, 1100, 0)).toMatchObject({ qty: 3 });
+    await post(`/drivers/${h.driverIds.driver}/inventory/import`, { fileBase64: Buffer.from('not excel').toString('base64') }).expect(400);
+  });
+
+  it('removing a product from the sheet sends its orders back to the main stock', async () => {
+    await post(`/drivers/${h.driverIds.driver}/inventory/remove`, { wcProductId: 1100 }).expect(200);
+    expect(cell(await sheet(), 1100, 0)).toBeUndefined();
+    await signedWebhook(h, 'order.created', wooOrder({ id: 7503, payment: 'cod', created: now(), lines: [{ id: 75031, productId: 1100, qty: 1, subtotal: '40.00' }] })).expect(200);
+    await tick(h);
+    const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 7503 } } });
+    await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver }).expect(200);
+    await deliver(job.id, 'rmv');
+    expect(await onHand(vapeId)).toBe(8);
+  });
+
+  it('shift report: orders completed, cash and EMT; closing records the cash handed in', async () => {
+    const s = (await h.http().get(`/drivers/${h.driverIds.driver}/shift`).set(auth(h.tokens.admin)).expect(200)).body.current;
+    expect(s).toMatchObject({ websiteDelivered: 2, phoneDelivered: 1, failed: 0 });
+    const mine = (await h.http().get('/driver/shift').set(auth(h.tokens.driver)).expect(200)).body;
+    expect(mine.current.delivered).toBe(s.delivered);
+    expect(JSON.stringify(mine)).not.toMatch(/cost|profit/i);
+    await h.http().get('/drivers/shifts').set(auth(h.tokens.driver)).expect(403);
+    const closed = (await h.http().post(`/drivers/${h.driverIds.driver}/shift/close`).set(auth(h.tokens.admin)).send({ cashReceived: '100.00' }).expect(200)).body;
+    expect(closed).toMatchObject({ delivered: s.delivered, cash: s.cash, emt: s.emt, cashReceived: '100.00' });
+    const after = (await h.http().get(`/drivers/${h.driverIds.driver}/shift`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(after.current.delivered).toBe(0);
+    expect(after.history).toHaveLength(1);
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 9 }); // the sheet stays with the driver
+  });
+
+  it('dispatch board lists drivers with orders first, with order value and payment', async () => {
+    await signedWebhook(h, 'order.created', wooOrder({ id: 7504, payment: 'bacs', created: now(), lines: [{ id: 75041, productId: 1100, qty: 1, subtotal: '40.00' }] })).expect(200);
+    await tick(h);
+    const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 7504 } } });
+    await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver2 }).expect(200);
+    const items = (await h.http().get('/drivers').set(auth(h.tokens.admin)).expect(200)).body.items;
+    expect(items[0].id).toBe(h.driverIds.driver2);
+    expect(items[0].current[0]).toMatchObject({ payment: 'EMT', items: 1 });
+    expect(Number(items[0].current[0].total)).toBeGreaterThan(0);
+  });
+
+  it('Inventory quick + / − adds or takes away stock, never below zero', async () => {
+    const before = await onHand(vapeId);
+    await post(`/inventory/items/${vapeId}/adjust`, { amount: 3, unit: 'unit', direction: 'add' }).expect(200);
+    await post(`/inventory/items/${vapeId}/adjust`, { amount: 1, unit: 'unit', direction: 'remove' }).expect(200);
+    expect(await onHand(vapeId)).toBe(before + 2);
+    await post(`/inventory/items/${vapeId}/adjust`, { amount: 999, unit: 'unit', direction: 'remove' }).expect(400);
+    await post(`/inventory/items/${poolId}/adjust`, { amount: 0.25, unit: 'oz', direction: 'remove' }).expect(200);
+  });
+});

@@ -11,7 +11,6 @@ import { InventoryLedgerService } from './inventory-ledger.service';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { WooClient } from '../woocommerce/woo-client';
 import { GRAM_SCALE, GRAMS_PER_OZ, reservedByItem, toBaseUnits } from './stock-units';
-import { inBagsByItem } from './driver-stock';
 
 const listSchema = z.object({ q: z.string().max(100).optional(), filter: z.enum(['all', 'uncounted', 'low', 'out']).default('all') });
 const amountSchema = z.object({
@@ -25,6 +24,7 @@ const receiveSchema = amountSchema.extend({
   note: z.string().max(255).optional(),
 });
 const countSchema = amountSchema.extend({ note: z.string().max(255).optional() });
+const adjustSchema = z.object({ amount: z.number().positive().max(100000), unit: z.enum(['g', 'oz', 'unit']), direction: z.enum(['add', 'remove']), note: z.string().max(255).optional() });
 const settingsSchema = z.object({ autoWebsiteStock: z.boolean() });
 const webStatusSchema = z.object({
   wcProductId: z.number().int().positive(),
@@ -61,7 +61,6 @@ export class StockProductsController {
     const items = ids.length ? await this.prisma.inventoryItem.findMany({ where: { wcProductId: { in: ids } } }) : [];
     const counted = new Set((await this.prisma.inventoryMovement.groupBy({ by: ['inventoryItemId'] })).map((m) => m.inventoryItemId));
     const reserved = await reservedByItem(this.prisma as never);
-    const bags = await inBagsByItem(this.prisma);
     const costs = showCost ? await this.currentCosts(items) : new Map<number, Prisma.Decimal>();
 
     const block = (it: Item, label: string) => {
@@ -80,8 +79,6 @@ export class StockProductsController {
         reserved: show(res),
         available: show(free),
         /** Part of on-hand that drivers carry, and what is left in the store. */
-        withDrivers: show(bags.get(it.id) ?? 0),
-        inStore: show(it.onHand - (bags.get(it.id) ?? 0)),
         onHandOz: grams ? (it.onHand / GRAM_SCALE / GRAMS_PER_OZ).toFixed(2) : undefined,
         lowStockThreshold: show(it.lowStockThreshold),
         alert: !isCounted ? 'UNCOUNTED' : free <= 0 ? 'OUT' : free <= it.lowStockThreshold ? 'LOW' : null,
@@ -209,6 +206,30 @@ export class StockProductsController {
           )
         : await this.ledger.post(tx, { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, type: firstCount ? 'OPENING_BALANCE' : 'ADJUSTMENT', quantityDelta: delta, reference: `count:${idem}`, actorUserId: u.id, note: b.note ?? `Counted ${b.amount} ${b.unit}` });
       await this.audit.record({ actorUserId: u.id, action: 'inventory.count', entityType: 'inventory_item', entityId: id, before: { onHand: current }, after: { onHand: target, ...b } }, tx);
+      return m;
+    });
+    void this.queue.pushStockStatusDiffs().catch(() => undefined);
+    return result;
+  }
+
+  /** Quick + / − from the Inventory list: add or take away an amount (no purchase price). Never below zero. */
+  @Post('items/:id/adjust')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async adjust(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(adjustSchema)) b: z.infer<typeof adjustSchema>) {
+    const idem = parseIdempotencyKey(key);
+    const item = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Unknown stock item');
+    const amount = this.base(item, b.amount, b.unit);
+    if (amount <= 0) throw new BadRequestException('Amount is too small');
+    const result = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ on_hand: number }[]>`SELECT on_hand FROM inventory_items WHERE id = ${id} FOR UPDATE`;
+      const current = Number(locked[0]?.on_hand ?? 0);
+      const firstCount = (await tx.inventoryMovement.count({ where: { inventoryItemId: id } })) === 0;
+      const delta = b.direction === 'add' ? amount : -amount;
+      if (current + delta < 0) throw new BadRequestException('Not enough stock to take away');
+      const m = await this.ledger.post(tx, { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, type: firstCount ? 'OPENING_BALANCE' : 'ADJUSTMENT', quantityDelta: delta, reference: `adjust:${idem}`, actorUserId: u.id, note: b.note ?? `${b.direction === 'add' ? 'Added' : 'Taken away'} ${b.amount} ${b.unit}` });
+      await this.audit.record({ actorUserId: u.id, action: 'inventory.adjust', entityType: 'inventory_item', entityId: id, before: { onHand: current }, after: { onHand: current + delta, ...b } }, tx);
       return m;
     });
     void this.queue.pushStockStatusDiffs().catch(() => undefined);

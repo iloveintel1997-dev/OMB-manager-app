@@ -65,7 +65,7 @@ fun driverNextSteps(status: String): List<String> = when (status) {
 @Composable
 fun DriverHome(repo: DeliveryRepository, api: com.omybuds.manager.data.api.OmbApi? = null, onOpen: (Int) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val scope = if (tab == 0) "active" else "history"
+    val scope = if (tab == 1) "history" else "active"
     val items by repo.observe(scope).collectAsState(initial = emptyList())
     val pending by repo.pending().collectAsState(initial = emptyList())
     var error by remember { mutableStateOf<String?>(null) }
@@ -78,6 +78,12 @@ fun DriverHome(repo: DeliveryRepository, api: com.omybuds.manager.data.api.OmbAp
         TabRow(selectedTabIndex = tab) {
             Tab(tab == 0, { tab = 0 }, text = { Text(t("Active")) })
             Tab(tab == 1, { tab = 1 }, text = { Text(t("History")) })
+            if (api != null) Tab(tab == 2, { tab = 2 }, text = { Text(t("My stock")) })
+        }
+        // The driver's own stock sheet (read only: the owner adds or takes stock).
+        if (tab == 2 && api != null) {
+            DriverSheetView(api, null, canEdit = false)
+            return@Column
         }
         api?.let { MyShiftCard(it) }
         if (pending.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(12.dp), colors = CardDefaults.cardColors(containerColor = OmbWarn.copy(alpha = 0.15f))) {

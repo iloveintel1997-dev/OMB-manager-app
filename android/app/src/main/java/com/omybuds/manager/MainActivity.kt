@@ -27,6 +27,14 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         com.omybuds.manager.ui.i18n.I18n.init(applicationContext)
+        Push.openFrom(intent)
         setContent { OmbTheme { OmbRoot(container) } }
+    }
+
+    /** A notification tapped while the app is open: go to its order / delivery. */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        Push.openFrom(intent)
     }
 }

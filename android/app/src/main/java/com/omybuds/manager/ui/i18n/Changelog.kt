@@ -10,6 +10,25 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            16, "0.3.9",
+            en = listOf(
+                "Each driver has their own stock, like their spreadsheets: tap a driver → Inventory. One table per category with the sizes as columns; tap a number to add or take packs. Add products, or import the driver's Excel file directly. Two drivers working as a pair can share one stock. The old \"bag\" feature is removed.",
+                "Orders a driver delivers (website or phone) come off their own stock automatically; other products come off the main Inventory.",
+                "New-order notifications show the order value. Orders of $250+ and $500+ stand out (louder alert, colour). Tapping a notification opens that order.",
+                "Orders: website and phone orders in one list, with a \"New phone order\" button.",
+                "Inventory: quick − / + buttons and a simpler, cleaner card.",
+                "Drivers: drivers with orders are at the top; each order shows its step (assigned → picked up → on the way), value, payment and time.",
+            ),
+            vi = listOf(
+                "Mỗi tài xế có kho hàng riêng giống file sheet: chạm vào tài xế → Kho hàng. Mỗi nhóm hàng một bảng, các size là cột; chạm vào số để thêm hoặc bớt gói. Thêm sản phẩm hoặc nhập thẳng file Excel của tài xế. Hai tài xế đi theo cặp có thể dùng chung kho. Đã bỏ tính năng \"túi hàng\" cũ.",
+                "Đơn tài xế giao (website hoặc điện thoại) tự trừ vào kho riêng của họ; sản phẩm khác trừ vào Kho hàng chính.",
+                "Thông báo đơn mới ghi rõ giá trị đơn. Đơn từ $250 và $500 nổi bật hơn (âm báo mạnh hơn, màu). Chạm vào thông báo sẽ mở thẳng đơn đó.",
+                "Đơn hàng: đơn website và đơn điện thoại chung một danh sách, có nút \"Đơn điện thoại mới\".",
+                "Kho hàng: nút − / + nhanh, thẻ gọn và dễ nhìn hơn.",
+                "Tài xế: tài xế đang có đơn nằm trên đầu; mỗi đơn hiện rõ bước (đã nhận → đã lấy hàng → đang giao), giá trị, cách trả và thời gian.",
+            ),
+        ),
+        ReleaseNotes(
             15, "0.3.8",
             en = listOf(
                 "Driver bags: give stock to a driver (Drivers → Shift & bag → Give stock). It moves from the store to their bag; orders sent to them show as reserved in the bag, and when delivered they come out of the bag automatically. Take stock back or count a bag any time.",

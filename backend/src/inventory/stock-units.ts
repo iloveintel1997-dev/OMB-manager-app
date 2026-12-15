@@ -1,7 +1,7 @@
 import { Prisma } from '../generated/prisma/client';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { RELEASED_STATUSES } from '../woocommerce/order-mapper';
-import { syncDriverBagLine } from './driver-stock';
+import { syncPackLine, trackedLines, holderOf, packKey } from './driver-packs';
 
 type Tx = Prisma.TransactionClient;
 
@@ -96,10 +96,9 @@ export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, ord
     }
     const prefix = `wc_order:${o.wcOrderId}:line:${line.wcLineItemId}`;
     const posted = await ledger.postedForPrefix(tx, `${prefix}:`, target.itemId); // negative = deducted
-    // The delivering driver's bag (if they carry this product) follows the same delivered / not delivered state.
-    if (!released) {
-      await syncDriverBagLine(tx, { ref: `drv:${prefix}`, itemId: target.itemId, driverId: o.deliveryJob?.driverId ?? null, quantity: delivered ? line.quantity * target.factor : 0, deliveredAt, orderLabel: `Order #${o.wcOrderNumber}` });
-    }
+    // A line on the delivering driver's own stock sheet leaves their sheet, not the main stock. Cancelled / refunded
+    // orders take nothing from a sheet (posted sheet sales are reversed: the packs never left the driver).
+    const fromSheet = await syncPackLine(tx, { ref: `pack:${prefix}`, driverId: released ? null : (o.deliveryJob?.driverId ?? null), wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, packs: delivered && !released ? line.quantity : 0, at: deliveredAt, label: `Order #${o.wcOrderNumber}` });
     if (released) {
       if (posted < 0) {
         await tx.stockAdjustment.upsert({
@@ -121,11 +120,11 @@ export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, ord
     }
     // Stock is tracked from the owner's first count or receipt of the item: a sale that left before that (or an
     // item never counted, e.g. old orders imported from the website) is already reflected in the count.
-    if (posted === 0 && delivered) {
+    if (posted === 0 && delivered && !fromSheet) {
       const firstCount = await tx.inventoryMovement.findFirst({ where: { inventoryItemId: target.itemId, type: { in: COUNT_TYPES } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
       if (!firstCount || deliveredAt < firstCount.createdAt) continue;
     }
-    const wanted = delivered ? -line.quantity * target.factor : 0;
+    const wanted = delivered && !fromSheet ? -line.quantity * target.factor : 0;
     const delta = wanted - posted;
     if (delta === 0) continue;
     await ledger.post(tx, {
@@ -147,12 +146,19 @@ export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, ord
 export async function reservedByItem(tx: Tx | Prisma.DefaultPrismaClient): Promise<Map<number, number>> {
   const lines = await tx.orderItemCache.findMany({
     where: { isBundleContainer: false, order: { status: { in: ['processing', 'on-hold'] }, deliveryJob: { status: { in: ['READY', 'ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } } } },
-    select: { wcProductId: true, wcVariationId: true, quantity: true },
+    select: { wcProductId: true, wcVariationId: true, quantity: true, order: { select: { deliveryJob: { select: { driverId: true } } } } },
   });
   if (!lines.length) return new Map();
+  // Lines that the assigned driver carries on their own sheet do not hold main stock.
+  const driverIds = [...new Set(lines.map((l) => l.order.deliveryJob?.driverId).filter((x): x is number => x != null))];
+  const holders = new Map<number, number>();
+  for (const id of driverIds) holders.set(id, await holderOf(tx, id));
+  const onSheets = driverIds.length ? await trackedLines(tx, [...new Set(holders.values())]) : new Set<string>();
   const items = await tx.inventoryItem.findMany({ where: { OR: lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })) }, include: { pool: true } });
   const out = new Map<number, number>();
   for (const l of lines) {
+    const drv = l.order.deliveryJob?.driverId;
+    if (drv != null && onSheets.has(packKey(holders.get(drv)!, l.wcProductId, l.wcVariationId))) continue;
     const it = items.find((i) => i.wcProductId === l.wcProductId && i.wcVariationId === l.wcVariationId);
     if (!it) continue;
     const pooled = it.pool && it.gramsPerUnit;

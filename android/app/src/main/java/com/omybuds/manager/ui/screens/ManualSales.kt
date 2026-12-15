@@ -220,7 +220,7 @@ private fun SummaryFigure(label: String, value: String) {
 }
 
 @Composable
-private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, onVoid: () -> Unit) {
+internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, onVoid: () -> Unit) {
     val voided = s.status == "VOIDED"
     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column(Modifier.padding(14.dp)) {
@@ -270,7 +270,7 @@ private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? 
 
 /** Full-screen form: customer, products (size or custom weight), price, then save. */
 @Composable
-private fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (ManualSale) -> Unit) {
+internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (ManualSale) -> Unit) {
     val idemKey = remember { UUID.randomUUID().toString() }
     val lines = remember { mutableStateListOf<DraftLine>() }
     var channel by remember { mutableStateOf("Phone") }

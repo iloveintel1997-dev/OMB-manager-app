@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { holderOf, packKey, trackedLines } from './driver-packs';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -35,7 +36,7 @@ const createSchema = z.object({
   lines: z.array(lineSchema).min(1).max(50),
   /** Final amount the customer pays; defaults to the sum of the lines. */
   total: money.optional(),
-  /** Driver who delivers it: the goods come out of their bag when they carry the product. */
+  /** Driver who delivers it: lines on their stock sheet come off the sheet instead of the main stock. */
   driverId: z.number().int().positive().optional(),
   paymentMethod: z.enum(['CASH', 'EMT', 'OTHER']).optional(),
 });
@@ -190,7 +191,14 @@ export class ManualSalesController {
         },
         include: { lines: { orderBy: { id: 'asc' } } },
       });
+      // Lines on the delivering driver's own stock sheet leave the sheet; everything else leaves the main stock.
+      const holder = b.driverId ? await holderOf(tx, b.driverId) : null;
+      const onSheet = holder != null ? await trackedLines(tx, [holder]) : new Set<string>();
       for (const [i, line] of created.lines.entries()) {
+        if (holder != null && !line.grams && onSheet.has(packKey(holder, line.wcProductId, line.wcVariationId))) {
+          await tx.driverPackMovement.create({ data: { holderDriverId: holder, wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, type: 'SALE', quantityDelta: -line.quantity, reference: `pack:manual:${created.id}:line:${line.id}`, actorUserId: u.id, note: `Phone order M${created.id}` } });
+          continue;
+        }
         await this.ledger.post(tx, {
           wcProductId: prepared[i].target.wcProductId,
           wcVariationId: prepared[i].target.wcVariationId,
@@ -201,15 +209,6 @@ export class ManualSalesController {
           actorUserId: u.id,
           note: `Message order M${created.id}${b.customerName ? ` (${b.customerName})` : ''}`,
         });
-      }
-      if (b.driverId) {
-        for (const [i, line] of created.lines.entries()) {
-          const itemId = (await tx.inventoryItem.findUnique({ where: { wcProductId_wcVariationId: prepared[i].target }, select: { id: true } }))?.id;
-          if (!itemId) continue;
-          const carries = await tx.driverStockMovement.findFirst({ where: { driverId: b.driverId, inventoryItemId: itemId, type: 'LOAD' }, select: { id: true } });
-          if (!carries) continue;
-          await tx.driverStockMovement.create({ data: { driverId: b.driverId, inventoryItemId: itemId, type: 'SALE', quantityDelta: line.stockDelta, reference: `drv:manual:${created.id}:line:${line.id}`, actorUserId: u.id, note: `Phone order M${created.id}` } });
-        }
       }
       await this.audit.record({ actorUserId: u.id, action: 'manual_sale.create', entityType: 'manual_sale', entityId: created.id, after: { ...b, total: created.total.toString() } }, tx);
       return created;
@@ -240,9 +239,9 @@ export class ManualSalesController {
           note: `Message order M${s.id} voided: ${b.reason}`,
         });
       }
-      const bagSales = await tx.driverStockMovement.findMany({ where: { type: 'SALE', reference: { in: s.lines.map((l) => `drv:manual:${s.id}:line:${l.id}`) } } });
-      for (const m of bagSales) {
-        await tx.driverStockMovement.createMany({ data: [{ driverId: m.driverId, inventoryItemId: m.inventoryItemId, type: 'SALE_REVERSAL', quantityDelta: -m.quantityDelta, reference: `${m.reference}:void`, actorUserId: u.id, note: `Phone order M${s.id} cancelled` }], skipDuplicates: true });
+      const sheetSales = await tx.driverPackMovement.findMany({ where: { type: 'SALE', reference: { in: s.lines.map((l) => `pack:manual:${s.id}:line:${l.id}`) } } });
+      for (const m of sheetSales) {
+        await tx.driverPackMovement.createMany({ data: [{ holderDriverId: m.holderDriverId, wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, type: 'SALE_REVERSAL', quantityDelta: -m.quantityDelta, reference: `${m.reference}:void`, actorUserId: u.id, note: `Phone order M${s.id} cancelled` }], skipDuplicates: true });
       }
       const updated = await tx.manualSale.update({ where: { id }, data: { status: 'VOIDED', voidedAt: new Date(), voidedBy: u.id, voidReason: b.reason }, include: { lines: { orderBy: { id: 'asc' } } } });
       await this.audit.record({ actorUserId: u.id, action: 'manual_sale.void', entityType: 'manual_sale', entityId: id, after: b }, tx);

@@ -99,6 +99,7 @@ fun OmbRoot(deps: AppDeps) {
 private fun titleFor(route: String?): String = when {
     route == null -> "Omybuds"
     route.startsWith("order/") -> tr("Order")
+    route.startsWith("driverdetail/") -> tr("Driver")
     route.startsWith("driver/") -> tr("Delivery")
     route.startsWith("customer/") -> tr("Customer")
     else -> (STAFF_TABS.firstOrNull { it.route == route }?.label ?: MORE_ENTRIES.firstOrNull { it.route == route }?.label)?.let { tr(it) } ?: "Omybuds"
@@ -138,12 +139,22 @@ private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable 
 private fun StaffApp(c: AppDeps, me: Me) {
     val nav = rememberNavController()
     val tabs = visibleTabs(me)
+    // A tapped notification opens its order.
+    val link by com.omybuds.manager.data.push.Push.pendingLink.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(link) {
+        val id = link?.orderId ?: return@LaunchedEffect
+        com.omybuds.manager.data.push.Push.pendingLink.value = null
+        runCatching { nav.navigate("order/$id") { launchSingleTop = true } }
+    }
     Shell(nav, tabs) { mod ->
         NavHost(nav, startDestination = tabs.first().route, modifier = mod) {
             composable("dashboard") { DashboardScreen(c.api) { r -> nav.navigate(r) { launchSingleTop = true } } }
             composable("orders") { OrdersScreen(c.api, me) { nav.navigate("order/$it") } }
             composable("order/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { OrderDetailScreen(c.api, me, it.arguments!!.getInt("id")) }
-            composable("deliveries") { DeliveriesScreen(c.api, me) { nav.navigate("order/$it") } }
+            composable("deliveries") { DeliveriesScreen(c.api, me, onOpenDriver = { id, tab -> nav.navigate("driverdetail/$id?tab=$tab") }) { nav.navigate("order/$it") } }
+            composable("driverdetail/{id}?tab={tab}", arguments = listOf(navArgument("id") { type = NavType.IntType }, navArgument("tab") { type = NavType.IntType; defaultValue = 0 })) {
+                com.omybuds.manager.ui.screens.DriverDetailScreen(c.api, me, it.arguments!!.getInt("id"), it.arguments!!.getInt("tab")) { o -> nav.navigate("order/$o") }
+            }
             composable("inventory") { InventoryScreen(c.api, me) { nav.navigate("manual") } }
             composable("more") { MoreScreen(me, c.api) { r -> nav.navigate(r) } }
             composable("customers") { com.omybuds.manager.ui.screens.CustomersScreen(c.api) { nav.navigate("customer/$it") } }
@@ -173,6 +184,12 @@ private fun StaffApp(c: AppDeps, me: Me) {
 private fun DriverApp(c: AppDeps, me: Me) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
+    val link by com.omybuds.manager.data.push.Push.pendingLink.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(link) {
+        val id = link?.deliveryJobId ?: return@LaunchedEffect
+        com.omybuds.manager.data.push.Push.pendingLink.value = null
+        runCatching { nav.navigate("driver/$id") { launchSingleTop = true } }
+    }
     Shell(nav, listOf(Tab("driver", "Deliveries", Icons.Filled.LocalShipping, null)), actions = {
         TextButton(onClick = { nav.navigate("account") }) { Text(tr("Account"), color = Color.White) }
     }) { mod ->

@@ -28,10 +28,30 @@ interface ServiceAccount {
   token_uri: string;
 }
 
+/** What a tap opens, and how loud a new-order alert is (bigger orders stand out more). */
+export interface PushExtra {
+  body?: string;
+  orderId?: number;
+  deliveryJobId?: number;
+  tier?: OrderTier;
+}
+export type OrderTier = 'normal' | 'big' | 'huge';
+
+/** Order value tiers for new-order alerts (CAD). */
+export const BIG_ORDER = 250;
+export const HUGE_ORDER = 500;
+export const orderTier = (total: number): OrderTier => (total >= HUGE_ORDER ? 'huge' : total >= BIG_ORDER ? 'big' : 'normal');
+
+const TIER_STYLE: Record<OrderTier, { channel: string; color: string; priority: string }> = {
+  normal: { channel: 'omb-orders', color: '#2E7D32', priority: 'PRIORITY_HIGH' },
+  big: { channel: 'omb-orders-big', color: '#F57C00', priority: 'PRIORITY_MAX' },
+  huge: { channel: 'omb-orders-big', color: '#D32F2F', priority: 'PRIORITY_MAX' },
+};
+
 /**
- * Firebase Cloud Messaging (HTTP v1) sender without the firebase-admin SDK (keeps the
- * deployment small on shared hosting). Titles are lock-screen safe: no customer names,
- * addresses or amounts are ever put in a push payload.
+ * Firebase Cloud Messaging (HTTP v1) sender without the firebase-admin SDK (keeps the deployment small on shared
+ * hosting). Never customer names or addresses in a push. New-order alerts to owners / managers show the order value
+ * (Paul asked for it); the notification is PRIVATE, so a locked phone hides its content.
  */
 @Injectable()
 export class NotificationsService {
@@ -42,12 +62,12 @@ export class NotificationsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async notifyRoles(roleCodes: string[], event: NotificationEvent, title: string, dedupeKey: string): Promise<void> {
+  async notifyRoles(roleCodes: string[], event: NotificationEvent, title: string, dedupeKey: string, extra: PushExtra = {}): Promise<void> {
     const users = await this.prisma.user.findMany({ where: { status: 'ACTIVE', roles: { some: { role: { code: { in: roleCodes } } } } }, select: { id: true } });
-    for (const u of users) await this.notifyUser(u.id, event, title, `${dedupeKey}:u${u.id}`);
+    for (const u of users) await this.notifyUser(u.id, event, title, `${dedupeKey}:u${u.id}`, extra);
   }
 
-  async notifyUser(userId: number, event: NotificationEvent, title: string, dedupeKey: string): Promise<void> {
+  async notifyUser(userId: number, event: NotificationEvent, title: string, dedupeKey: string, extra: PushExtra = {}): Promise<void> {
     try {
       const pref = await this.prisma.notificationPreference.findUnique({ where: { userId_eventType: { userId, eventType: event } } });
       const already = await this.prisma.notificationLog.findUnique({ where: { dedupeKey } });
@@ -63,7 +83,7 @@ export class NotificationsService {
       }
       let error: string | null = null;
       for (const t of tokens) {
-        const r = await this.send(t.token, title, event);
+        const r = await this.send(t.token, title, event, extra);
         if (r === 'unregistered') await this.prisma.deviceToken.delete({ where: { id: t.id } }).catch(() => undefined);
         else if (r !== 'ok') error = r;
       }
@@ -138,21 +158,34 @@ export class NotificationsService {
     return j.access_token;
   }
 
-  private async send(deviceToken: string, title: string, event: string): Promise<'ok' | 'unregistered' | string> {
+  /** The FCM v1 message. */
+  static message(deviceToken: string, title: string, event: string, extra: PushExtra = {}) {
+    const style = extra.tier ? TIER_STYLE[extra.tier] : { channel: 'omb-operations', color: '#2E7D32', priority: 'PRIORITY_DEFAULT' };
+    const data: Record<string, string> = { event, title };
+    if (extra.body) data.body = extra.body;
+    if (extra.orderId) data.orderId = String(extra.orderId);
+    if (extra.deliveryJobId) data.deliveryJobId = String(extra.deliveryJobId);
+    if (extra.tier) data.tier = extra.tier;
+    return {
+      token: deviceToken,
+      notification: extra.body ? { title, body: extra.body } : { title },
+      data,
+      android: {
+        priority: 'HIGH',
+        // A tap opens the app with `data` in the launch intent; the app then opens the order / delivery.
+        notification: { visibility: 'PRIVATE', channel_id: style.channel, color: style.color, notification_priority: style.priority, ...(extra.orderId ? { tag: `order-${extra.orderId}` } : {}) },
+      },
+    };
+  }
+
+  private async send(deviceToken: string, title: string, event: string, extra: PushExtra = {}): Promise<'ok' | 'unregistered' | string> {
     const sa = this.serviceAccount();
     if (!sa) return 'FCM not configured';
     try {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${this.projectId}/messages:send`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${await this.accessToken(sa)}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: {
-            token: deviceToken,
-            notification: { title },
-            data: { event },
-            android: { priority: 'HIGH', notification: { visibility: 'PRIVATE', channel_id: 'omb-operations' } },
-          },
-        }),
+        body: JSON.stringify({ message: NotificationsService.message(deviceToken, title, event, extra) }),
         signal: AbortSignal.timeout(10000),
       });
       if (res.status === 404) return 'unregistered';

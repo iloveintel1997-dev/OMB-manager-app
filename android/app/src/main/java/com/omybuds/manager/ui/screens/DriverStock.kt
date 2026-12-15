@@ -1,0 +1,553 @@
+package com.omybuds.manager.ui.screens
+
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.omybuds.manager.data.api.CatalogProduct
+import com.omybuds.manager.data.api.Driver
+import com.omybuds.manager.data.api.DriverSheet
+import com.omybuds.manager.data.api.Me
+import com.omybuds.manager.data.api.OmbApi
+import com.omybuds.manager.data.api.SheetAdd
+import com.omybuds.manager.data.api.SheetAddLine
+import com.omybuds.manager.data.api.SheetAdjust
+import com.omybuds.manager.data.api.SheetCell
+import com.omybuds.manager.data.api.SheetImportRequest
+import com.omybuds.manager.data.api.SheetImportResult
+import com.omybuds.manager.data.api.SheetRemove
+import com.omybuds.manager.data.api.SheetRow
+import com.omybuds.manager.data.api.SheetSection
+import com.omybuds.manager.data.api.SheetSet
+import com.omybuds.manager.data.api.UpdateDriverRequest
+import com.omybuds.manager.data.api.userMessage
+import com.omybuds.manager.data.auth.Perm
+import com.omybuds.manager.data.auth.can
+import com.omybuds.manager.ui.components.EmptyBox
+import com.omybuds.manager.ui.components.Load
+import com.omybuds.manager.ui.components.LoadView
+import com.omybuds.manager.ui.components.rememberLoader
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+import com.omybuds.manager.ui.theme.OmbError
+import com.omybuds.manager.ui.theme.OmbGreen
+import com.omybuds.manager.ui.theme.OmbWarn
+import com.omybuds.manager.util.Fmt
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+private val SheetHeader = Color(0xFF0F3D2E)
+private val CellEmpty = Color(0xFFF1F3F2)
+
+/** "1/4 oz" → "¼ oz" for narrow sheet columns. */
+private fun colLabel(s: String) = s.replace("1/4", "¼").replace("1/2", "½").replace("1/8", "⅛")
+
+/**
+ * One driver: their own stock sheet (like the drivers' spreadsheets) and their shift. Opened by tapping a driver on
+ * the Drivers tab.
+ */
+@Composable
+fun DriverDetailScreen(api: OmbApi, me: Me, driverId: Int, startTab: Int = 0, onOpenOrder: (Int) -> Unit) {
+    var tab by rememberSaveable { mutableIntStateOf(startTab) }
+    val drivers = rememberLoader("drivers-detail", driverId) { api.drivers().items }
+    val driver = (drivers.state as? Load.Ok)?.value?.find { it.id == driverId }
+    Column(Modifier.fillMaxSize()) {
+        driver?.let { DriverHeader(it) }
+        TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface, contentColor = OmbGreen) {
+            Tab(tab == 0, onClick = { tab = 0 }, text = { Text(t("Inventory")) }, icon = { Icon(Icons.Filled.Inventory2, null) })
+            Tab(tab == 1, onClick = { tab = 1 }, text = { Text(t("Shift")) }, icon = { Icon(Icons.Filled.History, null) })
+        }
+        when (tab) {
+            0 -> DriverSheetView(api, driverId, canEdit = me.can(Perm.INVENTORY_APPROVE), canPair = me.can(Perm.DRIVERS_MANAGE), allDrivers = (drivers.state as? Load.Ok)?.value.orEmpty(), onPaired = { drivers.reload() })
+            else -> DriverShiftContent(api, driverId, canManage = me.can(Perm.DRIVERS_MANAGE), onOpenOrder = onOpenOrder)
+        }
+    }
+}
+
+@Composable
+private fun DriverHeader(d: Driver) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(if (d.employmentStatus == "ACTIVE") OmbGreen else Color.Gray), contentAlignment = Alignment.Center) {
+            Text(d.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(d.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                (if (d.activeDeliveries > 0) tf("Delivering %s orders", d.activeDeliveries) else t("Free")) + (d.zones.takeIf { it.isNotEmpty() }?.let { " · " + it.joinToString(", ") { z -> z.name } } ?: ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** A cell being edited: which line, and its current count. */
+private data class CellEdit(val row: SheetRow, val cell: SheetCell)
+
+/**
+ * The driver's stock sheet: one table per category (Flowers, Edibles, Concentrates, Vapes, Pre-rolls…) with the
+ * sizes as columns, exactly like their spreadsheets. Tap a number to add or take packs. Owners can add products,
+ * import the driver's Excel file and pair two drivers on one sheet.
+ */
+@Composable
+fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Boolean = false, allDrivers: List<Driver> = emptyList(), onPaired: () -> Unit = {}) {
+    val loader = rememberLoader("sheet", driverId) { if (driverId == null) api.mySheet() else api.driverSheet(driverId) }
+    var q by rememberSaveable { mutableStateOf("") }
+    var section by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<CellEdit?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var pairing by remember { mutableStateOf(false) }
+    var importPreview by remember { mutableStateOf<Pair<String, SheetImportResult>?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    fun run(block: suspend () -> DriverSheet, done: String) {
+        busy = true
+        scope.launch {
+            message = try { block(); loader.reload(); done } catch (e: Exception) { e.userMessage() }
+            busy = false
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || driverId == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            message = try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error(t("This file could not be read."))
+                if (bytes.size > 1_000_000) error(t("The file is too large (max 1 MB)."))
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                importPreview = b64 to api.sheetImport(driverId, UUID.randomUUID().toString(), SheetImportRequest(b64))
+                null
+            } catch (e: Exception) { e.userMessage() }
+            busy = false
+        }
+    }
+
+    LoadView(loader) { sheet ->
+        val sections = sheet.sections.map { s -> s.copy(rows = s.rows.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }) }
+            .filter { it.rows.isNotEmpty() && (section == null || it.title == section) }
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { SheetSummary(sheet, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) }
+            if (canEdit && driverId != null) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { adding = true }, enabled = !busy, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text(" " + t("Add product"), maxLines = 1) }
+                    OutlinedButton(onClick = { picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/octet-stream")) }, enabled = !busy, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.UploadFile, null, Modifier.size(18.dp)); Text(" " + t("Import Excel"), maxLines = 1)
+                    }
+                }
+            }
+            if (canPair && driverId != null) item {
+                val partners = sheet.team.filter { it.id != driverId }
+                Surface(onClick = { pairing = true }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Group, null, tint = OmbGreen, modifier = Modifier.size(20.dp))
+                        Text(
+                            "  " + if (partners.isEmpty()) t("Own stock (not shared)") else tf("Shared stock with %s", partners.joinToString(", ") { it.name }),
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                        )
+                        Text(t("Change"), color = OmbGreen, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
+            if (sheet.sections.isNotEmpty()) item {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(q, { q = it }, placeholder = { Text(t("Search product")) }, leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(section == null, onClick = { section = null }, label = { Text(t("All")) })
+                        sheet.sections.forEach { s -> FilterChip(section == s.title, onClick = { section = if (section == s.title) null else s.title }, label = { Text("${t(s.title)} · ${s.rows.size}") }) }
+                    }
+                }
+            }
+            if (sheet.sections.isEmpty()) item {
+                EmptyBox(if (canEdit) t("No stock yet. Add products or import the driver's Excel sheet.") else t("No stock on this sheet yet."))
+            }
+            items(sections, key = { it.title }) { s -> SheetTable(s, canEdit) { row, cell -> editing = CellEdit(row, cell) } }
+            if (sheet.recent.isNotEmpty()) item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    TextButton(onClick = { showHistory = !showHistory }) { Icon(Icons.Filled.History, null, Modifier.size(18.dp)); Text(" " + if (showHistory) t("Hide recent changes") else t("Recent changes")) }
+                    if (showHistory) sheet.recent.forEach { m ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                (if (m.delta > 0) "+" else "") + m.delta, fontWeight = FontWeight.Bold, color = if (m.delta >= 0) OmbGreen else OmbError,
+                                modifier = Modifier.width(44.dp), textAlign = TextAlign.End,
+                            )
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(listOf(m.product, colLabel(m.size)).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(listOfNotNull(moveLabel(m.type), m.note, Fmt.dateTime(m.at)).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(32.dp)) }
+        }
+
+        editing?.let { e ->
+            CellEditDialog(e, onDismiss = { editing = null },
+                onAdjust = { delta -> editing = null; run({ api.sheetAdjust(driverId!!, UUID.randomUUID().toString(), SheetAdjust(e.row.wcProductId, e.cell.wcVariationId, delta)) }, tf("%s updated.", e.row.name)) },
+                onSet = { qty -> editing = null; run({ api.sheetSet(driverId!!, UUID.randomUUID().toString(), SheetSet(e.row.wcProductId, e.cell.wcVariationId, qty)) }, tf("%s updated.", e.row.name)) },
+                onRemove = { editing = null; run({ api.sheetRemove(driverId!!, UUID.randomUUID().toString(), SheetRemove(e.row.wcProductId, e.cell.wcVariationId)) }, tf("%s removed from the sheet.", e.row.name)) },
+            )
+        }
+        if (adding && driverId != null) AddProductDialog(api, onDismiss = { adding = false }) { p, lines ->
+            adding = false
+            run({ api.sheetAdd(driverId, UUID.randomUUID().toString(), SheetAdd(p.wcProductId, lines)) }, tf("%s added.", p.name))
+        }
+        importPreview?.let { (b64, r) ->
+            ImportPreviewDialog(r, onDismiss = { importPreview = null }) { replace ->
+                importPreview = null
+                busy = true
+                scope.launch {
+                    message = try {
+                        val done = api.sheetImport(driverId!!, UUID.randomUUID().toString(), SheetImportRequest(b64, apply = true, replace = replace))
+                        loader.reload()
+                        tf("Imported %s lines from the sheet.", done.matched.size)
+                    } catch (e: Exception) { e.userMessage() }
+                    busy = false
+                }
+            }
+        }
+        if (pairing && driverId != null) PairDialog(driverId, sheet, allDrivers, onDismiss = { pairing = false }) { partner ->
+            pairing = false
+            busy = true
+            scope.launch {
+                message = try {
+                    api.updateDriver(driverId, UpdateDriverRequest(shareStockWith = partner ?: 0)); loader.reload(); onPaired()
+                    if (partner == null) t("This driver now has their own stock.") else t("Stock is now shared.")
+                } catch (e: Exception) { e.userMessage() }
+                busy = false
+            }
+        }
+    }
+}
+
+private fun moveLabel(type: String): String = t(
+    when (type) {
+        "ADD" -> "Added"
+        "REMOVE" -> "Taken away"
+        "COUNT" -> "Counted"
+        "SALE" -> "Sold"
+        "SALE_REVERSAL" -> "Sale undone"
+        "CLEAR" -> "Removed from sheet"
+        else -> type
+    },
+)
+
+@Composable
+private fun SheetSummary(sheet: DriverSheet, modifier: Modifier) {
+    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = SheetHeader), modifier = modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t("Packs on hand"), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelMedium)
+                Text(sheet.totals.packs.toString(), color = Color.White, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                Text(
+                    tf("%s products", sheet.totals.products) + (sheet.updatedAt?.let { " · " + tf("updated %s", Fmt.dateTime(it)) } ?: ""),
+                    color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (sheet.totals.low > 0) Surface(shape = RoundedCornerShape(12.dp), color = OmbWarn) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(sheet.totals.low.toString(), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(t("empty / short"), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+/** One category as a spreadsheet-style table: product name, then one column per size. */
+@Composable
+private fun SheetTable(s: SheetSection, canEdit: Boolean, onCell: (SheetRow, SheetCell) -> Unit) {
+    val cellW = if (s.columns.size >= 4) 52.dp else 60.dp
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column {
+            Row(Modifier.fillMaxWidth().background(SheetHeader).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(s.title).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                s.columns.forEach { c -> Text(colLabel(c), color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.width(cellW)) }
+            }
+            s.rows.forEachIndexed { i, r ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(Modifier.fillMaxWidth().background(if (i % 2 == 1) CellEmpty.copy(alpha = 0.45f) else Color.Transparent).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val waiting = r.cells.sumOf { it.forOrders }
+                        if (waiting > 0) Text(tf("%s in open orders", waiting), style = MaterialTheme.typography.labelSmall, color = OmbWarn)
+                    }
+                    s.columns.forEach { col ->
+                        val c = r.cells.find { it.option == col }
+                        Box(Modifier.width(cellW), contentAlignment = Alignment.Center) {
+                            if (c != null) QtyCell(c, canEdit) { onCell(r, c) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QtyCell(c: SheetCell, canEdit: Boolean, onClick: () -> Unit) {
+    val qty = c.qty
+    val free = (qty ?: 0) - c.forOrders
+    val (bg, fg) = when {
+        !c.onSheet -> Color.Transparent to MaterialTheme.colorScheme.outline
+        qty == null || qty <= 0 -> OmbError.copy(alpha = 0.12f) to OmbError
+        free < 0 -> OmbWarn.copy(alpha = 0.18f) to OmbWarn
+        else -> OmbGreen.copy(alpha = 0.10f) to OmbGreen
+    }
+    val mod = Modifier.size(width = 44.dp, height = 36.dp).clip(RoundedCornerShape(10.dp)).background(bg)
+        .let { if (!c.onSheet) it.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)) else it }
+        .let { if (canEdit) it.clickable(onClick = onClick) else it }
+    Box(mod, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (c.onSheet) (qty ?: 0).toString() else if (canEdit) "+" else "–", color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            if (c.onSheet && c.forOrders > 0) Text("-${c.forOrders}", color = OmbWarn, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun CellEditDialog(e: CellEdit, onDismiss: () -> Unit, onAdjust: (Int) -> Unit, onSet: (Int) -> Unit, onRemove: () -> Unit) {
+    val current = e.cell.qty ?: 0
+    var delta by remember { mutableIntStateOf(0) }
+    var exact by remember { mutableStateOf("") }
+    val exactN = exact.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(e.row.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(colLabel(e.cell.option), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(current.toString(), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                    if (delta != 0 && exactN == null) Text(
+                        "  →  ${current + delta}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        color = if (delta > 0) OmbGreen else OmbError,
+                    )
+                }
+                if (e.cell.forOrders > 0) Text(tf("%s packs are in open orders", e.cell.forOrders), style = MaterialTheme.typography.labelSmall, color = OmbWarn)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(-5, -1, 1, 5).forEach { step ->
+                        val enabled = current + delta + step >= 0
+                        Surface(
+                            onClick = { delta += step; exact = "" }, enabled = enabled, shape = RoundedCornerShape(12.dp),
+                            color = (if (step > 0) OmbGreen else OmbError).copy(alpha = if (enabled) 0.14f else 0.05f), modifier = Modifier.size(width = 56.dp, height = 48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(if (step > 0) Icons.Filled.Add else Icons.Filled.Remove, null, Modifier.size(16.dp), tint = if (step > 0) OmbGreen else OmbError)
+                                    Text(kotlin.math.abs(step).toString(), fontWeight = FontWeight.Bold, color = if (step > 0) OmbGreen else OmbError)
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    exact, { v -> exact = v.filter { it.isDigit() }.take(5); if (exact.isNotEmpty()) delta = 0 },
+                    label = { Text(t("Or set the exact count")) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                )
+                if (e.cell.onSheet) TextButton(onClick = onRemove) { Text(t("Remove this size from the sheet"), color = OmbError) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = exactN != null || delta != 0, onClick = { if (exactN != null) onSet(exactN) else onAdjust(delta) }) { Text(t("Save")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}
+
+@Composable
+private fun AddProductDialog(api: OmbApi, onDismiss: () -> Unit, onAdd: (CatalogProduct, List<SheetAddLine>) -> Unit) {
+    val catalog = rememberLoader("sheet-catalog") { api.sheetCatalog().items }
+    var q by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf<CatalogProduct?>(null) }
+    val counts = remember { mutableStateMapOf<Int, String>() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(picked?.name ?: t("Add product")) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp)) {
+                val p = picked
+                if (p == null) {
+                    OutlinedTextField(q, { q = it }, placeholder = { Text(t("Search product")) }, leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    LoadView(catalog) { list ->
+                        val shown = list.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }.take(60)
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
+                            var lastSection: String? = null
+                            shown.sortedWith(compareBy({ it.section }, { it.name })).forEach { c ->
+                                if (c.section != lastSection) { lastSection = c.section; Text(t(c.section).uppercase(), style = MaterialTheme.typography.labelSmall, color = OmbGreen, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)) }
+                                Surface(onClick = { picked = c; counts.clear() }, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(c.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                        if (c.sizes.isNotEmpty()) Text(c.sizes.joinToString("  ·  ") { colLabel(it.option) }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(t("How many packs of each size does the driver take?"), style = MaterialTheme.typography.bodySmall)
+                    val sizes = p.sizes.ifEmpty { listOf(com.omybuds.manager.data.api.CatalogSize(0, t("Quantity"))) }
+                    sizes.forEach { s ->
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(colLabel(s.option), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Stepper(counts[s.wcVariationId]?.toIntOrNull() ?: 0) { counts[s.wcVariationId] = it.toString() }
+                        }
+                    }
+                    TextButton(onClick = { picked = null }) { Text(t("Choose another product")) }
+                }
+            }
+        },
+        confirmButton = {
+            val p = picked
+            val lines = p?.let { (it.sizes.map { s -> s.wcVariationId }.ifEmpty { listOf(0) }).mapNotNull { v -> counts[v]?.toIntOrNull()?.takeIf { n -> n > 0 }?.let { n -> SheetAddLine(v, n) } } }.orEmpty()
+            TextButton(enabled = p != null && lines.isNotEmpty(), onClick = { onAdd(p!!, lines) }) { Text(t("Add to sheet")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}
+
+@Composable
+private fun Stepper(value: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(onClick = { if (value > 0) onChange(value - 1) }, shape = CircleShape, color = OmbError.copy(alpha = 0.12f), modifier = Modifier.size(36.dp)) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Remove, t("Less"), tint = OmbError, modifier = Modifier.size(18.dp)) }
+        }
+        Text(value.toString(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.width(44.dp))
+        Surface(onClick = { onChange(value + 1) }, shape = CircleShape, color = OmbGreen.copy(alpha = 0.14f), modifier = Modifier.size(36.dp)) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Add, t("More"), tint = OmbGreen, modifier = Modifier.size(18.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ImportPreviewDialog(r: SheetImportResult, onDismiss: () -> Unit, onApply: (Boolean) -> Unit) {
+    var replace by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Import from Excel")) },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tf("%s lines recognised, %s not recognised.", r.matched.size, r.unmatched.size), fontWeight = FontWeight.SemiBold)
+                Text(t("Recognised lines get the count from the file. Check the list before importing."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                r.matched.forEach { m ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(m.productName + if (m.option.isNotBlank()) " · " + colLabel(m.option) else "", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            if (m.from.any { !it.equals(m.productName, ignoreCase = true) }) Text(tf("in file: %s", m.from.joinToString(", ")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(if (m.current != m.quantity) "${m.current} → ${m.quantity}" else m.quantity.toString(), fontWeight = FontWeight.Bold, color = if (m.current != m.quantity) OmbGreen else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                if (r.unmatched.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    Text(t("Not recognised (add them by hand if needed)"), fontWeight = FontWeight.SemiBold, color = OmbWarn)
+                    r.unmatched.forEach { u ->
+                        Text("• ${u.product} · ${u.size}: ${u.value}  (${t(u.reason)})", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { replace = !replace }.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(replace, { replace = it })
+                    Text(t("Replace the whole sheet (remove products not in the file)"), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = r.matched.isNotEmpty(), onClick = { onApply(replace) }) { Text(tf("Import %s lines", r.matched.size)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}
+
+@Composable
+private fun PairDialog(driverId: Int, sheet: DriverSheet, all: List<Driver>, onDismiss: () -> Unit, onPick: (Int?) -> Unit) {
+    val current = sheet.holder.id.takeIf { it != driverId }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Shared stock")) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(t("Drivers who work as a pair use one stock sheet. Their deliveries all come off it."), style = MaterialTheme.typography.bodySmall)
+                Surface(onClick = { onPick(null) }, shape = RoundedCornerShape(10.dp), color = if (current == null) OmbGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), modifier = Modifier.fillMaxWidth()) {
+                    Text(t("Own stock (not shared)"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(12.dp))
+                }
+                all.filter { it.id != driverId && it.employmentStatus != "TERMINATED" }.forEach { d ->
+                    val sel = current == d.id || (d.stockHolderId != null && d.stockHolderId == current)
+                    Surface(onClick = { onPick(d.id) }, shape = RoundedCornerShape(10.dp), color = if (sel) OmbGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), modifier = Modifier.fillMaxWidth()) {
+                        Text(tf("Share with %s", d.name), modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}

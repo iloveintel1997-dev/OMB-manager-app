@@ -66,7 +66,7 @@ class LoginFlowUiTest {
     }
 
     private fun signIn() {
-        compose.onNodeWithText("Email").performTextInput("x@omybuds.com")
+        compose.onNodeWithText("Email or username").performTextInput("x@omybuds.com")
         compose.onNodeWithText("Password").performTextInput("correct horse battery")
         compose.onNodeWithText("Sign in").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Sign in")).fetchSemanticsNodes().isEmpty() }
@@ -77,7 +77,7 @@ class LoginFlowUiTest {
         val d = deps()
         compose.setContent { OmbTheme { OmbRoot(d) } }
         signIn()
-        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Pending")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Orders")).fetchSemanticsNodes().isNotEmpty() }
         // Bottom bar tabs come from permissions: Orders and Inventory, but no Drivers tab.
         assert(compose.onAllNodes(androidx.compose.ui.test.hasText("Inventory")).fetchSemanticsNodes().isNotEmpty())
         assert(compose.onAllNodes(androidx.compose.ui.test.hasText("Drivers")).fetchSemanticsNodes().isEmpty())

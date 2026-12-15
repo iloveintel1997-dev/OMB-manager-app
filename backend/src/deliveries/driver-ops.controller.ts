@@ -6,28 +6,38 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-context';
 import { P } from '../common/permissions';
 import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
-import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
-import { COUNT_TYPES, toBaseUnits } from '../inventory/stock-units';
-import { assignedToDriver, bagBalances, inBagsByItem, showAmount } from '../inventory/driver-stock';
+import { packBalances, packsForOrders, sizeRank, trackedLines } from '../inventory/driver-packs';
+import { loadCatalog, shortSize } from '../inventory/driver-catalog';
+import { matchCells, readDriverSheet } from '../inventory/driver-sheet-import';
 import { computeShift, currentShiftStart } from './driver-shift';
 
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
-const line = z.object({ itemId: z.number().int().positive(), amount: z.number().positive().max(100000), unit: z.enum(['g', 'oz', 'unit']) });
-const loadSchema = z.object({ lines: z.array(line).min(1).max(100), note: z.string().max(255).optional() });
-const returnSchema = z.object({ lines: z.array(line).max(100).default([]), all: z.boolean().default(false), note: z.string().max(255).optional() }).refine((b) => b.all || b.lines.length, 'Choose what comes back');
-const countSchema = z.object({ itemId: z.number().int().positive(), amount: z.number().min(0).max(100000), unit: z.enum(['g', 'oz', 'unit']), note: z.string().max(255).optional() });
-const closeSchema = z.object({ cashReceived: money.optional(), note: z.string().max(255).optional(), returnStock: z.boolean().default(false) });
+const closeSchema = z.object({ cashReceived: money.optional(), note: z.string().max(255).optional() });
+const lineKey = { wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0).default(0) };
+const adjustSchema = z.object({ ...lineKey, delta: z.number().int().min(-10000).max(10000).refine((d) => d !== 0, 'Change by at least 1'), note: z.string().max(255).optional() });
+const setSchema = z.object({ ...lineKey, quantity: z.number().int().min(0).max(100000), note: z.string().max(255).optional() });
+const addSchema = z.object({ wcProductId: z.number().int().positive(), lines: z.array(z.object({ wcVariationId: z.number().int().min(0), quantity: z.number().int().min(0).max(100000) })).min(1).max(30) });
+const removeSchema = z.object({ wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0).optional() });
+const importSchema = z.object({ fileBase64: z.string().min(10).max(1_500_000), apply: z.boolean().default(false), replace: z.boolean().default(false) });
+
+const sectionRank = (t: string) => {
+  const i = SECTION_ORDER.indexOf(t.toLowerCase());
+  return i < 0 ? 100 : i;
+};
+
+/** Preferred section order on a driver's sheet (website categories); others follow alphabetically. */
+const SECTION_ORDER = ['flowers', 'edibles', 'concentrates', 'vapes', 'pre-rolls', 'accessories'];
 
 /**
- * Driver bags (the stock each driver carries) and shifts (what they delivered and the cash / e-Transfer to settle).
- * Owners and managers see every driver; a driver sees only their own shift and bag, never costs or profit.
+ * Driver stock sheets (each driver's own inventory, in packs per product and size, like their spreadsheets) and
+ * shifts (what they delivered and the cash / e-Transfer to settle). Owners and managers see and edit every driver's
+ * sheet; a driver sees only their own, never costs or profit.
  */
 @Controller()
 export class DriverOpsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly ledger: InventoryLedgerService,
   ) {}
 
   // ── Shifts ──
@@ -35,12 +45,14 @@ export class DriverOpsController {
   @RequirePermissions(P.DRIVERS_READ)
   async shifts() {
     const drivers = await this.prisma.driver.findMany({ where: { employmentStatus: { not: 'TERMINATED' } }, orderBy: { name: 'asc' }, select: { id: true, name: true, employmentStatus: true } });
-    const bags = await bagBalances(this.prisma);
     const items: unknown[] = [];
+    // Packs on each stock sheet (pairs share their holder's sheet).
+    const packs = new Map((await this.prisma.driverPackMovement.groupBy({ by: ['holderDriverId'], _sum: { quantityDelta: true } })).map((r) => [r.holderDriverId, r._sum.quantityDelta ?? 0]));
+    const holders = new Map((await this.prisma.driver.findMany({ where: { id: { in: drivers.map((d) => d.id) } }, select: { id: true, stockHolderId: true } })).map((d) => [d.id, d.stockHolderId ?? d.id]));
     for (const d of drivers) {
       const s = await computeShift(this.prisma, d.id, await currentShiftStart(this.prisma, d.id));
       const { orders: _orders, ...totals } = s;
-      items.push({ driverId: d.id, name: d.name, employmentStatus: d.employmentStatus, ...totals, bagItems: [...(bags.get(d.id)?.values() ?? [])].filter((q) => q > 0).length });
+      items.push({ driverId: d.id, name: d.name, employmentStatus: d.employmentStatus, ...totals, stockPacks: Math.max(0, packs.get(holders.get(d.id) ?? d.id) ?? 0) });
     }
     return { items };
   }
@@ -51,10 +63,10 @@ export class DriverOpsController {
     const d = await this.driver(id);
     const s = await computeShift(this.prisma, id, await currentShiftStart(this.prisma, id));
     const last = await this.prisma.driverShift.findMany({ where: { driverId: id }, orderBy: { closedAt: 'desc' }, take: 20 });
-    return { driver: { id: d.id, name: d.name }, current: s, bag: await this.bagView(id), history: last.map((x) => this.shiftView(x)) };
+    return { driver: { id: d.id, name: d.name }, current: s, history: last.map((x) => this.shiftView(x)) };
   }
 
-  /** End of shift: freezes the totals, records the cash handed in and can bring the rest of the bag back to the store. */
+  /** End of shift: freezes the totals and records the cash handed in. The driver keeps their stock sheet. */
   @Post('drivers/:id/shift/close')
   @HttpCode(200)
   @RequirePermissions(P.DRIVERS_MANAGE)
@@ -63,104 +75,156 @@ export class DriverOpsController {
     const now = new Date();
     const from = await currentShiftStart(this.prisma, id, now);
     const s = await computeShift(this.prisma, id, from, now);
-    const bagBefore = await this.bagView(id);
     const row = await this.prisma.$transaction(async (tx) => {
       const created = await tx.driverShift.create({
         data: {
           driverId: id, startedAt: from, closedAt: now, closedBy: u.id, deliveredCount: s.delivered, failedCount: s.failed,
-          cashExpected: s.cash, emtExpected: s.emt, otherExpected: s.other, cashReceived: b.cashReceived ?? null, stockReturned: b.returnStock, note: b.note ?? null,
-          summary: { orders: s.orders, bag: bagBefore.items } as unknown as Prisma.InputJsonValue,
+          cashExpected: s.cash, emtExpected: s.emt, otherExpected: s.other, cashReceived: b.cashReceived ?? null, stockReturned: false, note: b.note ?? null,
+          summary: { orders: s.orders } as unknown as Prisma.InputJsonValue,
         },
       });
-      if (b.returnStock) {
-        for (const it of bagBefore.items.filter((x) => x.base > 0)) {
-          await tx.driverStockMovement.create({ data: { driverId: id, inventoryItemId: it.itemId, type: 'RETURN', quantityDelta: -it.base, reference: `shift:${created.id}:return:${it.itemId}`, actorUserId: u.id, note: 'End of shift: back to store' } });
-        }
-      }
-      await this.audit.record({ actorUserId: u.id, action: 'driver.shift.close', entityType: 'driver', entityId: id, after: { shiftId: created.id, delivered: s.delivered, cash: s.cash, emt: s.emt, cashReceived: b.cashReceived ?? null, returnStock: b.returnStock } }, tx);
+      await this.audit.record({ actorUserId: u.id, action: 'driver.shift.close', entityType: 'driver', entityId: id, after: { shiftId: created.id, delivered: s.delivered, cash: s.cash, emt: s.emt, cashReceived: b.cashReceived ?? null } }, tx);
       return created;
     });
     return this.shiftView(row);
   }
 
-  // ── Bags ──
-  @Get('drivers/:id/bag')
+  // ── Stock sheets ──
+  /** Products and sizes that can go on a sheet (the same list as Inventory). */
+  @Get('drivers/inventory/catalog')
   @RequirePermissions(P.DRIVERS_READ)
-  async bag(@Param('id', new ZodPipe(idParam)) id: number) {
-    await this.driver(id);
-    return this.bagView(id);
+  async catalog() {
+    return { items: (await loadCatalog(this.prisma)).map((p) => ({ wcProductId: p.wcProductId, name: p.name, section: p.section, imageUrl: p.imageUrl, sizes: p.variations.map((v) => ({ wcVariationId: v.wcVariationId, option: v.option })) })) };
   }
 
-  /** Give stock to a driver: it moves from the store into their bag (the shop's total does not change). */
-  @Post('drivers/:id/bag/load')
+  @Get('drivers/:id/inventory')
+  @RequirePermissions(P.DRIVERS_READ)
+  async inventory(@Param('id', new ZodPipe(idParam)) id: number) {
+    await this.driver(id);
+    return this.sheetView(id);
+  }
+
+  /** + / − packs on one line (stock given to the driver, or taken back). */
+  @Post('drivers/:id/inventory/adjust')
   @HttpCode(200)
   @RequirePermissions(P.INVENTORY_APPROVE)
-  async load(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(loadSchema)) b: z.infer<typeof loadSchema>) {
+  async adjust(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(adjustSchema)) b: z.infer<typeof adjustSchema>) {
     const idem = parseIdempotencyKey(key);
     const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
     await this.prisma.$transaction(async (tx) => {
-      const inBags = await inBagsByItem(tx);
+      await this.checkLine(tx, b.wcProductId, b.wcVariationId);
+      const have = (await packBalances(tx, holder)).get(`${b.wcProductId}:${b.wcVariationId}`) ?? 0;
+      if (have + b.delta < 0) throw new BadRequestException(`Only ${have} left on this sheet`);
+      await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: b.wcProductId, wcVariationId: b.wcVariationId, type: b.delta > 0 ? 'ADD' : 'REMOVE', quantityDelta: b.delta, reference: `pack:${idem}`, actorUserId: u.id, note: b.note ?? null }], skipDuplicates: true });
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.adjust', entityType: 'driver', entityId: holder, before: { line: `${b.wcProductId}:${b.wcVariationId}`, qty: have }, after: { qty: have + b.delta } }, tx);
+    });
+    return this.sheetView(id);
+  }
+
+  /** Set the counted number of packs on one line. */
+  @Post('drivers/:id/inventory/set')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async setLine(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(setSchema)) b: z.infer<typeof setSchema>) {
+    const idem = parseIdempotencyKey(key);
+    const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
+    await this.prisma.$transaction(async (tx) => {
+      await this.checkLine(tx, b.wcProductId, b.wcVariationId);
+      await this.count(tx, holder, b.wcProductId, b.wcVariationId, b.quantity, `pack:${idem}`, u.id, b.note ?? 'Counted');
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.count', entityType: 'driver', entityId: holder, after: { line: `${b.wcProductId}:${b.wcVariationId}`, qty: b.quantity } }, tx);
+    });
+    return this.sheetView(id);
+  }
+
+  /** Put a product on the sheet with a count per size. */
+  @Post('drivers/:id/inventory/add')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async addProduct(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(addSchema)) b: z.infer<typeof addSchema>) {
+    const idem = parseIdempotencyKey(key);
+    const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
+    await this.prisma.$transaction(async (tx) => {
       for (const l of b.lines) {
-        const item = await tx.inventoryItem.findUnique({ where: { id: l.itemId } });
-        if (!item) throw new BadRequestException('Unknown stock item');
-        const base = this.base(item.unit, l.amount, l.unit);
-        const counted = await tx.inventoryMovement.findFirst({ where: { inventoryItemId: item.id, type: { in: COUNT_TYPES } }, select: { id: true } });
-        if (!counted) throw new BadRequestException(`${item.label}: count it in Inventory first, then give it to a driver`);
-        const store = item.onHand - (inBags.get(item.id) ?? 0);
-        if (base > store) throw new BadRequestException(`${item.label}: only ${showAmount(item.unit, Math.max(0, store))} ${item.unit === 'GRAM' ? 'g' : 'pcs'} left in the store`);
-        await tx.driverStockMovement.createMany({ data: [{ driverId: id, inventoryItemId: item.id, type: 'LOAD', quantityDelta: base, reference: `load:${idem}:${item.id}`, actorUserId: u.id, note: b.note ?? null }], skipDuplicates: true });
-        inBags.set(item.id, (inBags.get(item.id) ?? 0) + base);
+        await this.checkLine(tx, b.wcProductId, l.wcVariationId);
+        await this.count(tx, holder, b.wcProductId, l.wcVariationId, l.quantity, `pack:${idem}:${l.wcVariationId}`, u.id, 'Added to sheet');
       }
-      await this.audit.record({ actorUserId: u.id, action: 'driver.bag.load', entityType: 'driver', entityId: id, after: { driver: d.name, lines: b.lines } }, tx);
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.add', entityType: 'driver', entityId: holder, after: b }, tx);
     });
-    return this.bagView(id);
+    return this.sheetView(id);
   }
 
-  /** Stock comes back from a driver to the store (some lines, or everything). */
-  @Post('drivers/:id/bag/return')
+  /** Take a product (or one size) off the sheet: what is left goes to 0 and orders use the main stock again. */
+  @Post('drivers/:id/inventory/remove')
   @HttpCode(200)
   @RequirePermissions(P.INVENTORY_APPROVE)
-  async giveBack(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(returnSchema)) b: z.infer<typeof returnSchema>) {
-    const idem = parseIdempotencyKey(key);
-    await this.driver(id);
-    await this.prisma.$transaction(async (tx) => {
-      const bag = (await bagBalances(tx, id)).get(id) ?? new Map<number, number>();
-      const wanted = b.all
-        ? [...bag.entries()].filter(([, q]) => q > 0).map(([itemId, q]) => ({ itemId, base: q }))
-        : await Promise.all(b.lines.map(async (l) => {
-            const item = await tx.inventoryItem.findUnique({ where: { id: l.itemId } });
-            if (!item) throw new BadRequestException('Unknown stock item');
-            const base = this.base(item.unit, l.amount, l.unit);
-            if (base > (bag.get(item.id) ?? 0)) throw new BadRequestException(`${item.label}: the driver only has ${showAmount(item.unit, Math.max(0, bag.get(item.id) ?? 0))}`);
-            return { itemId: item.id, base };
-          }));
-      for (const w of wanted) {
-        await tx.driverStockMovement.createMany({ data: [{ driverId: id, inventoryItemId: w.itemId, type: 'RETURN', quantityDelta: -w.base, reference: `return:${idem}:${w.itemId}`, actorUserId: u.id, note: b.note ?? null }], skipDuplicates: true });
-      }
-      await this.audit.record({ actorUserId: u.id, action: 'driver.bag.return', entityType: 'driver', entityId: id, after: { all: b.all, lines: wanted } }, tx);
-    });
-    return this.bagView(id);
-  }
-
-  /** Count what the driver really has. A shortfall (or surplus) changes the shop's total stock as well. */
-  @Post('drivers/:id/bag/count')
-  @HttpCode(200)
-  @RequirePermissions(P.INVENTORY_APPROVE)
-  async count(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(countSchema)) b: z.infer<typeof countSchema>) {
+  async removeLine(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(removeSchema)) b: z.infer<typeof removeSchema>) {
     const idem = parseIdempotencyKey(key);
     const d = await this.driver(id);
-    const item = await this.prisma.inventoryItem.findUnique({ where: { id: b.itemId } });
-    if (!item) throw new BadRequestException('Unknown stock item');
-    const target = this.base(item.unit, b.amount, b.unit);
+    const holder = d.stockHolderId ?? d.id;
     await this.prisma.$transaction(async (tx) => {
-      const current = (await bagBalances(tx, id)).get(id)?.get(item.id) ?? 0;
-      const delta = target - current;
-      if (delta === 0) return;
-      await tx.driverStockMovement.createMany({ data: [{ driverId: id, inventoryItemId: item.id, type: 'COUNT_FIX', quantityDelta: delta, reference: `bagcount:${idem}`, actorUserId: u.id, note: b.note ?? `Counted in ${d.name}'s bag` }], skipDuplicates: true });
-      await this.ledger.post(tx, { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, type: 'ADJUSTMENT', quantityDelta: delta, reference: `bagcount:${idem}`, actorUserId: u.id, note: `${d.name}'s bag counted: ${delta > 0 ? '+' : ''}${showAmount(item.unit, delta)}` });
-      await this.audit.record({ actorUserId: u.id, action: 'driver.bag.count', entityType: 'driver', entityId: id, before: { itemId: item.id, bag: current }, after: { bag: target } }, tx);
+      const tracked = await trackedLines(tx, [holder]);
+      const bal = await packBalances(tx, holder);
+      const keys = [...tracked].map((k) => k.split(':').map(Number)).filter(([, p, v]) => p === b.wcProductId && (b.wcVariationId == null || v === b.wcVariationId));
+      for (const [, p, v] of keys) {
+        await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: p, wcVariationId: v, type: 'CLEAR', quantityDelta: -(bal.get(`${p}:${v}`) ?? 0), reference: `pack:${idem}:${p}:${v}`, actorUserId: u.id, note: 'Removed from sheet' }], skipDuplicates: true });
+      }
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.remove', entityType: 'driver', entityId: holder, after: b }, tx);
     });
-    return this.bagView(id);
+    return this.sheetView(id);
+  }
+
+  /**
+   * Import the driver's spreadsheet (.xlsx). Without `apply` it only shows what was recognised; with `apply` the
+   * recognised lines are set to the counts in the file (and with `replace`, lines not in the file are removed).
+   */
+  @Post('drivers/:id/inventory/import')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async importSheet(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(importSchema)) b: z.infer<typeof importSchema>) {
+    const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
+    let parsed: Awaited<ReturnType<typeof readDriverSheet>>;
+    try {
+      parsed = await readDriverSheet(Buffer.from(b.fileBase64, 'base64'));
+    } catch {
+      throw new BadRequestException('This file could not be read. Choose an Excel file (.xlsx).');
+    }
+    if (!parsed.cells.length) throw new BadRequestException('No stock table found. The sheet needs a PRODUCT column and size columns such as 1 oz, 1/2 oz, 1/4 oz.');
+    const { matched, unmatched } = matchCells(parsed.cells, await loadCatalog(this.prisma));
+    // Same product and size twice in the file (e.g. two blocks): counts add up.
+    const lines = new Map<string, { wcProductId: number; wcVariationId: number; productName: string; option: string; quantity: number; from: string[] }>();
+    for (const m of matched) {
+      const k = `${m.wcProductId}:${m.wcVariationId}`;
+      const l = lines.get(k) ?? { wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, productName: m.productName, option: m.option, quantity: 0, from: [] };
+      l.quantity += m.qty ?? 0;
+      if (!l.from.includes(m.product)) l.from.push(m.product);
+      lines.set(k, l);
+    }
+    const bal = await packBalances(this.prisma, holder);
+    const preview = {
+      sheets: parsed.sheets,
+      matched: [...lines.values()].sort((a, c) => a.productName.localeCompare(c.productName) || sizeRank(a.option) - sizeRank(c.option)).map((l) => ({ ...l, current: bal.get(`${l.wcProductId}:${l.wcVariationId}`) ?? 0 })),
+      unmatched: unmatched.map((x) => ({ product: x.product, size: x.size, value: x.raw, reason: x.reason })),
+      applied: false,
+    };
+    if (!b.apply) return preview;
+    const idem = parseIdempotencyKey(key);
+    await this.prisma.$transaction(async (tx) => {
+      for (const l of lines.values()) await this.count(tx, holder, l.wcProductId, l.wcVariationId, l.quantity, `import:${idem}:${l.wcProductId}:${l.wcVariationId}`, u.id, 'Imported from spreadsheet');
+      if (b.replace) {
+        const balNow = await packBalances(tx, holder);
+        for (const k of await trackedLines(tx, [holder])) {
+          const [, p, v] = k.split(':').map(Number);
+          if (lines.has(`${p}:${v}`)) continue;
+          await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: p, wcVariationId: v, type: 'CLEAR', quantityDelta: -(balNow.get(`${p}:${v}`) ?? 0), reference: `import:${idem}:clear:${p}:${v}`, actorUserId: u.id, note: 'Not in imported spreadsheet' }], skipDuplicates: true });
+        }
+      }
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.import', entityType: 'driver', entityId: holder, after: { lines: lines.size, unmatched: unmatched.length, replace: b.replace } }, tx);
+    });
+    return { ...preview, applied: true };
   }
 
   // ── Driver's own view ──
@@ -169,50 +233,88 @@ export class DriverOpsController {
   async myShift(@CurrentUser() u: AuthUser) {
     if (u.driverId == null) throw new ForbiddenException('No driver profile linked to this account');
     const s = await computeShift(this.prisma, u.driverId, await currentShiftStart(this.prisma, u.driverId));
-    return { current: s, bag: await this.bagView(u.driverId) };
+    return { current: s };
+  }
+
+  @Get('driver/inventory')
+  @RequirePermissions(P.DELIVERIES_OWN)
+  async myInventory(@CurrentUser() u: AuthUser) {
+    if (u.driverId == null) throw new ForbiddenException('No driver profile linked to this account');
+    return this.sheetView(u.driverId);
   }
 
   // ── helpers ──
   private async driver(id: number) {
-    const d = await this.prisma.driver.findUnique({ where: { id }, select: { id: true, name: true, employmentStatus: true } });
+    const d = await this.prisma.driver.findUnique({ where: { id }, select: { id: true, name: true, employmentStatus: true, stockHolderId: true } });
     if (!d || d.employmentStatus === 'TERMINATED') throw new NotFoundException('Unknown driver');
     return d;
   }
 
-  private base(unit: 'UNIT' | 'GRAM', amount: number, entered: 'g' | 'oz' | 'unit') {
-    try {
-      const b = toBaseUnits(unit, amount, entered);
-      if (b <= 0) throw new Error('Amount is too small');
-      return b;
-    } catch (e) {
-      throw new BadRequestException((e as Error).message);
+  private async checkLine(tx: Prisma.TransactionClient, wcProductId: number, wcVariationId: number) {
+    const p = await tx.productCache.findUnique({ where: { wcProductId }, select: { id: true } });
+    if (!p) throw new BadRequestException('Unknown product');
+    if (wcVariationId) {
+      const v = await tx.productVariationCache.findUnique({ where: { wcVariationId }, select: { wcProductId: true } });
+      if (!v || v.wcProductId !== wcProductId) throw new BadRequestException('Unknown size for this product');
     }
   }
 
-  private async bagView(driverId: number) {
-    const bal = (await bagBalances(this.prisma, driverId)).get(driverId) ?? new Map<number, number>();
-    const assigned = await assignedToDriver(this.prisma, driverId);
-    const ids = [...new Set([...bal.keys(), ...[...assigned.keys()].filter((k) => bal.has(k))])];
-    const items = ids.length ? await this.prisma.inventoryItem.findMany({ where: { id: { in: ids } } }) : [];
-    const names = new Map((await this.prisma.productCache.findMany({ where: { wcProductId: { in: items.map((i) => i.wcProductId) } }, select: { wcProductId: true, name: true } })).map((p) => [p.wcProductId, p.name]));
-    const rows = items
-      .map((it) => {
-        const base = bal.get(it.id) ?? 0;
-        const res = assigned.get(it.id) ?? 0;
-        return {
-          itemId: it.id,
-          name: it.wcVariationId === 0 ? (names.get(it.wcProductId) ?? it.label) : it.label,
-          unit: it.unit === 'GRAM' ? 'g' : 'pcs',
-          base,
-          onHand: showAmount(it.unit, base),
-          forOrders: showAmount(it.unit, res),
-          free: showAmount(it.unit, base - res),
-          short: res > base,
-        };
-      })
-      .filter((r) => r.base !== 0)
-      .sort((a, b) => a.name.localeCompare(b.name));
-    return { items: rows };
+  /** Sets a line to a counted number of packs (and puts it on the sheet). */
+  private async count(tx: Prisma.TransactionClient, holder: number, p: number, v: number, quantity: number, reference: string, actor: number, note: string) {
+    const have = (await packBalances(tx, holder)).get(`${p}:${v}`) ?? 0;
+    await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: p, wcVariationId: v, type: 'COUNT', quantityDelta: quantity - have, reference: reference.slice(0, 160), actorUserId: actor, note }], skipDuplicates: true });
+  }
+
+  /** The sheet as the app shows it: sections (website categories) with size columns, like the spreadsheets. */
+  private async sheetView(driverId: number) {
+    const d = await this.prisma.driver.findUnique({ where: { id: driverId }, select: { id: true, name: true, stockHolderId: true } });
+    if (!d) throw new NotFoundException('Unknown driver');
+    const holderId = d.stockHolderId ?? d.id;
+    const holder = holderId === d.id ? d : await this.prisma.driver.findUnique({ where: { id: holderId }, select: { id: true, name: true, stockHolderId: true } });
+    const team = await this.prisma.driver.findMany({ where: { OR: [{ id: holderId }, { stockHolderId: holderId }], employmentStatus: { not: 'TERMINATED' } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+    const tracked = await trackedLines(this.prisma, [holderId]);
+    const bal = await packBalances(this.prisma, holderId);
+    const waiting = await packsForOrders(this.prisma, team.map((t) => t.id));
+    const productIds = [...new Set([...tracked].map((k) => Number(k.split(':')[1])))];
+    const catalog = productIds.length ? await loadCatalog(this.prisma, productIds) : [];
+    const sections = new Map<string, { title: string; columns: Set<string>; rows: unknown[] }>();
+    let packs = 0;
+    let low = 0;
+    for (const p of catalog) {
+      const sizes = p.variations.length ? p.variations : [{ wcVariationId: 0, option: 'Qty' }];
+      const cells = sizes
+        .map((v) => {
+          const k = `${p.wcProductId}:${v.wcVariationId}`;
+          const on = tracked.has(`${holderId}:${k}`);
+          const qty = bal.get(k) ?? 0;
+          const forOrders = waiting.get(k) ?? 0;
+          if (on) packs += Math.max(0, qty);
+          if (on && qty - forOrders <= 0) low++;
+          return { wcVariationId: v.wcVariationId, option: shortSize(v.option), onSheet: on, qty: on ? qty : null, forOrders };
+        })
+        .sort((a, c) => sizeRank(a.option) - sizeRank(c.option));
+      const sec = sections.get(p.section) ?? { title: p.section, columns: new Set<string>(), rows: [] };
+      cells.forEach((c) => sec.columns.add(c.option));
+      sec.rows.push({ wcProductId: p.wcProductId, name: p.name, imageUrl: p.imageUrl, cells, total: cells.reduce((a, c) => a + Math.max(0, c.qty ?? 0), 0) });
+      sections.set(p.section, sec);
+    }
+    const last = await this.prisma.driverPackMovement.findFirst({ where: { holderDriverId: holderId }, orderBy: { id: 'desc' }, select: { createdAt: true } });
+    const recent = await this.prisma.driverPackMovement.findMany({ where: { holderDriverId: holderId }, orderBy: { id: 'desc' }, take: 25 });
+    const names = new Map(catalog.map((p) => [p.wcProductId, p]));
+    return {
+      driver: { id: d.id, name: d.name },
+      holder: { id: holderId, name: holder?.name ?? d.name },
+      team,
+      totals: { packs, products: catalog.length, low },
+      updatedAt: last?.createdAt.toISOString() ?? null,
+      sections: [...sections.values()]
+        .sort((a, c) => sectionRank(a.title) - sectionRank(c.title) || a.title.localeCompare(c.title))
+        .map((s) => ({ title: s.title, columns: [...s.columns].sort((a, c) => sizeRank(a) - sizeRank(c)), rows: (s.rows as { name: string }[]).sort((a, c) => a.name.localeCompare(c.name)) })),
+      recent: recent.map((m) => {
+        const p = names.get(m.wcProductId);
+        return { id: m.id, type: m.type, delta: m.quantityDelta, product: p?.name ?? `#${m.wcProductId}`, size: shortSize(p?.variations.find((v) => v.wcVariationId === m.wcVariationId)?.option ?? ''), note: m.note, at: m.createdAt.toISOString() };
+      }),
+    };
   }
 
   private shiftView(x: Prisma.DriverShiftGetPayload<object>) {

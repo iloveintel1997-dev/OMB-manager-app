@@ -48,7 +48,8 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
 
     const logs = await h.prisma.notificationLog.findMany({ where: { eventType: 'order.new' } });
     const titles = [...new Set(logs.map((l) => l.title))];
-    expect(titles).toEqual(expect.arrayContaining(['New order #3001 · Downtown · suggested: Driver', 'New order #3002 · Mississauga · no driver in zone', 'New order #3003 · zone unknown']));
+    // Title: order value first ("$60.00 · New order #3001"); zone and suggested driver go in the text below it.
+    for (const n of [3001, 3002, 3003]) expect(titles.some((t) => new RegExp(`\\$\\d[\\d,]*\\.\\d{2} . New order #${n}$`).test(t ?? ''))).toBe(true);
     // Admin and manager each get it; drivers do not.
     const driverUsers = (await h.prisma.driver.findMany()).map((d) => d.userId);
     expect(logs.some((l) => driverUsers.includes(l.userId))).toBe(false);

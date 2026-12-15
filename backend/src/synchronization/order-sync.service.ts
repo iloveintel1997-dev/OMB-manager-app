@@ -6,7 +6,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { COMMITTED_STATUSES, money, NormalizedOrder, RELEASED_STATUSES } from '../woocommerce/order-mapper';
 import { calculateOrderProfit } from '../financials/profit-calculator';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationsService, orderTier } from '../notifications/notifications.service';
+import { payKind } from '../deliveries/driver-shift';
 import { refreshSuggestion } from '../deliveries/zones';
 import { syncOrderStock } from '../inventory/stock-units';
 import { loadCostLookup } from '../financials/cost-resolver';
@@ -117,20 +118,26 @@ export class OrderSyncService {
     // Only recent orders alert staff: an import of older orders (e.g. when connecting a website) stays quiet.
     const fresh = Date.now() - n.dateCreated.getTime() < 6 * 3_600_000;
     if (outcome.result === 'created' && fresh) {
-      // Lock-screen safe: order number, zone and driver first name only (no customer data or amounts).
+      // Order value (bigger orders stand out more), zone and suggested driver; never customer data.
       const job = await this.prisma.deliveryJob.findUnique({ where: { orderId: outcome.orderId }, include: { zone: { select: { name: true } }, suggestedDriver: { select: { name: true } } } });
       const ref = await this.prisma.orderCache.findUnique({ where: { id: outcome.orderId }, select: { customerRefId: true, customerPhone: true, customerEmail: true } });
       const blocked = ref ? (await loadBlockList(this.prisma)).match(ref) : null;
       if (blocked) {
-        await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `Order #${n.number} is from a BLOCKED customer. Check it before delivery.`, `order.new:${n.wcOrderId}`);
+        await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `\u26D4 Order #${n.number} is from a BLOCKED customer`, `order.new:${n.wcOrderId}`, { body: 'Check it before delivery.', orderId: outcome.orderId, tier: 'huge' });
         return outcome.result;
       }
-      const hint = !job ? '' : job.suggestedDriver ? ` · ${job.zone?.name} · suggested: ${job.suggestedDriver.name.split(' ')[0]}` : job.zone ? ` · ${job.zone.name} · no driver in zone` : ' · zone unknown';
-      await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `New order #${n.number}${hint}`, `order.new:${n.wcOrderId}`);
+      const where = !job ? null : job.suggestedDriver ? `${job.zone?.name} · suggested: ${job.suggestedDriver.name.split(' ')[0]}` : job.zone ? `${job.zone.name} · no driver in zone` : 'Zone unknown';
+      const total = n.total / 100;
+      const tier = orderTier(total);
+      const money = `$${total.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const pay = payKind(n.paymentMethod, n.paymentMethodTitle);
+      const title = tier === 'huge' ? `\u{1F525} BIG ORDER ${money} · #${n.number}` : tier === 'big' ? `\u{1F4B0} ${money} · New order #${n.number}` : `\u{1F6D2} ${money} · New order #${n.number}`;
+      const body = [where, pay === 'CASH' ? 'Cash' : pay === 'EMT' ? 'e-Transfer' : null].filter(Boolean).join(' · ');
+      await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', title, `order.new:${n.wcOrderId}`, { body, orderId: outcome.orderId, tier });
     } else if (outcome.result === 'updated' && outcome.statusChanged && n.status === 'cancelled') {
-      await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.cancelled', `Order #${n.number} cancelled`, `order.cancelled:${n.wcOrderId}`);
+      await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.cancelled', `Order #${n.number} cancelled`, `order.cancelled:${n.wcOrderId}`, { orderId: outcome.orderId });
       const job = await this.prisma.deliveryJob.findUnique({ where: { orderId: outcome.orderId }, include: { driver: true } });
-      if (job?.driver?.userId) await this.notifications.notifyUser(job.driver.userId, 'delivery.cancelled', `Delivery #${n.number} cancelled`, `delivery.cancelled:${job.id}`);
+      if (job?.driver?.userId) await this.notifications.notifyUser(job.driver.userId, 'delivery.cancelled', `Delivery #${n.number} cancelled`, `delivery.cancelled:${job.id}`, { deliveryJobId: job.id });
     }
     return outcome.result;
   }

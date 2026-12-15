@@ -1,5 +1,6 @@
 package com.omybuds.manager.ui.screens
 
+import androidx.compose.material.icons.filled.ReceiptLong
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -123,42 +124,89 @@ internal fun deliveryColor(status: String): Color = when (status) {
 /** Orders tab: website orders, and orders taken by phone, text or WhatsApp, side by side. */
 @Composable
 fun OrdersScreen(api: OmbApi, me: Me, onOpen: (Int) -> Unit) {
-    var source by rememberSaveable { mutableStateOf("website") }
+    // One place for all orders: website and phone / message orders together, newest first.
+    var source by rememberSaveable { mutableStateOf("all") }
     val canPhone = me.can(Perm.INVENTORY_READ)
     Column(Modifier.fillMaxSize()) {
-        if (canPhone) androidx.compose.material3.TabRow(selectedTabIndex = if (source == "website") 0 else 1) {
-            androidx.compose.material3.Tab(selected = source == "website", onClick = { source = "website" }, text = { Text(t("Website")) }, icon = { Icon(Icons.Default.Public, null) })
-            androidx.compose.material3.Tab(selected = source == "phone", onClick = { source = "phone" }, text = { Text(t("Phone & message")) }, icon = { Icon(Icons.Default.Call, null) })
+        if (canPhone) Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Triple("all", "All orders", Icons.Default.ReceiptLong), Triple("website", "Website", Icons.Default.Public), Triple("phone", "Phone & message", Icons.Default.Call)).forEach { (v, l, icon) ->
+                FilterChip(selected = source == v, onClick = { source = v }, label = { Text(t(l)) }, leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) })
+            }
         }
-        if (canPhone && source == "phone") ManualSalesScreen(api, me) else WebsiteOrders(api, onOpen)
+        if (canPhone && source == "phone") ManualSalesScreen(api, me) else WebsiteOrders(api, me, onOpen, includePhone = canPhone && source == "all")
     }
 }
 
+/** A row of the combined list: a website order or a phone / message order. */
+private sealed interface OrderEntry {
+    val at: java.time.Instant
+    data class Web(val o: OrderSummary, override val at: java.time.Instant) : OrderEntry
+    data class Phone(val s: com.omybuds.manager.data.api.ManualSale, override val at: java.time.Instant) : OrderEntry
+}
+
+private fun instantOf(iso: String?): java.time.Instant =
+    iso?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() ?: runCatching { java.time.Instant.parse(it) }.getOrNull() } ?: java.time.Instant.EPOCH
+
 @Composable
-private fun WebsiteOrders(api: OmbApi, onOpen: (Int) -> Unit) {
-    var status by rememberSaveable { mutableStateOf<String?>("processing") }
+private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePhone: Boolean) {
+    var status by rememberSaveable(includePhone) { mutableStateOf<String?>(if (includePhone) null else "processing") }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     val loader = rememberLoader(status, submitted) { api.orders(submitted.ifBlank { null }, status, pageSize = 100) }
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            query, { query = it }, singleLine = true, placeholder = { Text(t("Search # / name / phone")) },
-            leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { submitted = query }),
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+    // Phone orders are complete when saved, so they show with "All" and "Completed".
+    val showPhone = includePhone && (status == null || status == "completed")
+    val phone = rememberLoader("phone-in-orders", showPhone, submitted) {
+        if (!showPhone) emptyList() else runCatching { api.manualSales(30, submitted.ifBlank { null }, "all").items }.getOrDefault(emptyList())
+    }
+    val driverNames = rememberLoader("orders-driver-names", showPhone) { if (!showPhone) emptyMap() else runCatching { api.drivers().items.associate { it.id to it.name } }.getOrDefault(emptyMap()) }
+    var newPhone by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val canPhoneOrder = me.can(Perm.INVENTORY_APPROVE)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            OutlinedTextField(
+                query, { query = it; if (it.isEmpty()) submitted = "" }, singleLine = true, placeholder = { Text(t("Search # / name / phone")) },
+                leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submitted = query.trim() }),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            )
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ORDER_FILTERS.forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(t(l)) }) }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) }
+            LoadView(loader) { page ->
+                val phoneList = (phone.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
+                val names = (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
+                val entries = (page.items.map { OrderEntry.Web(it, instantOf(it.dateCreated)) } + phoneList.map { OrderEntry.Phone(it, instantOf(it.createdAt)) }).sortedByDescending { it.at }
+                if (entries.isEmpty()) EmptyBox(t("No orders")) else
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            Text(
+                                tf("%s orders", page.total) + if (phoneList.isNotEmpty()) " · " + tf("%s phone orders (30 days)", phoneList.size) else "",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                        items(entries, key = { e -> when (e) { is OrderEntry.Web -> "w${e.o.id}"; is OrderEntry.Phone -> "p${e.s.id}" } }) { e ->
+                            when (e) {
+                                is OrderEntry.Web -> OrderRow(e.o) { onOpen(e.o.id) }
+                                is OrderEntry.Phone -> ManualSaleCard(e.s, canEdit = false, driverName = names[e.s.driverId]) {}
+                            }
+                        }
+                        item { Spacer(Modifier.height(88.dp)) }
+                    }
+            }
+        }
+        if (includePhone && canPhoneOrder) androidx.compose.material3.ExtendedFloatingActionButton(
+            onClick = { newPhone = true }, icon = { Icon(Icons.Default.Call, null) }, text = { Text(t("New phone order")) },
+            containerColor = OmbGreen, contentColor = androidx.compose.ui.graphics.Color.White,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ORDER_FILTERS.forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(t(l)) }) }
-        }
-        LoadView(loader) { page ->
-            if (page.items.isEmpty()) EmptyBox(t("No orders")) else
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item { Text(tf("%s orders", page.total), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp)) }
-                    items(page.items, key = { it.id }) { OrderRow(it) { onOpen(it.id) } }
-                    item { Spacer(Modifier.height(16.dp)) }
-                }
-        }
+    }
+    if (newPhone) ManualSaleEditor(api, onDismiss = { newPhone = false }) { saved ->
+        newPhone = false
+        message = tf("Saved %s. Stock was taken from Inventory.", saved.number)
+        phone.reload(); loader.reload()
     }
 }
 

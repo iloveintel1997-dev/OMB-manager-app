@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 
 /** Staff view: delivery jobs board and driver list. */
 @Composable
-fun DeliveriesScreen(api: OmbApi, me: Me, onOpenOrder: (Int) -> Unit) {
+fun DeliveriesScreen(api: OmbApi, me: Me, onOpenDriver: (Int, Int) -> Unit = { _, _ -> }, onOpenOrder: (Int) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
@@ -59,7 +59,7 @@ fun DeliveriesScreen(api: OmbApi, me: Me, onOpenOrder: (Int) -> Unit) {
             Tab(tab == 2, { tab = 2 }, text = { Text(t("Zones")) })
         }
         when (tab) {
-            0 -> DriverDispatchList(api, canManage = me.can(Perm.DRIVERS_MANAGE), canAssign = me.can(Perm.DELIVERIES_ASSIGN), onOpenOrder = onOpenOrder)
+            0 -> DriverDispatchList(api, canManage = me.can(Perm.DRIVERS_MANAGE), canAssign = me.can(Perm.DELIVERIES_ASSIGN), onOpenDriver = onOpenDriver, onOpenOrder = onOpenOrder)
             1 -> DeliveryBoard(api, me, onOpenOrder)
             else -> ZonesScreen(api, canManage = me.can(Perm.DRIVERS_MANAGE))
         }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -90,7 +91,7 @@ import java.util.UUID
 
 private const val GRAMS_PER_OZ = 28
 
-private enum class StockAction { RECEIVE, COUNT, ALERT }
+private enum class StockAction { RECEIVE, COUNT, ALERT, ADD, REMOVE }
 
 @Composable
 fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
@@ -109,11 +110,6 @@ fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Spacer(Modifier.height(4.dp)) }
                 item { SummaryRow(data, filter) { filter = it } }
-                if (canEdit) item {
-                    FilledTonalButton(onClick = onMessageOrders, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(t("Message order (text / WhatsApp / phone)"))
-                    }
-                }
                 item {
                     OutlinedTextField(
                         query, { query = it }, singleLine = true, placeholder = { Text(t("Search product")) },
@@ -164,12 +160,15 @@ fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
                         StockAction.RECEIVE -> api.receiveStock(block.itemId, UUID.randomUUID().toString(), req)
                         StockAction.COUNT -> api.countStock(block.itemId, UUID.randomUUID().toString(), req)
                         StockAction.ALERT -> api.stockAlertLevel(block.itemId, req)
+                        StockAction.ADD, StockAction.REMOVE -> api.adjustStock(block.itemId, UUID.randomUUID().toString(), com.omybuds.manager.data.api.StockAdjustRequest(req.amount, req.unit, if (kind == StockAction.ADD) "add" else "remove", req.note))
                     }
                     loader.reload()
                     when (kind) {
                         StockAction.RECEIVE -> tf("Stock added to %s.", product.name)
                         StockAction.COUNT -> tf("Count saved for %s.", product.name)
                         StockAction.ALERT -> t("Low-stock alert level saved.")
+                        StockAction.ADD -> tf("Added to %s.", product.name)
+                        StockAction.REMOVE -> tf("Taken away from %s.", product.name)
                     }
                 } catch (e: Exception) { e.userMessage() }
             }
@@ -224,53 +223,65 @@ private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onWeb: (Int?, St
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
                     if (p.imageUrl != null) AsyncImage(model = p.imageUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (p.kind == "WEIGHT") t("Counted by weight · all sizes share one stock") else if (p.stocks.firstOrNull()?.label == "All strains") t("Counted in pieces · Hybrid, Indica and Sativa share one stock") else t("Counted in pieces"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (p.kind == "WEIGHT") t("By weight · sizes share one stock") else if (p.stocks.firstOrNull()?.label == "All strains") t("Pieces · strains share one stock") else t("Pieces"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             p.stocks.forEachIndexed { i, b ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 StockBlockView(p, b, canEdit, onAction)
             }
+            // Website In stock / Out of stock: folded away until needed.
+            val anyOutWeb = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.any { it.websiteStatus == "outofstock" }
+            var webOpen by remember { mutableStateOf(false) }
+            Surface(onClick = { webOpen = !webOpen }, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (anyOutWeb) OmbError else OmbAccent))
+                    Text("  " + if (anyOutWeb) t("Website: some sizes out of stock") else t("Website: in stock"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                    Text(if (webOpen) "▲" else "▼", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (webOpen) {
             if (p.variations.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    p.variations.forEach { v ->
-                        val inStock = v.websiteStatus != "outofstock"
-                        Surface(
-                            shape = RoundedCornerShape(10.dp), color = if (inStock) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else OmbError.copy(alpha = 0.10f),
-                            modifier = if (canEdit) Modifier.clickable { onWeb(v.wcVariationId, v.option, if (inStock) "outofstock" else "instock") } else Modifier,
-                        ) {
-                            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                Text(v.option, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                Text(Fmt.money(v.price) + (v.piecesLeft?.let { " · " + tf("%s left", it) } ?: ""), style = MaterialTheme.typography.labelSmall)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (inStock) OmbAccent else OmbError))
-                                    Text(" " + if (inStock) t("Web: in stock") else t("Web: out of stock"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        p.variations.forEach { v ->
+                            val inStock = v.websiteStatus != "outofstock"
+                            Surface(
+                                shape = RoundedCornerShape(10.dp), color = if (inStock) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else OmbError.copy(alpha = 0.10f),
+                                modifier = if (canEdit) Modifier.clickable { onWeb(v.wcVariationId, v.option, if (inStock) "outofstock" else "instock") } else Modifier,
+                            ) {
+                                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text(v.option, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    Text(Fmt.money(v.price) + (v.piecesLeft?.let { " · " + tf("%s left", it) } ?: ""), style = MaterialTheme.typography.labelSmall)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (inStock) OmbAccent else OmbError))
+                                        Text(" " + if (inStock) t("Web: in stock") else t("Web: out of stock"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            // Website shows only In stock / Out of stock, set by the owner here (quantities stay in the app).
-            if (canEdit) {
-                val anyOut = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.any { it.websiteStatus == "outofstock" }
-                val allOut = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.all { it.websiteStatus == "outofstock" }
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (allOut) t("Website: out of stock") else if (anyOut) t("Website: some sizes out of stock") else t("Website: in stock"),
-                        style = MaterialTheme.typography.labelMedium, color = if (anyOut) OmbError else OmbGreen, modifier = Modifier.weight(1f),
-                    )
-                    if (!allOut) OutlinedButton(onClick = { onWeb(null, t("all sizes"), "outofstock") }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(t("Set out of stock"), style = MaterialTheme.typography.labelMedium) }
-                    if (anyOut) FilledTonalButton(onClick = { onWeb(null, t("all sizes"), "instock") }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(t("Set in stock"), style = MaterialTheme.typography.labelMedium) }
+                // Website shows only In stock / Out of stock, set by the owner here (quantities stay in the app).
+                if (canEdit) {
+                    val anyOut = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.any { it.websiteStatus == "outofstock" }
+                    val allOut = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.all { it.websiteStatus == "outofstock" }
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (allOut) t("Website: out of stock") else if (anyOut) t("Website: some sizes out of stock") else t("Website: in stock"),
+                            style = MaterialTheme.typography.labelMedium, color = if (anyOut) OmbError else OmbGreen, modifier = Modifier.weight(1f),
+                        )
+                        if (!allOut) OutlinedButton(onClick = { onWeb(null, t("all sizes"), "outofstock") }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(t("Set out of stock"), style = MaterialTheme.typography.labelMedium) }
+                        if (anyOut) FilledTonalButton(onClick = { onWeb(null, t("all sizes"), "instock") }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(t("Set in stock"), style = MaterialTheme.typography.labelMedium) }
+                    }
+                    if (p.variations.isNotEmpty()) Text(t("Tap a size to switch only that size."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (p.variations.isNotEmpty()) Text(t("Tap a size to switch only that size."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -293,8 +304,7 @@ private fun StockBlockView(p: StockProduct, b: StockBlock, canEdit: Boolean, onA
                 Spacer(Modifier.weight(1f))
                 b.alert?.let { AlertBadge(it) }
             }
-            Text(tf("Available · on hand %s, reserved for open orders %s", "${b.onHand} $unitLabel", "${b.reserved} $unitLabel"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if ((b.withDrivers.toDoubleOrNull() ?: 0.0) != 0.0) Text(tf("In store %s · with drivers %s", "${b.inStore ?: b.onHand} $unitLabel", "${b.withDrivers} $unitLabel"), style = MaterialTheme.typography.bodySmall, color = Color(0xFF2F6FA5), fontWeight = FontWeight.SemiBold)
+            Text(tf("On hand %s · in open orders %s", "${b.onHand} $unitLabel", "${b.reserved} $unitLabel"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val level = b.lowStockThreshold.toBigDecimalOrNull()?.toFloat() ?: 0f
             val avail = b.available.toBigDecimalOrNull()?.toFloat() ?: 0f
             if (level > 0f) {
@@ -308,12 +318,23 @@ private fun StockBlockView(p: StockProduct, b: StockBlock, canEdit: Boolean, onA
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
             )
         } else if (canEdit) Text(t("No purchase price yet: add it when you receive stock."), style = MaterialTheme.typography.bodySmall, color = OmbWarn, modifier = Modifier.padding(top = 4.dp))
-        Text(tf("Alert when below %s", "${b.lowStockThreshold} $unitLabel"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (canEdit) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = { onAction(StockAction.RECEIVE, b) }) { Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Text(" " + t("Receive")) }
-            OutlinedButton(onClick = { onAction(StockAction.COUNT, b) }) { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)); Text(" " + t("Count")) }
-            IconButton(onClick = { onAction(StockAction.ALERT, b) }) { Icon(Icons.Default.NotificationsActive, t("Alert level")) }
+        // Quick − / + , then receive (with purchase price), count and alert level.
+        if (canEdit) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            QuickButton(false, enabled = b.counted && (b.onHand.toBigDecimalOrNull()?.signum() ?: 0) > 0) { onAction(StockAction.REMOVE, b) }
+            QuickButton(true) { onAction(StockAction.ADD, b) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { onAction(StockAction.RECEIVE, b) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) { Text(t("Receive")) }
+            TextButton(onClick = { onAction(StockAction.COUNT, b) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) { Text(t("Count")) }
+            IconButton(onClick = { onAction(StockAction.ALERT, b) }) { Icon(Icons.Default.NotificationsActive, t("Alert level"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
+    }
+}
+
+@Composable
+private fun QuickButton(add: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val color = if (add) OmbGreen else OmbError
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp), color = color.copy(alpha = if (enabled) 0.12f else 0.04f), modifier = Modifier.size(width = 52.dp, height = 40.dp)) {
+        Box(contentAlignment = Alignment.Center) { Icon(if (add) Icons.Default.Add else Icons.Default.Remove, if (add) t("Add") else t("Take away"), tint = if (enabled) color else Color.Gray) }
     }
 }
 
@@ -331,14 +352,15 @@ private fun ozOf(grams: String): String = grams.toBigDecimalOrNull()?.divide(Big
 private fun StockAmountDialog(kind: StockAction, p: StockProduct, b: StockBlock, onDismiss: () -> Unit, onSubmit: (StockAmountRequest) -> Unit) {
     val grams = b.unit == "g"
     var unit by remember { mutableStateOf(if (grams) (if (kind == StockAction.RECEIVE) "oz" else "g") else "unit") }
-    var amount by remember { mutableStateOf("") }
+    val quick = kind == StockAction.ADD || kind == StockAction.REMOVE
+    var amount by remember { mutableStateOf(if (quick && !grams) "1" else "") }
     var cost by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     val value = amount.replace(',', '.').toBigDecimalOrNull()
     val costValue = cost.replace(',', '.').toBigDecimalOrNull()
-    val valid = value != null && (if (kind == StockAction.RECEIVE) value.signum() > 0 else value.signum() >= 0) && (cost.isBlank() || costValue != null)
+    val valid = value != null && (if (kind == StockAction.RECEIVE || quick) value.signum() > 0 else value.signum() >= 0) && (cost.isBlank() || costValue != null)
     val unitLabel = when (unit) { "g" -> "g"; "oz" -> "oz"; else -> t("pcs") }
-    val title = when (kind) { StockAction.RECEIVE -> t("Receive stock"); StockAction.COUNT -> t("Stock count"); StockAction.ALERT -> t("Low-stock alert") }
+    val title = when (kind) { StockAction.RECEIVE -> t("Receive stock"); StockAction.COUNT -> t("Stock count"); StockAction.ALERT -> t("Low-stock alert"); StockAction.ADD -> t("Add stock"); StockAction.REMOVE -> t("Take away stock") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Column { Text(title); Text(p.name + if (p.stocks.size > 1) " · ${b.label}" else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
@@ -349,12 +371,20 @@ private fun StockAmountDialog(kind: StockAction, p: StockProduct, b: StockBlock,
                         StockAction.RECEIVE -> t("How much arrived? It is added to the current stock.")
                         StockAction.COUNT -> tf("How much is on the shelf now? Current: %s", if (b.counted) "${b.onHand} ${if (grams) "g" else t("pcs")}" else t("not counted"))
                         StockAction.ALERT -> t("Warn me when the available stock falls to this amount.")
+                        StockAction.ADD -> tf("Now: %s. How much to add?", "${b.onHand} ${if (grams) "g" else t("pcs")}")
+                        StockAction.REMOVE -> tf("Now: %s. How much to take away?", "${b.onHand} ${if (grams) "g" else t("pcs")}")
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (grams) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = unit == "oz", onClick = { unit = "oz" }, label = { Text(t("Ounces (oz)")) })
                     FilterChip(selected = unit == "g", onClick = { unit = "g" }, label = { Text(t("Grams (g)")) })
+                }
+                // One-tap amounts: packs for pieces, common weights for flower.
+                if (quick) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (if (grams) listOf("3.5" to "g", "7" to "g", "14" to "g", "28" to "g", "1" to "oz") else listOf("1" to "unit", "2" to "unit", "5" to "unit", "10" to "unit")).forEach { (a, u) ->
+                        FilterChip(selected = amount == a && unit == u, onClick = { amount = a; unit = u }, label = { Text(if (u == "unit") a else "$a $u") })
+                    }
                 }
                 OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(9) }, singleLine = true,
                     label = { Text(tf("Amount (%s)", unitLabel)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
@@ -369,7 +399,7 @@ private fun StockAmountDialog(kind: StockAction, p: StockProduct, b: StockBlock,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                     if (value != null && costValue != null) Text(tf("Total cost %s", Fmt.money(value.multiply(costValue).setScale(2, RoundingMode.HALF_UP).toPlainString())), style = MaterialTheme.typography.labelMedium)
                 }
-                if (kind != StockAction.ALERT) OutlinedTextField(note, { note = it.take(255) }, label = { Text(t("Note (optional)")) }, modifier = Modifier.fillMaxWidth())
+                if (kind != StockAction.ALERT && !quick) OutlinedTextField(note, { note = it.take(255) }, label = { Text(t("Note (optional)")) }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {

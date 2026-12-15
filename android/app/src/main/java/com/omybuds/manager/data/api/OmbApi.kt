@@ -35,10 +35,15 @@ interface OmbApi {
     @GET("drivers/shifts") suspend fun driverShifts(): DriverShiftRows
     @GET("drivers/{id}/shift") suspend fun driverShift(@Path("id") id: Int): DriverShiftDetail
     @POST("drivers/{id}/shift/close") suspend fun closeDriverShift(@Path("id") id: Int, @Body body: CloseShiftRequest): ClosedShift
-    @POST("drivers/{id}/bag/load") suspend fun loadBag(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: BagLoadRequest): DriverBag
-    @POST("drivers/{id}/bag/return") suspend fun returnBag(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: BagReturnRequest): DriverBag
-    @POST("drivers/{id}/bag/count") suspend fun countBag(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: BagCountRequest): DriverBag
+    @GET("drivers/{id}/inventory") suspend fun driverSheet(@Path("id") id: Int): DriverSheet
+    @GET("drivers/inventory/catalog") suspend fun sheetCatalog(): Items<CatalogProduct>
+    @POST("drivers/{id}/inventory/adjust") suspend fun sheetAdjust(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetAdjust): DriverSheet
+    @POST("drivers/{id}/inventory/set") suspend fun sheetSet(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetSet): DriverSheet
+    @POST("drivers/{id}/inventory/add") suspend fun sheetAdd(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetAdd): DriverSheet
+    @POST("drivers/{id}/inventory/remove") suspend fun sheetRemove(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetRemove): DriverSheet
+    @POST("drivers/{id}/inventory/import") suspend fun sheetImport(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetImportRequest): SheetImportResult
     @GET("driver/shift") suspend fun myShift(): MyShift
+    @GET("driver/inventory") suspend fun mySheet(): DriverSheet
     @DELETE("drivers/{id}") suspend fun deleteDriver(@Path("id") id: Int): DriverDeleteResult
     @PATCH("drivers/{id}") suspend fun updateDriver(@Path("id") id: Int, @Body body: UpdateDriverRequest): IdOnly
     @POST("users") suspend fun createUser(@Body body: CreateUserRequest): IdOnly
@@ -68,6 +73,7 @@ interface OmbApi {
     @GET("inventory/products") suspend fun stockProducts(@Query("q") q: String?, @Query("filter") filter: String): StockOverview
     @POST("inventory/items/{id}/receive") suspend fun receiveStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
     @POST("inventory/items/{id}/count") suspend fun countStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
+    @POST("inventory/items/{id}/adjust") suspend fun adjustStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAdjustRequest): JsonObject
     @POST("inventory/items/{id}/alert-level") suspend fun stockAlertLevel(@Path("id") id: Int, @Body body: StockAmountRequest): JsonObject
     @POST("inventory/settings") suspend fun stockSettings(@Body body: StockSettingsRequest): StockSettingsResult
     @POST("inventory/website-sync") suspend fun stockWebsiteSync(): QueuedResult

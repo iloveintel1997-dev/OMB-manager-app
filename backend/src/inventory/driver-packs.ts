@@ -1,0 +1,174 @@
+import { Prisma } from '../generated/prisma/client';
+import { parseWeightGrams } from './stock-units';
+
+type Db = Prisma.TransactionClient | Prisma.DefaultPrismaClient;
+
+/**
+ * Driver stock sheets. Every driver (or pair of drivers working together) keeps their own stock, counted in packs
+ * per product and size, exactly like the drivers' spreadsheets ("Tangilope · 1/4 oz · 8"). The balance of a line is
+ * the sum of its DriverPackMovement rows. A line is "on the sheet" from its first ADD / COUNT until it is cleared.
+ *
+ * When a driver delivers an order line whose product and size are on their sheet, the packs leave the driver's sheet
+ * and the shop's main stock is not touched (the goods already left the store when the driver was stocked). Lines that
+ * are not on the sheet keep using the main stock as before.
+ */
+
+/** Movements that put a line on the sheet or take it off. Sales never do. */
+const SHEET_TYPES: ('ADD' | 'REMOVE' | 'COUNT' | 'CLEAR')[] = ['ADD', 'REMOVE', 'COUNT', 'CLEAR'];
+
+export const packKey = (holder: number, p: number, v: number) => `${holder}:${p}:${v}`;
+
+/** The driver whose sheet a driver uses: their partner's when they share, else their own. */
+export async function holderOf(db: Db, driverId: number): Promise<number> {
+  const d = await db.driver.findUnique({ where: { id: driverId }, select: { stockHolderId: true } });
+  return d?.stockHolderId ?? driverId;
+}
+
+/** Balances per (product, variation) for one holder. */
+export async function packBalances(db: Db, holderId: number): Promise<Map<string, number>> {
+  const rows = await db.driverPackMovement.groupBy({ by: ['wcProductId', 'wcVariationId'], where: { holderDriverId: holderId }, _sum: { quantityDelta: true } });
+  return new Map(rows.map((r) => [`${r.wcProductId}:${r.wcVariationId}`, r._sum.quantityDelta ?? 0]));
+}
+
+/**
+ * Lines currently on sheets: holder:product:variation keys whose latest sheet movement is not CLEAR.
+ * Pass `at` to ask what was on the sheet at that time.
+ */
+export async function trackedLines(db: Db, holderIds?: number[], at?: Date): Promise<Set<string>> {
+  const latest = await db.driverPackMovement.groupBy({
+    by: ['holderDriverId', 'wcProductId', 'wcVariationId'],
+    where: { type: { in: SHEET_TYPES }, ...(holderIds ? { holderDriverId: { in: holderIds } } : {}), ...(at ? { createdAt: { lte: at } } : {}) },
+    _max: { id: true },
+  });
+  const ids = latest.map((l) => l._max.id).filter((x): x is number => x != null);
+  if (!ids.length) return new Set();
+  const rows = await db.driverPackMovement.findMany({ where: { id: { in: ids }, type: { not: 'CLEAR' } }, select: { holderDriverId: true, wcProductId: true, wcVariationId: true } });
+  return new Set(rows.map((r) => packKey(r.holderDriverId, r.wcProductId, r.wcVariationId)));
+}
+
+/** Net sale movements already posted for an order line (any holder). */
+async function postedForLine(db: Db, ref: string): Promise<Map<number, number>> {
+  const rows = await db.$queryRaw<{ h: number; s: unknown }[]>`
+    SELECT holder_driver_id AS h, COALESCE(SUM(quantity_delta), 0) AS s FROM driver_pack_movements
+    WHERE type IN ('SALE', 'SALE_REVERSAL') AND LEFT(reference, ${ref.length}) = CONVERT(${ref} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+    GROUP BY holder_driver_id`;
+  return new Map(rows.map((r) => [Number(r.h), Number(r.s)]));
+}
+
+/**
+ * Makes the driver sheets match one order line. `driverId` is who delivered it (null = nobody), `packs` how many packs
+ * left (0 while not delivered). Returns true when the line is on that driver's sheet, so the caller must not take it
+ * from the main stock as well. Idempotent: references encode the state, so a replay posts nothing twice.
+ */
+export async function syncPackLine(
+  tx: Prisma.TransactionClient,
+  a: { ref: string; driverId: number | null; wcProductId: number; wcVariationId: number; packs: number; at: Date; label: string },
+): Promise<boolean> {
+  const holder = a.driverId != null ? await holderOf(tx, a.driverId) : null;
+  const onSheet = holder != null && (await trackedLines(tx, [holder], a.at)).has(packKey(holder, a.wcProductId, a.wcVariationId));
+  const posted = await postedForLine(tx, `${a.ref}:`);
+  const holders = new Set<number>([...posted.keys(), ...(holder != null ? [holder] : [])]);
+  for (const h of holders) {
+    const wanted = onSheet && h === holder ? -a.packs : 0;
+    const have = posted.get(h) ?? 0;
+    const delta = wanted - have;
+    if (delta === 0) continue;
+    await tx.driverPackMovement.createMany({
+      data: [{ holderDriverId: h, wcProductId: a.wcProductId, wcVariationId: a.wcVariationId, type: delta < 0 ? 'SALE' : 'SALE_REVERSAL', quantityDelta: delta, reference: `${a.ref}:p${have}:w${wanted}`.slice(0, 160), note: `${a.label}${delta < 0 ? ' delivered' : ' not delivered from this sheet'}`.slice(0, 255) }],
+      skipDuplicates: true,
+    });
+  }
+  return onSheet;
+}
+
+/** Packs waiting in open orders assigned to the drivers who use a sheet, per product:variation. */
+export async function packsForOrders(db: Db, driverIds: number[]): Promise<Map<string, number>> {
+  if (!driverIds.length) return new Map();
+  const lines = await db.orderItemCache.findMany({
+    where: { isBundleContainer: false, order: { status: { in: ['processing', 'on-hold'] }, deliveryJob: { driverId: { in: driverIds }, status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } } } },
+    select: { wcProductId: true, wcVariationId: true, quantity: true },
+  });
+  const out = new Map<string, number>();
+  for (const l of lines) {
+    const k = `${l.wcProductId}:${l.wcVariationId}`;
+    out.set(k, (out.get(k) ?? 0) + l.quantity);
+  }
+  return out;
+}
+
+// ── Sizes ──
+
+export type SizeKey = { kind: 'g'; grams: number } | { kind: 'word'; word: string } | { kind: 'qty' };
+
+const WORDS = ['indica', 'sativa', 'hybrid', 'grabba'];
+const WORD_RE: [RegExp, string][] = [[/indica/, 'indica'], [/sativa/, 'sativa'], [/hybri\w*/, 'hybrid'], [/grabba/, 'grabba']];
+
+/** Reads a size from a sheet header or a variation option: "1 oz", "1/4 OZ", "1G", "Hybrid", "Qty". */
+export function parseSize(text: string): SizeKey | null {
+  const s = text.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  const word = WORD_RE.find(([re]) => re.test(s))?.[1];
+  if (word) return { kind: 'word', word };
+  if (/^(qty|quantity|count|pcs|pieces|pack|packs)$/.test(s)) return { kind: 'qty' };
+  const g = parseWeightGrams(s);
+  if (g != null) return { kind: 'g', grams: g };
+  if (/^1\s*\/\s*2$/.test(s)) return { kind: 'g', grams: 14 };
+  if (/^1\s*\/\s*4$/.test(s)) return { kind: 'g', grams: 7 };
+  return null;
+}
+
+export const sameSize = (a: SizeKey, b: SizeKey) =>
+  a.kind === b.kind && (a.kind === 'g' ? Math.abs(a.grams - (b as { grams: number }).grams) < 0.05 : a.kind === 'word' ? a.word === (b as { word: string }).word : true);
+
+/** Column order like the sheets: 1 oz, 1/2 oz, 1/4 oz, 1/8, then grams up, then Indica / Sativa / Hybrid. */
+export function sizeRank(label: string): number {
+  const k = parseSize(label);
+  if (!k) return 10_000;
+  if (k.kind === 'g') return k.grams >= 3.5 && [28, 14, 7, 3.5].some((x) => Math.abs(x - k.grams) < 0.05) ? 100 - k.grams : 200 + k.grams;
+  if (k.kind === 'word') return 1000 + WORDS.indexOf(k.word);
+  return 5000;
+}
+
+// ── Name matching ──
+
+export const normName = (s: string) =>
+  s.toUpperCase().normalize('NFKD').replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+function bigrams(s: string): Map<string, number> {
+  const t = s.replace(/ /g, '');
+  const m = new Map<string, number>();
+  for (let i = 0; i < t.length - 1; i++) m.set(t.slice(i, i + 2), (m.get(t.slice(i, i + 2)) ?? 0) + 1);
+  return m;
+}
+
+const words = (s: string) => normName(s).split(' ').filter(Boolean).map((w) => (w.length > 3 && w.endsWith('S') ? w.slice(0, -1) : w));
+
+/**
+ * 0..1 similarity, tolerant of typos ("BACIOBGELATO", "VAMILLA KUSH"), plurals ("PRE ROLLS BOX") and word order
+ * ("PRE ROLL BOX GRABBA" = "Grabba Pre Rolls Box"). A sheet name whose words all appear in the product name
+ * ("PIPE" in "Cannabis Pipe") also counts.
+ */
+export function similarity(a: string, b: string): number {
+  const wa = words(a);
+  const wb = words(b);
+  if (!wa.length || !wb.length) return 0;
+  const x = wa.join('');
+  const y = wb.join('');
+  if (x === y || [...wa].sort().join(' ') === [...wb].sort().join(' ')) return 1;
+  const ba = bigrams(x);
+  const bb = bigrams(y);
+  let inter = 0;
+  let total = 0;
+  for (const [k, n] of ba) {
+    inter += Math.min(n, bb.get(k) ?? 0);
+    total += n;
+  }
+  for (const n of bb.values()) total += n;
+  const dice = total ? (2 * inter) / total : 0;
+  const ratio = Math.min(x.length, y.length) / Math.max(x.length, y.length);
+  const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  const byWords = short.every((w) => long.includes(w)) ? 0.75 + 0.25 * ratio : 0;
+  const [xs, ys] = x.length <= y.length ? [x, y] : [y, x];
+  const byText = xs.length >= 5 && ys.includes(xs) ? 0.7 + 0.3 * ratio : 0;
+  return Math.max(dice, byWords, byText);
+}

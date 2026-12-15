@@ -3,6 +3,7 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Forbi
 import { z } from 'zod';
 import { DeliveryStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { payKind } from './driver-shift';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-context';
@@ -62,6 +63,8 @@ const driverUpdateSchema = z.object({
   zoneIds: z.array(z.number().int().positive()).max(50).optional(),
   /** Replaces the website cities this driver covers (together with zoneIds). */
   cities: z.array(z.string().trim().min(1).max(120)).max(60).optional(),
+  /** Work as a pair: use this driver's stock sheet (null or 0 = own sheet). */
+  shareStockWith: z.number().int().min(0).nullable().optional(),
 });
 const compensationSchema = z.object({ type: z.enum(['PER_DELIVERY', 'HOURLY', 'FLAT', 'BONUS', 'DEDUCTION']), amount: z.string().regex(/^\d+(\.\d{1,2})?$/), periodDate: z.iso.date(), deliveryJobId: z.number().int().positive().optional(), note: z.string().max(255).optional() });
 
@@ -131,7 +134,7 @@ export class DeliveriesService {
       return { job: updated, previousDriverId: job.driverId, changed: true, orderNumber: job.order.wcOrderNumber };
     });
     if (result.changed) {
-      if (driver.userId) await this.notifications.notifyUser(driver.userId, 'delivery.assigned', result.orderNumber ? `New delivery #${result.orderNumber} assigned to you` : 'New delivery assigned to you', `delivery.assigned:${jobId}:${driverId}:${result.job.version}`);
+      if (driver.userId) await this.notifications.notifyUser(driver.userId, 'delivery.assigned', result.orderNumber ? `New delivery #${result.orderNumber} assigned to you` : 'New delivery assigned to you', `delivery.assigned:${jobId}:${driverId}:${result.job.version}`, { deliveryJobId: jobId });
       if (result.previousDriverId && result.previousDriverId !== driverId) {
         const prev = await this.prisma.driver.findUnique({ where: { id: result.previousDriverId } });
         if (prev?.userId) await this.notifications.notifyUser(prev.userId, 'delivery.reassigned', 'A delivery was reassigned', `delivery.reassigned:${jobId}:${result.job.version}`);
@@ -197,8 +200,8 @@ export class DeliveriesService {
       }
       return { job: updated, orderNumber: job.order.wcOrderNumber };
     });
-    if (input.toStatus === 'DELIVERED') await this.notifications.notifyRoles(['ADMINISTRATOR'], 'delivery.completed', `Order #${out.orderNumber} delivered · profit and stock updated`, `delivery.completed:${jobId}`);
-    if (input.toStatus === 'FAILED') await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'delivery.failed', `Delivery for order #${out.orderNumber} failed`, `delivery.failed:${jobId}:${input.operationId}`);
+    if (input.toStatus === 'DELIVERED') await this.notifications.notifyRoles(['ADMINISTRATOR'], 'delivery.completed', `Order #${out.orderNumber} delivered · profit and stock updated`, `delivery.completed:${jobId}`, { orderId: out.job.orderId });
+    if (input.toStatus === 'FAILED') await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'delivery.failed', `Delivery for order #${out.orderNumber} failed`, `delivery.failed:${jobId}:${input.operationId}`, { orderId: out.job.orderId });
     return { replayed: false, job: out.job };
   }
 
@@ -389,13 +392,13 @@ export class DeliveriesController {
     // What each driver is carrying now, for the dispatch board.
     const current = await this.prisma.deliveryJob.findMany({
       where: { driverId: { not: null }, status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } },
-      select: { id: true, driverId: true, status: true, orderId: true, zone: { select: { name: true } }, order: { select: { wcOrderNumber: true, customerName: true, deliveryAddress: true } } },
+      select: { id: true, driverId: true, status: true, orderId: true, updatedAt: true, zone: { select: { name: true } }, order: { select: { wcOrderNumber: true, customerName: true, deliveryAddress: true, total: true, paymentMethod: true, paymentMethodTitle: true, _count: { select: { items: { where: { isBundleContainer: false } } } } } } },
       orderBy: { id: 'asc' },
       take: 300,
     });
     const today = new Date(Date.now() - 24 * 3600_000);
     const recent = await this.prisma.driverDeliveryHistory.groupBy({ by: ['driverId'], where: { outcome: 'DELIVERED', completedAt: { gte: today } }, _count: { _all: true } });
-    return {
+    const rows = {
       items: drivers.map(({ zones, ...d }) => ({
         ...d,
         deliveredLast24h: recent.find((r) => r.driverId === d.id)?._count._all ?? 0,
@@ -403,7 +406,8 @@ export class DeliveriesController {
           .filter((j) => j.driverId === d.id)
           .map((j) => {
             const a = (j.order.deliveryAddress ?? {}) as Record<string, string | undefined>;
-            return { jobId: j.id, orderId: j.orderId, orderNumber: j.order.wcOrderNumber, status: j.status, customerName: j.order.customerName, zone: j.zone?.name ?? null, address: [a.address_1, a.city, a.postcode].filter(Boolean).join(', ') || null };
+            const pay = payKind(j.order.paymentMethod, j.order.paymentMethodTitle);
+            return { jobId: j.id, orderId: j.orderId, orderNumber: j.order.wcOrderNumber, status: j.status, customerName: j.order.customerName, zone: j.zone?.name ?? null, address: [a.address_1, a.city, a.postcode].filter(Boolean).join(', ') || null, total: j.order.total.toFixed(2), payment: pay, items: j.order._count.items, since: j.updatedAt.toISOString() };
           }),
         zones: zones.map((z) => ({ id: z.zone.id, name: z.zone.name, isPrimary: z.isPrimary })).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.name.localeCompare(b.name)),
         activeDeliveries: active.find((a) => a.driverId === d.id)?._count._all ?? 0,
@@ -411,6 +415,9 @@ export class DeliveriesController {
         failed: done.find((x) => x.driverId === d.id && x.outcome === 'FAILED')?._count._all ?? 0,
       })),
     };
+    // Drivers carrying orders first (most orders on top), then the rest by name.
+    rows.items.sort((a, b) => b.activeDeliveries - a.activeDeliveries || a.name.localeCompare(b.name));
+    return rows;
   }
 
   @Post('drivers')
@@ -442,6 +449,28 @@ export class DeliveriesController {
     return created;
   }
 
+  /**
+   * Pairs share one stock sheet. The sheet belongs to one driver (the holder); partners point at it. Sharing with a
+   * driver who already shares with someone else joins that holder's sheet; partners of this driver follow along.
+   */
+  private async setStockHolder(tx: Prisma.TransactionClient, id: number, withId: number | null) {
+    if (withId == null) {
+      await tx.driver.update({ where: { id }, data: { stockHolderId: null } });
+      return;
+    }
+    const other = await tx.driver.findUnique({ where: { id: withId }, select: { id: true, stockHolderId: true, employmentStatus: true } });
+    if (!other || other.employmentStatus === 'TERMINATED') throw new BadRequestException('Unknown driver to share stock with');
+    const holder = other.stockHolderId ?? other.id;
+    if (holder === id) return; // already the sheet everyone uses
+    const own = await tx.driverPackMovement.count({ where: { holderDriverId: id } });
+    if (own) {
+      const left = await tx.driverPackMovement.groupBy({ by: ['wcProductId', 'wcVariationId'], where: { holderDriverId: id }, _sum: { quantityDelta: true } });
+      if (left.some((l) => (l._sum.quantityDelta ?? 0) !== 0)) throw new BadRequestException('This driver still has stock on their own sheet. Remove it (or move it to the partner) first.');
+    }
+    await tx.driver.updateMany({ where: { stockHolderId: id }, data: { stockHolderId: holder } });
+    await tx.driver.update({ where: { id }, data: { stockHolderId: holder } });
+  }
+
   /** Re-suggest drivers for deliveries still waiting for assignment after a driver's zones change. */
   private async refreshWaitingSuggestions() {
     const jobs = await this.prisma.deliveryJob.findMany({ where: { status: 'READY', driverId: null }, select: { id: true }, take: 200 });
@@ -468,6 +497,7 @@ export class DeliveriesController {
       });
       const zoneIds = b.zoneIds || b.cities ? [...(b.zoneIds ?? []), ...(await zonesForCities(tx, b.cities ?? []))] : undefined;
       if (zoneIds) await setDriverZones(tx, id, zoneIds);
+      if (b.shareStockWith !== undefined) await this.setStockHolder(tx, id, b.shareStockWith && b.shareStockWith !== id ? b.shareStockWith : null);
       await this.audit.record({ actorUserId: u.id, action: 'driver.update', entityType: 'driver', entityId: id, before, after: { ...d, zoneIds, cities: b.cities } }, tx);
       return d;
     });

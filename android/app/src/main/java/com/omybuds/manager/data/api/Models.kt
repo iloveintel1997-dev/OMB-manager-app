@@ -152,9 +152,14 @@ data class Driver(
     val whatsapp: String? = null,
     val deliveredLast24h: Int = 0,
     val current: List<DriverJob> = emptyList(),
+    /** Driver whose stock sheet this driver uses (works as a pair); null = own sheet. */
+    val stockHolderId: Int? = null,
 )
 
-@Serializable data class DriverJob(val jobId: Int, val orderId: Int, val orderNumber: String, val status: String, val customerName: String? = null, val zone: String? = null, val address: String? = null)
+@Serializable data class DriverJob(
+    val jobId: Int, val orderId: Int, val orderNumber: String, val status: String, val customerName: String? = null, val zone: String? = null, val address: String? = null,
+    val total: String? = null, val payment: String? = null, val items: Int = 0, val since: String? = null,
+)
 
 @Serializable data class DriverZoneRef(val id: Int, val name: String, val isPrimary: Boolean = false)
 
@@ -293,7 +298,7 @@ data class Zone(
 @Serializable data class StaffUser(val id: Int, val email: String, val username: String? = null, val displayName: String, val phone: String? = null, val status: String, val lastLoginAt: String? = null, val roles: List<String> = emptyList())
 @Serializable data class StaffUserPage(val items: List<StaffUser>, val total: Int = 0)
 @Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null, val cities: List<String> = emptyList())
-@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null)
+@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null, val shareStockWith: Int? = null)
 @Serializable data class WebsiteCityDriver(val id: Int, val name: String, val isPrimary: Boolean = false)
 @Serializable data class WebsiteCity(val city: String, val extra: Boolean = false, val zoneId: Int? = null, val drivers: List<WebsiteCityDriver> = emptyList(), val readyDeliveries: Int = 0)
 @Serializable data class WebsiteRegion(val region: String, val cities: List<WebsiteCity>)
@@ -389,10 +394,9 @@ data class StockBlock(
     val costPerUnit: String? = null,
     val costPerOz: String? = null,
     val stockValue: String? = null,
-    val withDrivers: String = "0",
-    val inStore: String? = null,
 )
 @Serializable data class StockVariation(val wcVariationId: Int, val itemId: Int? = null, val option: String, val price: String? = null, val grams: Double? = null, val websiteStatus: String? = null, val piecesLeft: Int? = null)
+@Serializable data class StockAdjustRequest(val amount: Double, val unit: String, val direction: String, val note: String? = null)
 @Serializable data class StockAmountRequest(val amount: Double, val unit: String, val costPerUnit: String? = null, val note: String? = null)
 @Serializable data class StockSettingsRequest(val autoWebsiteStock: Boolean)
 @Serializable data class StockSettingsResult(val autoWebsiteStock: Boolean, val writeEnabled: Boolean, val queued: Int = 0)
@@ -507,7 +511,8 @@ data class StockBlock(
     val lastOrder: ManualLookupOrder? = null,
 )
 
-// Driver bags (stock each driver carries) and shifts (orders done, cash and e-Transfer to settle).
+// Driver stock sheets (each driver's own inventory in packs per product and size) and shifts (orders done, cash and
+// e-Transfer to settle).
 @Serializable data class ShiftOrder(val kind: String, val id: Int, val number: String, val customer: String? = null, val total: String, val pay: String, val payLabel: String? = null, val at: String, val outcome: String)
 @Serializable data class ShiftTotals(
     val from: String,
@@ -532,11 +537,9 @@ data class StockBlock(
     val cash: String = "0.00",
     val emt: String = "0.00",
     val other: String = "0.00",
-    val bagItems: Int = 0,
+    val stockPacks: Int = 0,
 )
 @Serializable data class DriverShiftRows(val items: List<DriverShiftRow> = emptyList())
-@Serializable data class BagItem(val itemId: Int, val name: String, val unit: String, val onHand: String, val forOrders: String = "0", val free: String = "0", val short: Boolean = false)
-@Serializable data class DriverBag(val items: List<BagItem> = emptyList())
 @Serializable data class ClosedShift(
     val id: Int,
     val startedAt: String,
@@ -548,14 +551,35 @@ data class StockBlock(
     val other: String = "0.00",
     val cashReceived: String? = null,
     val cashDifference: String? = null,
-    val stockReturned: Boolean = false,
     val note: String? = null,
 )
 @Serializable data class ShiftDriver(val id: Int, val name: String)
-@Serializable data class DriverShiftDetail(val driver: ShiftDriver, val current: ShiftTotals, val bag: DriverBag = DriverBag(), val history: List<ClosedShift> = emptyList())
-@Serializable data class MyShift(val current: ShiftTotals, val bag: DriverBag = DriverBag())
-@Serializable data class BagLine(val itemId: Int, val amount: Double, val unit: String)
-@Serializable data class BagLoadRequest(val lines: List<BagLine>, val note: String? = null)
-@Serializable data class BagReturnRequest(val lines: List<BagLine> = emptyList(), val all: Boolean = false, val note: String? = null)
-@Serializable data class BagCountRequest(val itemId: Int, val amount: Double, val unit: String, val note: String? = null)
-@Serializable data class CloseShiftRequest(val cashReceived: String? = null, val note: String? = null, val returnStock: Boolean = false)
+@Serializable data class DriverShiftDetail(val driver: ShiftDriver, val current: ShiftTotals, val history: List<ClosedShift> = emptyList())
+@Serializable data class MyShift(val current: ShiftTotals)
+@Serializable data class CloseShiftRequest(val cashReceived: String? = null, val note: String? = null)
+
+@Serializable data class SheetCell(val wcVariationId: Int, val option: String, val onSheet: Boolean = false, val qty: Int? = null, val forOrders: Int = 0)
+@Serializable data class SheetRow(val wcProductId: Int, val name: String, val imageUrl: String? = null, val cells: List<SheetCell> = emptyList(), val total: Int = 0)
+@Serializable data class SheetSection(val title: String, val columns: List<String> = emptyList(), val rows: List<SheetRow> = emptyList())
+@Serializable data class SheetTotals(val packs: Int = 0, val products: Int = 0, val low: Int = 0)
+@Serializable data class SheetMove(val id: Int, val type: String, val delta: Int, val product: String, val size: String = "", val note: String? = null, val at: String)
+@Serializable data class DriverSheet(
+    val driver: ShiftDriver,
+    val holder: ShiftDriver,
+    val team: List<ShiftDriver> = emptyList(),
+    val totals: SheetTotals = SheetTotals(),
+    val updatedAt: String? = null,
+    val sections: List<SheetSection> = emptyList(),
+    val recent: List<SheetMove> = emptyList(),
+)
+@Serializable data class SheetAdjust(val wcProductId: Int, val wcVariationId: Int, val delta: Int)
+@Serializable data class SheetSet(val wcProductId: Int, val wcVariationId: Int, val quantity: Int)
+@Serializable data class SheetAddLine(val wcVariationId: Int, val quantity: Int)
+@Serializable data class SheetAdd(val wcProductId: Int, val lines: List<SheetAddLine>)
+@Serializable data class SheetRemove(val wcProductId: Int, val wcVariationId: Int? = null)
+@Serializable data class SheetImportRequest(val fileBase64: String, val apply: Boolean = false, val replace: Boolean = false)
+@Serializable data class SheetImportLine(val wcProductId: Int, val wcVariationId: Int, val productName: String, val option: String = "", val quantity: Int, val current: Int = 0, val from: List<String> = emptyList())
+@Serializable data class SheetUnmatched(val product: String, val size: String, val value: String, val reason: String)
+@Serializable data class SheetImportResult(val sheets: List<String> = emptyList(), val matched: List<SheetImportLine> = emptyList(), val unmatched: List<SheetUnmatched> = emptyList(), val applied: Boolean = false)
+@Serializable data class CatalogSize(val wcVariationId: Int, val option: String)
+@Serializable data class CatalogProduct(val wcProductId: Int, val name: String, val section: String, val imageUrl: String? = null, val sizes: List<CatalogSize> = emptyList())

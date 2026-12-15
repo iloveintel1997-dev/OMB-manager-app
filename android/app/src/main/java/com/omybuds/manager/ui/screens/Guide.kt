@@ -67,6 +67,29 @@ object Overlays {
 object Guides {
     val pages: List<GuidePage> = listOf(
         GuidePage(
+            "driver_detail", "Driver", "Tài xế",
+            "One driver: their own stock (like their spreadsheet) and their shift.",
+            "Một tài xế: kho hàng riêng của họ (giống file sheet) và ca làm.",
+            listOf(
+                "Inventory tab: one table per category (Flowers, Edibles, Concentrates, Vapes, Pre-rolls…), sizes as columns, packs in each box.",
+                "Tap a number to add or take packs (−5, −1, +1, +5) or type the exact count. Tap + in an empty box to start a size.",
+                "Add product: pick a product from Inventory and enter the packs per size. Import Excel: choose the driver's sheet file, check the list, then import.",
+                "Orders the driver delivers come off their sheet by themselves (orange = packs waiting in open orders). Products not on the sheet come off the main Inventory.",
+                "Shared stock: drivers working as a pair can use one sheet.",
+                "Shift tab: orders completed, cash and EMT, End shift and settle cash.",
+            ),
+            listOf(
+                "Tab Kho hàng: mỗi nhóm hàng một bảng (Flowers, Edibles, Concentrates, Vapes, Pre-rolls…), các size là cột, số gói trong từng ô.",
+                "Chạm vào số để thêm hoặc bớt gói (−5, −1, +1, +5) hoặc nhập số đếm chính xác. Chạm + ở ô trống để bắt đầu một size.",
+                "Thêm sản phẩm: chọn sản phẩm từ Kho hàng và nhập số gói mỗi size. Nhập từ Excel: chọn file sheet của tài xế, kiểm tra danh sách rồi nhập.",
+                "Đơn tài xế giao sẽ tự trừ vào kho của họ (màu cam = gói đang nằm trong đơn chưa giao). Sản phẩm không có trong kho tài xế sẽ trừ vào Kho hàng chính.",
+                "Kho dùng chung: hai tài xế đi theo cặp có thể dùng một kho.",
+                "Tab Ca làm: số đơn hoàn tất, tiền mặt và EMT, Kết thúc ca và chốt tiền.",
+            ),
+            "Only the owner and managers can change a driver's stock. Drivers see their own sheet under My stock.",
+            "Chỉ chủ và quản lý được sửa kho tài xế. Tài xế xem kho của mình ở mục Kho của tôi.",
+        ),
+        GuidePage(
             "dashboard", "Dashboard", "Tổng quan",
             "The shop at a glance: sales, profit, orders and stock for the period you choose.",
             "Nhìn nhanh toàn cửa hàng: doanh thu, lợi nhuận, đơn hàng và kho trong khoảng thời gian bạn chọn.",
@@ -95,7 +118,9 @@ object Guides {
                 "Tap an order to open it: delivery, customer (call / map), items, totals, profit and notes.",
                 "Inside an order: Choose driver (the suggested driver is on top), Complete order, Add internal note.",
                 "\"Complete order\" closes the order here and on the website at once, so nobody needs to open WordPress.",
-                "\"Phone & message\" tab: orders taken by phone, text or WhatsApp. Type the phone number first: a returning customer's name and address fill in, and \"Repeat last order\" adds their last items. Stock is taken when you save.",
+                "Website and phone / message orders are in one list, newest first. Use the chips All orders / Website / Phone & message to show only one kind.",
+                "\"New phone order\" (green button): type the phone number first: a returning customer's name and address fill in, and \"Repeat last order\" adds their last items. Stock is taken when you save.",
+                "Tapping a new-order notification opens that order directly.",
             ),
             listOf(
                 "Tìm theo số đơn, tên hoặc số điện thoại. Lọc theo trạng thái ở phía trên.",
@@ -103,7 +128,9 @@ object Guides {
                 "Chạm vào đơn để mở: giao hàng, khách (gọi / bản đồ), sản phẩm, tổng tiền, lợi nhuận và ghi chú.",
                 "Trong đơn: Chọn tài xế (tài xế gợi ý ở trên cùng), Hoàn tất đơn, Thêm ghi chú nội bộ.",
                 "\"Hoàn tất đơn\" đóng đơn trong app và trên website cùng lúc, không cần vào WordPress.",
-                "Tab \"Điện thoại & tin nhắn\": đơn nhận qua điện thoại, tin nhắn hoặc WhatsApp. Nhập số điện thoại trước: tên và địa chỉ khách quen tự điền, \"Lặp lại đơn trước\" thêm lại các món lần trước. Kho bị trừ khi bấm lưu.",
+                "Đơn website và đơn điện thoại / tin nhắn nằm chung một danh sách, mới nhất ở trên. Dùng nút Tất cả đơn / Website / Điện thoại & tin nhắn để chỉ xem một loại.",
+                "\"Đơn điện thoại mới\" (nút xanh): nhập số điện thoại trước: tên và địa chỉ khách quen tự điền, \"Lặp lại đơn trước\" thêm lại các món lần trước. Kho bị trừ khi bấm lưu.",
+                "Chạm vào thông báo đơn mới sẽ mở thẳng đơn đó.",
             ),
             "If the website is busy, the app retries by itself within a few minutes.",
             "Nếu website đang bận, app tự thử lại trong vài phút.",
@@ -368,6 +395,7 @@ object Guides {
     fun keyFor(route: String?): String? = when {
         route == null -> null
         route.startsWith("order/") -> "order"
+        route.startsWith("driverdetail/") -> "driver_detail"
         route.startsWith("driver/") -> "driver_job"
         route.startsWith("customer/") -> "customer"
         else -> route.takeIf { byKey.containsKey(it) }

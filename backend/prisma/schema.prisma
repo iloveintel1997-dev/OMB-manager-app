@@ -164,6 +164,8 @@ model Driver {
   whatsapp         String?                 @db.VarChar(40)
   email            String?                 @db.VarChar(191)
   employmentStatus EmploymentStatus        @default(ACTIVE) @map("employment_status")
+  /// Drivers who work as a pair share one stock sheet: this points at the driver who holds it (null = own stock).
+  stockHolderId    Int?                    @map("stock_holder_id")
   createdAt        DateTime                @default(now()) @map("created_at")
   updatedAt        DateTime                @updatedAt @map("updated_at")
   user             User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -1223,4 +1225,32 @@ model DriverShift {
 
   @@index([driverId, closedAt])
   @@map("driver_shifts")
+}
+
+enum DriverPackType {
+  ADD
+  REMOVE
+  COUNT
+  SALE
+  SALE_REVERSAL
+  CLEAR
+}
+
+/// Each driver's own stock sheet, counted in packs per product and size (e.g. Tangilope 1/4 oz × 8), like the
+/// drivers' spreadsheets. Balance = sum of quantityDelta per (holder, product, variation).
+model DriverPackMovement {
+  id             Int            @id @default(autoincrement())
+  holderDriverId Int            @map("holder_driver_id")
+  wcProductId    Int            @map("wc_product_id")
+  wcVariationId  Int            @default(0) @map("wc_variation_id")
+  type           DriverPackType
+  quantityDelta  Int            @map("quantity_delta")
+  reference      String         @unique @db.VarChar(160)
+  actorUserId    Int?           @map("actor_user_id")
+  note           String?        @db.VarChar(255)
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  @@index([holderDriverId, wcProductId, wcVariationId], map: "dpm_holder_line_idx")
+  @@index([holderDriverId, createdAt], map: "dpm_holder_created_idx")
+  @@map("driver_pack_movements")
 }
