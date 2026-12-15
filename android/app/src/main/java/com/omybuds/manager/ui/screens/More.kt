@@ -221,7 +221,7 @@ fun SyncStatusScreen(api: OmbApi) {
 }
 
 @Composable
-fun AccountScreen(session: Session, me: Me) {
+fun AccountScreen(session: Session, me: Me, api: OmbApi? = null) {
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
@@ -238,6 +238,28 @@ fun AccountScreen(session: Session, me: Me) {
             scope.launch { message = try { session.changePassword(current, next); null } catch (e: Exception) { e.userMessage() } }
         }, modifier = Modifier.padding(top = 8.dp)) { Text("Change password") }
         Text("All devices are signed out after a password change.", style = MaterialTheme.typography.bodySmall)
+        if (api != null) {
+            SectionTitle("Notifications")
+            var pushResult by remember { mutableStateOf<String?>(null) }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    pushResult = try {
+                        if (!com.omybuds.manager.data.push.Push.configured) "This app version was built without push notifications."
+                        else {
+                            session.registerPushToken()
+                            val r = api.testPush()
+                            when {
+                                !r.configured -> "The server is not set up for notifications yet."
+                                r.devices == 0 -> "This phone is not registered yet. Allow notifications for the app, then try again."
+                                r.sent > 0 -> "Test sent to ${r.sent} device(s). It should appear in a few seconds."
+                                else -> "Sending failed: " + r.errors.joinToString()
+                            }
+                        }
+                    } catch (e: Exception) { e.userMessage() }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Send test notification") }
+            pushResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
         OutlinedButton(onClick = { scope.launch { session.logout() } }, modifier = Modifier.padding(top = 24.dp).fillMaxWidth()) { Text("Sign out") }
     }
 }

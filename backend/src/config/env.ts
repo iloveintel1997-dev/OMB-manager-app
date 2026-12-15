@@ -39,6 +39,8 @@ export const envSchema = z.object({
 
   FCM_PROJECT_ID: z.string().optional(),
   FCM_SERVICE_ACCOUNT_JSON_PATH: z.string().optional(),
+  /** The service-account JSON itself (pasted into hPanel), as an alternative to a file path. */
+  FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
 
   UPLOAD_DIR: z.string().default('./storage/uploads'),
   GPS_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),

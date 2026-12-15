@@ -38,6 +38,7 @@ export class NotificationsService {
   private readonly log = new Logger(NotificationsService.name);
   private token: { value: string; expiresAt: number } | null = null;
   private sa: ServiceAccount | null | undefined;
+  private projectId: string | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -76,14 +77,47 @@ export class NotificationsService {
   private serviceAccount(): ServiceAccount | null {
     if (this.sa !== undefined) return this.sa;
     const e = env();
-    if (!e.FCM_PROJECT_ID || !e.FCM_SERVICE_ACCOUNT_JSON_PATH) return (this.sa = null);
     try {
-      this.sa = JSON.parse(readFileSync(e.FCM_SERVICE_ACCOUNT_JSON_PATH, 'utf8')) as ServiceAccount;
+      let raw: string | null = null;
+      if (e.FCM_SERVICE_ACCOUNT_JSON?.trim()) {
+        const v = e.FCM_SERVICE_ACCOUNT_JSON.trim();
+        raw = v.startsWith('{') ? v : Buffer.from(v, 'base64').toString('utf8'); // pasted JSON or its base64
+      } else if (e.FCM_SERVICE_ACCOUNT_JSON_PATH) {
+        raw = readFileSync(e.FCM_SERVICE_ACCOUNT_JSON_PATH, 'utf8');
+      }
+      if (!raw) return (this.sa = null);
+      const sa = JSON.parse(raw) as ServiceAccount & { project_id?: string };
+      // Pasting can turn the key's "\n" escapes into real or doubled backslashes; normalise both.
+      sa.private_key = sa.private_key.replace(/\\n/g, '\n');
+      sa.token_uri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+      this.projectId = e.FCM_PROJECT_ID || sa.project_id || null;
+      this.sa = this.projectId && sa.client_email && sa.private_key ? sa : null;
+      if (!this.sa) this.log.error('FCM service account is missing project_id, client_email or private_key');
     } catch (err) {
       this.log.error(`Cannot read FCM service account: ${(err as Error).message}`);
       this.sa = null;
     }
     return this.sa;
+  }
+
+  /** Whether push is configured (for the test button and status screens). */
+  get configured(): boolean {
+    return this.serviceAccount() !== null;
+  }
+
+  /** Sends one test push to the user's devices and reports per-device results (no dedupe, no logging of tokens). */
+  async sendTest(userId: number): Promise<{ configured: boolean; devices: number; sent: number; errors: string[] }> {
+    const tokens = await this.prisma.deviceToken.findMany({ where: { userId } });
+    if (!this.configured) return { configured: false, devices: tokens.length, sent: 0, errors: [] };
+    let sent = 0;
+    const errors: string[] = [];
+    for (const t of tokens) {
+      const r = await this.send(t.token, 'Omybuds Manager: test notification', 'test');
+      if (r === 'ok') sent++;
+      else if (r === 'unregistered') await this.prisma.deviceToken.delete({ where: { id: t.id } }).catch(() => undefined);
+      else errors.push(r);
+    }
+    return { configured: true, devices: tokens.length, sent, errors };
   }
 
   private async accessToken(sa: ServiceAccount): Promise<string> {
@@ -108,7 +142,7 @@ export class NotificationsService {
     const sa = this.serviceAccount();
     if (!sa) return 'FCM not configured';
     try {
-      const res = await fetch(`https://fcm.googleapis.com/v1/projects/${env().FCM_PROJECT_ID}/messages:send`, {
+      const res = await fetch(`https://fcm.googleapis.com/v1/projects/${this.projectId}/messages:send`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${await this.accessToken(sa)}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -116,7 +150,7 @@ export class NotificationsService {
             token: deviceToken,
             notification: { title },
             data: { event },
-            android: { priority: 'HIGH', notification: { visibility: 'PRIVATE', channel_id: 'operations' } },
+            android: { priority: 'HIGH', notification: { visibility: 'PRIVATE', channel_id: 'omb-operations' } },
           },
         }),
         signal: AbortSignal.timeout(10000),
@@ -134,7 +168,17 @@ const prefsSchema = z.object({ preferences: z.array(z.object({ eventType: z.enum
 
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /** "Send test notification" button: pushes to the caller's own devices. */
+  @Post('test')
+  @HttpCode(200)
+  test(@CurrentUser() user: AuthUser) {
+    return this.notifications.sendTest(user.id);
+  }
 
   @Post('device-tokens')
   @HttpCode(204)

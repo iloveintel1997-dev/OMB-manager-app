@@ -156,7 +156,7 @@ private fun StaffApp(c: AppDeps, me: Me) {
                 JsonListScreen("users", listOf("displayName" to "", "email" to "Email", "status" to "Status", "lastLoginAt" to "Last login")) { c.api.users().items }
             }
             composable("sync") { SyncStatusScreen(c.api) }
-            composable("account") { AccountScreen(c.session, me) }
+            composable("account") { AccountScreen(c.session, me, c.api) }
         }
     }
 }
@@ -173,7 +173,7 @@ private fun DriverApp(c: AppDeps, me: Me) {
             composable("driver/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) {
                 DriverDeliveryScreen(c.deliveries, it.arguments!!.getInt("id")) { scope.launch { nav.popBackStack() } }
             }
-            composable("account") { AccountScreen(c.session, me) }
+            composable("account") { AccountScreen(c.session, me, c.api) }
         }
     }
 }

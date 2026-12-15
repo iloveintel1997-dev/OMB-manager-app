@@ -327,3 +327,5 @@ data class AppRelease(
     val size: Long = 0,
     val notes: String = "",
 )
+
+@Serializable data class PushTestResult(val configured: Boolean = false, val devices: Int = 0, val sent: Int = 0, val errors: List<String> = emptyList())

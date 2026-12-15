@@ -55,6 +55,7 @@ interface OmbApi {
     @GET("suppliers") suspend fun suppliers(): List<JsonObject>
     @GET("users") suspend fun users(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): JsonPage
     @GET("sync/status") suspend fun syncStatus(): JsonObject
+    @POST("notifications/test") suspend fun testPush(): PushTestResult
     @GET("app/latest") suspend fun appLatest(): AppRelease
     @Streaming @GET("app/download") suspend fun downloadApk(): ResponseBody
     @POST("sync/reconcile/orders") suspend fun resyncOrders(@Body body: ResyncRequest): ResyncResult
