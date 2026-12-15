@@ -172,3 +172,56 @@ export function similarity(a: string, b: string): number {
   const byText = xs.length >= 5 && ys.includes(xs) ? 0.7 + 0.3 * ratio : 0;
   return Math.max(dice, byWords, byText);
 }
+
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  let before = prev;
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      // Two letters swapped ("POSION", "WAYGU") count as one typo.
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], before[j - 2] + 1);
+    }
+    before = prev;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+const stem = (w: string) => (w.length > 4 && w.endsWith('VES') ? `${w.slice(0, -3)}F` : w.length > 3 && w.endsWith('S') ? w.slice(0, -1) : w);
+const isAmount = (w: string) => /^\d+(\.\d+)?(G|MG|ML|OZ|K)?$/.test(w);
+/** Same word, allowing one typo (two for long words): "TANGELOPE" = "TANGILOPE", but "BERRY" ≠ "BLUEBERRY", "ROCK" ≠ "ROCKET". */
+const sameWord = (a: string, b: string) => {
+  if (a === b) return true;
+  if (isAmount(a) || isAmount(b)) return false;
+  const n = Math.min(a.length, b.length);
+  return n >= 4 && editDistance(a, b) <= (n >= 7 ? 2 : 1);
+};
+
+/**
+ * Strict check on top of `similarity`: every word of one name must be in the other (with a small typo allowance), so
+ * "BERRY KUSH" is not taken for "Blueberry Kush" and "MOON ROCK" not for "Moon Rocket". Joined words ("PREROLL" for
+ * "Pre Roll") and a name typed without spaces also pass. Amounts (4G, 1000mg) must match when the product has one.
+ */
+export function namesCompatible(sheetName: string, productName: string): boolean {
+  const a = normName(sheetName).split(' ').filter(Boolean).map(stem);
+  const b = normName(productName).split(' ').filter(Boolean).map(stem);
+  if (!a.length || !b.length) return false;
+  const joinedA = a.join('');
+  const joinedB = b.join('');
+  const amountsA = a.filter(isAmount);
+  const amountsB = b.filter(isAmount);
+  if (amountsB.length && !amountsB.every((x) => amountsA.includes(x))) return false;
+  if (amountsA.length && amountsB.length && !amountsA.every((x) => amountsB.includes(x))) return false;
+  if (joinedA === joinedB) return true;
+  if (Math.min(joinedA.length, joinedB.length) >= 8 && editDistance(joinedA, joinedB) <= 1) return true;
+  // A word may also be two neighbouring words of the other name written together ("PREROLL" = "Pre Roll").
+  const pairs = (ws: string[]) => ws.slice(1).map((w, i) => ws[i] + w);
+  const inside = (ws: string[], other: string[]) => {
+    const pool = [...other, ...pairs(other)];
+    return ws.filter((w) => !isAmount(w)).every((w) => pool.some((o) => sameWord(w, o) || sameWord(w, stem(o))));
+  };
+  return inside(a, b) || inside(b, a);
+}

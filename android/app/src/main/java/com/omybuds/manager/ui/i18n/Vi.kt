@@ -354,6 +354,7 @@ internal object Vi {
         "%s website products, %s other items." to "%s sản phẩm web, %s hàng khác.",
         "Other items (not on the website), counted in pieces" to "Hàng khác (không có trên web), đếm theo cái/gói",
         "Unknown item on this sheet" to "Không tìm thấy món này trong kho",
+        "%s products · %s packs" to "%s sản phẩm · %s gói",
         "Counted in pieces" to "Tính theo cái",
         "Created from website order (%s)" to "Tạo từ đơn website (%s)",
         "Customer" to "Khách hàng",

@@ -9,6 +9,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -434,29 +438,46 @@ private fun SheetSummary(sheet: DriverSheet, modifier: Modifier) {
     }
 }
 
-/** One category as a spreadsheet-style table: product name, then one column per size. */
+/**
+ * One category as a list that fits a phone: each product on its own line (full name), with one chip per size it has
+ * on the sheet ("¼ oz  6"). Sizes not on the sheet yet are behind "+ Size".
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SheetTable(s: SheetSection, canEdit: Boolean, onCell: (SheetRow, SheetCell) -> Unit) {
-    val cellW = if (s.columns.size >= 4) 52.dp else 60.dp
+    val packs = s.rows.sumOf { r -> r.cells.filter { it.onSheet }.sumOf { maxOf(0, it.qty ?: 0) } }
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column {
-            Row(Modifier.fillMaxWidth().background(SheetHeader).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t(s.title).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                s.columns.forEach { c -> Text(colLabel(c), color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.width(cellW)) }
+            Row(Modifier.fillMaxWidth().background(SheetHeader).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(s.title).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(tf("%s products · %s packs", s.rows.size, packs), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
             s.rows.forEachIndexed { i, r ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Row(Modifier.fillMaxWidth().background(if (i % 2 == 1) CellEmpty.copy(alpha = 0.45f) else Color.Transparent).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val on = r.cells.filter { it.onSheet }
+                val off = r.cells.filter { !it.onSheet }
+                var pickSize by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         val waiting = r.cells.sumOf { it.forOrders }
-                        if (waiting > 0) Text(tf("%s in open orders", waiting), style = MaterialTheme.typography.labelSmall, color = OmbWarn)
+                        if (waiting > 0) Text(tf("%s in open orders", waiting), style = MaterialTheme.typography.labelSmall, color = OmbWarn, modifier = Modifier.padding(start = 8.dp))
                     }
-                    s.columns.forEach { col ->
-                        val c = r.cells.find { it.option == col }
-                        Box(Modifier.width(cellW), contentAlignment = Alignment.Center) {
-                            if (c != null) QtyCell(c, canEdit) { onCell(r, c) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        on.forEach { c -> SizeChip(c, canEdit) { onCell(r, c) } }
+                        if (canEdit && off.isNotEmpty()) Box {
+                            Surface(
+                                onClick = { if (off.size == 1) onCell(r, off[0]) else pickSize = true },
+                                shape = RoundedCornerShape(10.dp), color = Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Text(if (off.size == 1) "+ " + colLabel(off[0].option) else "+ " + t("Size"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            }
+                            DropdownMenu(expanded = pickSize, onDismissRequest = { pickSize = false }) {
+                                off.forEach { c -> DropdownMenuItem(text = { Text(colLabel(c.option)) }, onClick = { pickSize = false; onCell(r, c) }) }
+                            }
                         }
+                        if (on.isEmpty() && !canEdit) Text("–", color = MaterialTheme.colorScheme.outline)
                     }
                 }
             }
@@ -464,23 +485,21 @@ private fun SheetTable(s: SheetSection, canEdit: Boolean, onCell: (SheetRow, She
     }
 }
 
+/** One size of a product: size label and the packs left, coloured green / amber (needed by orders) / red (none). */
 @Composable
-private fun QtyCell(c: SheetCell, canEdit: Boolean, onClick: () -> Unit) {
-    val qty = c.qty
-    val free = (qty ?: 0) - c.forOrders
+private fun SizeChip(c: SheetCell, canEdit: Boolean, onClick: () -> Unit) {
+    val qty = c.qty ?: 0
+    val free = qty - c.forOrders
     val (bg, fg) = when {
-        !c.onSheet -> Color.Transparent to MaterialTheme.colorScheme.outline
-        qty == null || qty <= 0 -> OmbError.copy(alpha = 0.12f) to OmbError
+        qty <= 0 -> OmbError.copy(alpha = 0.12f) to OmbError
         free < 0 -> OmbWarn.copy(alpha = 0.18f) to OmbWarn
         else -> OmbGreen.copy(alpha = 0.10f) to OmbGreen
     }
-    val mod = Modifier.size(width = 44.dp, height = 36.dp).clip(RoundedCornerShape(10.dp)).background(bg)
-        .let { if (!c.onSheet) it.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)) else it }
-        .let { if (canEdit) it.clickable(onClick = onClick) else it }
-    Box(mod, contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (c.onSheet) (qty ?: 0).toString() else if (canEdit) "+" else "–", color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-            if (c.onSheet && c.forOrders > 0) Text("-${c.forOrders}", color = OmbWarn, style = MaterialTheme.typography.labelSmall)
+    Surface(onClick = onClick, enabled = canEdit, shape = RoundedCornerShape(10.dp), color = bg) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(colLabel(c.option), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("  $qty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fg)
+            if (c.forOrders > 0) Text("  −${c.forOrders}", style = MaterialTheme.typography.labelSmall, color = OmbWarn)
         }
     }
 }

@@ -150,7 +150,7 @@ export async function syncGoogleSheet(db: PrismaClient, holderId: number, opts: 
     const { lines, custom, unmatched, cells } = await buildSheetLines(db, buf);
     if (!lines.size) throw new SheetSyncError('No product in the sheet matches the app’s products. Nothing was changed.');
     // Hash what was read (not the file: Google adds timestamps to every export).
-    const hash = createHash('sha256').update(`v2:${JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))}`).digest('hex');
+    const hash = createHash('sha256').update(`v3:${JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))}`).digest('hex');
     const unmatchedJson = unmatched.slice(0, 40) as unknown as Prisma.InputJsonValue;
     if (!opts.force && hash === d.sheetHash) {
       await db.driver.update({ where: { id: holderId }, data: { sheetCheckedAt: now, sheetError: null } });

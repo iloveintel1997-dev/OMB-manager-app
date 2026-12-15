@@ -10,6 +10,17 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            19, "0.4.2",
+            en = listOf(
+                "Driver stock is easier to read on a phone: each product on its own line with its full name, and one chip per size (\"¼ oz  6\"). Tap a chip to change it; \"+ Size\" adds a size.",
+                "Google Sheets are read more accurately: the right-hand list (PHANTOM OG, PINEAPPLE …) no longer goes to the product on the left, sizes typed as 1/2 and 1/4 are read correctly, accessories get their own count, and names must really match (BERRY KUSH is not Blueberry Kush).",
+            ),
+            vi = listOf(
+                "Kho tài xế dễ xem hơn trên điện thoại: mỗi sản phẩm một dòng, hiện đủ tên, mỗi size là một ô nhỏ (\"¼ oz  6\"). Chạm vào ô để sửa số; \"+ Size\" để thêm size.",
+                "Đọc Google Sheet chuẩn hơn: danh sách cột bên phải (PHANTOM OG, PINEAPPLE …) không còn bị gán nhầm sang sản phẩm bên trái, đọc đúng size 1/2 và 1/4, phụ kiện có số lượng riêng, và tên phải khớp thật (BERRY KUSH không phải Blueberry Kush).",
+            ),
+        ),
+        ReleaseNotes(
             18, "0.4.1",
             en = listOf(
                 "Drivers' sheets: lines that are not website products (e.g. OH CANNABIS 1000mg, ROSIN HASH, lighters) are now added too, under \"Other items\", counted in pieces. Tap a number to change it, like any other line.",
