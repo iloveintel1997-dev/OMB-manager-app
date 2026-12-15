@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            13, "0.3.6",
+            en = listOf(
+                "Connected to the live shop omybuds.com.",
+                "Stock starts from today: every product is at 0 and not counted. Enter or count your stock; from then on delivered orders are deducted. Older orders never change stock.",
+                "Zones tab: the cities listed on the website's Delivery page, by region, with who delivers there and orders waiting. Tap a city to choose its drivers. \"Sync\" re-reads the website.",
+                "Drivers: you can now delete a driver (Edit → Delete driver). Past deliveries and pay stay in the records.",
+            ),
+            vi = listOf(
+                "Đã kết nối với site thật omybuds.com.",
+                "Kho tính từ hôm nay: mọi sản phẩm bắt đầu từ 0 và chưa kiểm. Anh nhập hoặc kiểm kho; từ đó các đơn đã giao mới được trừ. Đơn cũ không bao giờ làm thay đổi kho.",
+                "Tab Khu vực: các thành phố trên trang Delivery của website, theo vùng, kèm tài xế phụ trách và đơn đang chờ. Chạm vào thành phố để chọn tài xế. Nút \"Đồng bộ\" đọc lại website.",
+                "Tài xế: giờ có thể xoá tài xế (Sửa → Xoá tài xế). Lịch sử giao hàng và tiền công vẫn được lưu.",
+            ),
+        ),
+        ReleaseNotes(
             12, "0.3.5",
             en = listOf(
                 "Sign in with your username or your email. The first administrator can use the username \"admin\".",

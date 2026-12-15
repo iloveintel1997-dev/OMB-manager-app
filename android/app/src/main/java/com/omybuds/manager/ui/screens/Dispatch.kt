@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AssignmentInd
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.AlertDialog
@@ -192,7 +193,10 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
         }
     }
     editing?.let { d ->
-        EditDriverDialog(api, d, zoneList, onDismiss = { editing = null }) { req ->
+        EditDriverDialog(api, d, zoneList, onDismiss = { editing = null }, onDelete = {
+            editing = null
+            scope.launch { message = try { val r = api.deleteDriver(d.id); drivers.reload(); zones.reload(); if (r.archived) tf("%s deleted. Their past deliveries are kept.", d.name) else tf("%s deleted.", d.name) } catch (e: Exception) { e.userMessage() } }
+        }) { req ->
             editing = null
             scope.launch { message = try { api.updateDriver(d.id, req); drivers.reload(); zones.reload(); tf("%s saved.", req.name ?: d.name) } catch (e: Exception) { e.userMessage() } }
         }
@@ -354,7 +358,17 @@ private fun QuickAssignDialog(d: Driver, waiting: List<StaffDelivery>, onDismiss
 }
 
 @Composable
-private fun EditDriverDialog(api: OmbApi, d: Driver, zones: List<Zone>, onDismiss: () -> Unit, onSave: (UpdateDriverRequest) -> Unit) {
+private fun EditDriverDialog(api: OmbApi, d: Driver, zones: List<Zone>, onDismiss: () -> Unit, onDelete: () -> Unit, onSave: (UpdateDriverRequest) -> Unit) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(tf("Delete %s?", d.name)) },
+            text = { Text(t("The driver is removed from the list and from all zones, and their app login is turned off. Past deliveries and pay records are kept. A driver who still carries orders cannot be deleted.")) },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(t("Delete driver"), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(t("Cancel")) } },
+        )
+    }
     var name by remember { mutableStateOf(d.name) }
     var phone by remember { mutableStateOf(d.phone ?: "") }
     var whatsapp by remember { mutableStateOf(d.whatsapp ?: "") }
@@ -382,6 +396,10 @@ private fun EditDriverDialog(api: OmbApi, d: Driver, zones: List<Zone>, onDismis
                 if (extra.isNotEmpty()) {
                     Text(t("Other zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
                     ZoneChecklist(extra, selected)
+                }
+                TextButton(onClick = { confirmDelete = true }, enabled = d.activeDeliveries == 0, modifier = Modifier.padding(top = 8.dp)) {
+                    Icon(Icons.Default.Delete, null, tint = if (d.activeDeliveries == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                    Text("  " + if (d.activeDeliveries == 0) t("Delete driver") else t("Delete driver (finish or reassign their orders first)"), color = if (d.activeDeliveries == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
                 }
             }
         },

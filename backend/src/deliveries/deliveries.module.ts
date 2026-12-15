@@ -1,5 +1,5 @@
 import { loadBlockList } from '../customers/blocking';
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { DeliveryStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -381,7 +381,8 @@ export class DeliveriesController {
   @Get('drivers')
   @RequirePermissions(P.DRIVERS_READ)
   async drivers() {
-    const drivers = await this.prisma.driver.findMany({ include: { profile: true, vehicles: { where: { isActive: true } }, zones: { include: { zone: { select: { id: true, name: true } } } } }, orderBy: { name: 'asc' } });
+    // Deleted drivers (kept only for their delivery history) are hidden.
+    const drivers = await this.prisma.driver.findMany({ where: { employmentStatus: { not: 'TERMINATED' } }, include: { profile: true, vehicles: { where: { isActive: true } }, zones: { include: { zone: { select: { id: true, name: true } } } } }, orderBy: { name: 'asc' } });
     const active = await this.prisma.deliveryJob.groupBy({ by: ['driverId'], where: { status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } }, _count: { _all: true } });
     const done = await this.prisma.driverDeliveryHistory.groupBy({ by: ['driverId', 'outcome'], _count: { _all: true } });
     // What each driver is carrying now, for the dispatch board.
@@ -471,6 +472,46 @@ export class DeliveriesController {
     });
     if (b.zoneIds || b.cities) await this.refreshWaitingSuggestions();
     return updated;
+  }
+
+  /**
+   * Delete a driver. Refused while they still carry deliveries. A driver with past deliveries or pay
+   * records is archived (hidden, zones removed, login disabled) so history and profit figures stay
+   * correct; a driver with no history is removed completely.
+   */
+  @Delete('drivers/:id')
+  @HttpCode(200)
+  @RequirePermissions(P.DRIVERS_MANAGE)
+  async deleteDriver(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
+    const d = await this.prisma.driver.findUnique({ where: { id }, include: { zones: true } });
+    if (!d || d.employmentStatus === 'TERMINATED') throw new NotFoundException();
+    const carrying = await this.prisma.deliveryJob.count({ where: { driverId: id, status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } } });
+    if (carrying) throw new ConflictException(`This driver still has ${carrying} delivery(ies) in progress. Reassign or finish them first.`);
+    const [assignments, history, comp, pay, jobs] = await Promise.all([
+      this.prisma.driverAssignment.count({ where: { driverId: id } }),
+      this.prisma.driverDeliveryHistory.count({ where: { driverId: id } }),
+      this.prisma.driverCompensation.count({ where: { driverId: id } }),
+      this.prisma.driverPayment.count({ where: { driverId: id } }),
+      this.prisma.deliveryJob.count({ where: { driverId: id } }),
+    ]);
+    const archived = assignments + history + comp + pay + jobs > 0;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.deliveryJob.updateMany({ where: { suggestedDriverId: id }, data: { suggestedDriverId: null } });
+      await tx.driverZone.deleteMany({ where: { driverId: id } });
+      if (d.userId) {
+        await tx.user.update({ where: { id: d.userId }, data: { status: 'DISABLED' } });
+        await tx.userSession.updateMany({ where: { userId: d.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      }
+      if (archived) {
+        await tx.driver.update({ where: { id }, data: { employmentStatus: 'TERMINATED' } });
+      } else {
+        await tx.deliveryLocation.deleteMany({ where: { driverId: id } });
+        await tx.driver.delete({ where: { id } });
+      }
+      await this.audit.record({ actorUserId: u.id, action: archived ? 'driver.archive' : 'driver.delete', entityType: 'driver', entityId: id, before: { name: d.name, zoneIds: d.zones.map((z) => z.zoneId) } }, tx);
+    });
+    await this.refreshWaitingSuggestions();
+    return { ok: true, archived };
   }
 
   @Get('drivers/:id/history')

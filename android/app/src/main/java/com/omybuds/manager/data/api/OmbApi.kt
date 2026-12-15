@@ -3,6 +3,7 @@ package com.omybuds.manager.data.api
 import kotlinx.serialization.json.JsonObject
 import okhttp3.ResponseBody
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.PATCH
@@ -31,6 +32,7 @@ interface OmbApi {
     @POST("deliveries/{id}/status") suspend fun staffDeliveryStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
     @GET("drivers") suspend fun drivers(): Items<Driver>
     @POST("drivers") suspend fun createDriver(@Body body: CreateDriverRequest): IdOnly
+    @DELETE("drivers/{id}") suspend fun deleteDriver(@Path("id") id: Int): DriverDeleteResult
     @PATCH("drivers/{id}") suspend fun updateDriver(@Path("id") id: Int, @Body body: UpdateDriverRequest): IdOnly
     @POST("users") suspend fun createUser(@Body body: CreateUserRequest): IdOnly
 
@@ -39,6 +41,7 @@ interface OmbApi {
     @PATCH("delivery-zones/{id}") suspend fun updateZone(@Path("id") id: Int, @Body body: ZoneRequest): IdOnly
     @PUT("delivery-zones/{id}/drivers") suspend fun setZoneDrivers(@Path("id") id: Int, @Body body: ZoneDriversRequest): ZoneList
     @GET("delivery-zones/website-cities") suspend fun websiteCities(): WebsiteCities
+    @POST("delivery-zones/website-cities/sync") suspend fun syncWebsiteCities(): CitySyncResult
     @GET("delivery-zones/match") suspend fun matchZone(@Query("postcode") postcode: String?, @Query("city") city: String?): ZoneMatch
 
     @GET("deliveries/{id}/settlement") suspend fun settlement(@Path("id") id: Int): Settlement

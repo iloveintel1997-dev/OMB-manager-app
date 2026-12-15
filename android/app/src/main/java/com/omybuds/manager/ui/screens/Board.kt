@@ -55,6 +55,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.omybuds.manager.data.api.WebsiteCity
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -229,32 +234,86 @@ private fun DeliveryCard(d: StaffDelivery, canAssign: Boolean, onOpen: () -> Uni
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ZonesScreen(api: OmbApi, canManage: Boolean) {
-    val loader = rememberLoader(Unit) { api.zones() }
+    val loader = rememberLoader(Unit) { api.zones() to api.websiteCities() }
     var editing by remember { mutableStateOf<Zone?>(null) }
     var creating by remember { mutableStateOf(false) }
     var driversFor by remember { mutableStateOf<Zone?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var syncing by remember { mutableStateOf(false) }
     var testCode by remember { mutableStateOf("") }
     var testResult by remember { mutableStateOf<String?>(null) }
+    var showOther by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Box(Modifier.fillMaxSize()) {
-        LoadView(loader) { data ->
+        LoadView(loader) { (data, web) ->
+            val byId = data.items.associateBy { it.id }
+            val cities = web.regions.flatMap { it.cities }
+            val covered = cities.count { it.drivers.isNotEmpty() }
+            val other = data.items.filter { it.id in web.otherZoneIds }
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
-                    val covered = data.items.flatMap { z -> z.drivers.map { it.id } }.toSet().size
-                    val waiting = data.items.sumOf { it.readyDeliveries }
+                    val drivers = data.items.flatMap { z -> z.drivers.map { it.id } }.toSet().size
+                    val waiting = data.items.sumOf { it.readyDeliveries } + web.unmatchedReadyDeliveries
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ZoneStat(t("Zones"), data.items.count { it.isActive }.toString(), Modifier.weight(1f))
-                        ZoneStat(t("Drivers"), covered.toString(), Modifier.weight(1f))
+                        ZoneStat(t("Cities covered"), "$covered/${cities.size}", Modifier.weight(1f), if (covered < cities.size) OmbWarn else null)
+                        ZoneStat(t("Drivers"), drivers.toString(), Modifier.weight(1f))
                         ZoneStat(t("Waiting"), waiting.toString(), Modifier.weight(1f), if (waiting > 0) OmbWarn else null)
                     }
                 }
-                if (data.unmatchedReadyDeliveries > 0) item {
+                val uncovered = cities.filter { it.drivers.isEmpty() }
+                if (uncovered.isNotEmpty() || web.unmatchedReadyDeliveries > 0) item {
                     Surface(shape = RoundedCornerShape(14.dp), color = OmbWarn.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            if (uncovered.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Warning, null, tint = OmbWarn, modifier = Modifier.size(18.dp))
+                                Text("  " + tf("No driver yet: %s", uncovered.joinToString { it.city }), style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (web.unmatchedReadyDeliveries > 0) Text(tf("%s waiting orders are outside the website cities. Assign them on the Deliveries tab.", web.unmatchedReadyDeliveries), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                }
+                item {
+                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Warning, null, tint = OmbWarn)
-                            Text("  " + tf("%s waiting orders are in no zone. Add their postal code or city to a zone.", data.unmatchedReadyDeliveries), style = MaterialTheme.typography.bodySmall)
+                            Icon(Icons.Filled.Public, null, tint = OmbGreen)
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(t("Cities from the website"), fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (web.source == "website" && web.fetchedAt != null) tf("From the Delivery page · checked %s", Fmt.dateTime(web.fetchedAt)) else t("Built-in copy of the Delivery page list"),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (canManage) OutlinedButton(enabled = !syncing, onClick = {
+                                syncing = true
+                                scope.launch {
+                                    message = try {
+                                        val r = api.syncWebsiteCities(); loader.reload()
+                                        if (!r.ok) tf("Could not read the website (%s). The current list is kept.", r.error ?: "?")
+                                        else if (r.created.isEmpty()) tf("Up to date: %s cities.", r.cities) else tf("Added: %s", r.created.joinToString())
+                                    } catch (e: Exception) { e.userMessage() }
+                                    syncing = false
+                                }
+                            }) { Icon(Icons.Filled.Sync, null, Modifier.size(16.dp)); Text(" " + t("Sync")) }
+                        }
+                    }
+                }
+                message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
+                web.regions.forEach { r ->
+                    item(key = "r-" + r.region) {
+                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t(r.region), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(tf("%s/%s covered", r.cities.count { it.drivers.isNotEmpty() }, r.cities.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    item(key = "c-" + r.region) {
+                        Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                            Column {
+                                r.cities.forEachIndexed { idx, c ->
+                                    if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                                    CityRow(c, enabled = canManage && c.zoneId != null && byId[c.zoneId] != null) { byId[c.zoneId]?.let { driversFor = it } }
+                                }
+                            }
                         }
                     }
                 }
@@ -276,52 +335,15 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
                         }
                     }
                 }
-                message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
-                if (data.items.isEmpty()) item { EmptyBox(t("No zones yet. Add one with postal-code prefixes like L5B or a city name.")) }
-                items(data.items.sortedWith(compareByDescending<Zone> { it.isActive }.thenByDescending { it.readyDeliveries }.thenBy { it.name }), key = { it.id }) { z ->
-                    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Column(Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (z.isActive) OmbGreen else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Map, null, tint = if (z.isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                    Text(z.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(if (z.isActive) t("Active") else t("Paused"), style = MaterialTheme.typography.labelSmall, color = if (z.isActive) OmbGreen else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (z.readyDeliveries > 0) Surface(shape = RoundedCornerShape(50), color = OmbWarn.copy(alpha = 0.15f)) {
-                                    Text(tf("%s waiting", z.readyDeliveries), color = OmbWarn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
-                                }
-                            }
-                            val areas = z.postcodePrefixes + z.cities
-                            if (areas.isNotEmpty()) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 10.dp)) {
-                                    areas.take(10).forEach { a ->
-                                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) { Text(a, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) }
-                                    }
-                                    if (areas.size > 10) Text(tf("+%s more", areas.size - 10), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-                                Icon(Icons.Filled.Groups, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (z.drivers.isEmpty()) Text("  " + t("No driver covers this zone"), color = OmbWarn, style = MaterialTheme.typography.bodySmall)
-                                else Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    z.drivers.sortedByDescending { it.isPrimary }.forEach { dr ->
-                                        Surface(shape = RoundedCornerShape(50), color = if (dr.isPrimary) OmbAccent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant) {
-                                            Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                if (dr.isPrimary) Icon(Icons.Filled.Star, null, Modifier.size(12.dp), tint = OmbGreen)
-                                                Text((if (dr.isPrimary) " " else "") + dr.name, style = MaterialTheme.typography.labelMedium)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (canManage) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { editing = z }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Edit, null, Modifier.size(16.dp)); Text(" " + t("Edit area")) }
-                                OutlinedButton(onClick = { driversFor = z }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Groups, null, Modifier.size(16.dp)); Text(" " + t("Drivers")) }
-                            }
-                        }
+                item {
+                    Row(Modifier.fillMaxWidth().clickable { showOther = !showOther }.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(tf("Other zones (%s)", other.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(if (showOther) t("Hide") else t("Show"), color = OmbGreen, style = MaterialTheme.typography.labelLarge)
                     }
+                }
+                if (showOther) {
+                    if (other.isEmpty()) item { Text(t("Custom areas by postal code (e.g. a downtown area) go here. Use + Add zone."), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
+                    items(other, key = { it.id }) { z -> ZoneCard(z, canManage, onEdit = { editing = z }, onDrivers = { driversFor = z }) }
                 }
                 item { Spacer(Modifier.height(88.dp)) }
             }
@@ -342,6 +364,57 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
         ZoneDriversDialog(api, z, onDismiss = { driversFor = null }) { links ->
             driversFor = null
             scope.launch { message = try { api.setZoneDrivers(z.id, ZoneDriversRequest(links)); loader.reload(); tf("Drivers updated for %s.", z.name) } catch (e: Exception) { e.userMessage() } }
+        }
+    }
+}
+
+/** One website city: who delivers there (★ = first choice) and orders waiting. Tap to choose drivers. */
+@Composable
+private fun CityRow(c: WebsiteCity, enabled: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (c.drivers.isEmpty()) OmbWarn else OmbGreen))
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(c.city, fontWeight = FontWeight.SemiBold)
+            if (c.drivers.isEmpty()) Text(t("No driver yet"), style = MaterialTheme.typography.labelSmall, color = OmbWarn)
+            else Text(c.drivers.joinToString { (if (it.isPrimary) "★ " else "") + it.name }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (c.readyDeliveries > 0) Surface(shape = RoundedCornerShape(50), color = OmbWarn.copy(alpha = 0.15f)) {
+            Text(tf("%s waiting", c.readyDeliveries), color = OmbWarn, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+        }
+        if (enabled) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ZoneCard(z: Zone, canManage: Boolean, onEdit: () -> Unit, onDrivers: () -> Unit) {
+    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (z.isActive) OmbGreen else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Map, null, tint = if (z.isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(z.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (z.isActive) t("Active") else t("Paused"), style = MaterialTheme.typography.labelSmall, color = if (z.isActive) OmbGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (z.readyDeliveries > 0) Surface(shape = RoundedCornerShape(50), color = OmbWarn.copy(alpha = 0.15f)) {
+                    Text(tf("%s waiting", z.readyDeliveries), color = OmbWarn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                }
+            }
+            val areas = z.postcodePrefixes + z.cities
+            if (areas.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 10.dp)) {
+                areas.take(10).forEach { a -> Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) { Text(a, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) } }
+                if (areas.size > 10) Text(tf("+%s more", areas.size - 10), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+            }
+            Text(
+                if (z.drivers.isEmpty()) t("No driver covers this zone") else z.drivers.sortedByDescending { it.isPrimary }.joinToString { (if (it.isPrimary) "★ " else "") + it.name },
+                color = if (z.drivers.isEmpty()) OmbWarn else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp),
+            )
+            if (canManage) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Edit, null, Modifier.size(16.dp)); Text(" " + t("Edit area")) }
+                OutlinedButton(onClick = onDrivers, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Groups, null, Modifier.size(16.dp)); Text(" " + t("Drivers")) }
+            }
         }
     }
 }

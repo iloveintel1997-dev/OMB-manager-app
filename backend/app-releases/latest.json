@@ -1,10 +1,10 @@
 {
-  "versionCode": 12,
-  "versionName": "0.3.5",
-  "file": "omybuds-manager-12.apk",
-  "sha256": "420b575f283ebc023f20c85951ec1a28c8c77013ae48ad1cc013c1ea6e9d80c8",
-  "size": 5458454,
-  "notes": "Sign in with username or email (first admin: \"admin\"); More \u2192 Users: add users and set roles.",
-  "notesVi": "\u0110\u0103ng nh\u1eadp b\u1eb1ng t\u00ean \u0111\u0103ng nh\u1eadp ho\u1eb7c email (admin d\u00f9ng \"admin\"); More \u2192 Users: th\u00eam ng\u01b0\u1eddi d\u00f9ng v\u00e0 ch\u1ecdn quy\u1ec1n.",
-  "publishedAt": "2026-12-15T11:20:00.303594+00:00"
+  "versionCode": 13,
+  "versionName": "0.3.6",
+  "file": "omybuds-manager-13.apk",
+  "sha256": "b03b7772aee319c416152ae1d557daf73aae4178af93352f6c764e133bf5756b",
+  "size": 5491222,
+  "notes": "Live shop omybuds.com; stock starts from today at 0; Zones follow the website's delivery cities; delete drivers.",
+  "notesVi": "K\u1ebft n\u1ed1i omybuds.com; kho t\u00ednh t\u1eeb h\u00f4m nay (b\u1eaft \u0111\u1ea7u 0); tab Khu v\u1ef1c theo th\u00e0nh ph\u1ed1 tr\u00ean website; xo\u00e1 t\u00e0i x\u1ebf.",
+  "publishedAt": "2026-12-15T11:45:35.838857+00:00"
 }
