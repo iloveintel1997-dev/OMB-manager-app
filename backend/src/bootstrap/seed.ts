@@ -12,6 +12,7 @@
 import 'reflect-metadata';
 import { PrismaClient } from '../generated/prisma/client';
 import { DEFAULT_ROLE_PERMISSIONS, ALL_PERMISSIONS, ROLE_CODES } from '../common/permissions';
+import { createHash } from 'node:crypto';
 import { hashPassword } from '../auth/auth.service';
 
 const ROLE_NAMES: Record<string, string> = { ADMINISTRATOR: 'Administrator', MANAGER: 'Manager', WAREHOUSE: 'Warehouse', DRIVER: 'Driver' };
@@ -58,4 +59,36 @@ export async function seed(prisma: PrismaClient) {
       console.log("Created the first administrator account");
     }
   }
+  await resetPasswordFromEnv(prisma);
+}
+
+/**
+ * Forgotten password, set from hPanel: ADMIN_RESET_EMAIL + ADMIN_RESET_PASSWORD (12+ characters).
+ * Applied once per value (a fingerprint is stored, never the password), then the person must pick a
+ * new password at sign-in. Unlocks the account and signs out all devices. Remove both variables afterwards.
+ */
+export async function resetPasswordFromEnv(prisma: PrismaClient) {
+  const email = process.env.ADMIN_RESET_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_RESET_PASSWORD;
+  if (!email || !password) return;
+  if (password.length < 12) {
+    console.error('Password reset skipped: ADMIN_RESET_PASSWORD must be at least 12 characters');
+    return;
+  }
+  const fingerprint = createHash('sha256').update(`${email}\n${password}`).digest('hex');
+  const key = 'auth.passwordReset.lastApplied';
+  const last = await prisma.systemSetting.findUnique({ where: { key } });
+  if ((last?.value as { fingerprint?: string } | null)?.fingerprint === fingerprint) return; // already applied
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (!user) {
+    console.error('Password reset skipped: no account with ADMIN_RESET_EMAIL');
+    return;
+  }
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password), mustChangePassword: true, failedLoginCount: 0, lockedUntil: null } }),
+    prisma.userSession.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'password_reset' } }),
+    prisma.systemSetting.upsert({ where: { key }, create: { key, value: { fingerprint, at: new Date().toISOString() } }, update: { value: { fingerprint, at: new Date().toISOString() } } }),
+    prisma.auditLog.create({ data: { actorUserId: null, action: 'auth.password_reset_env', entityType: 'user', entityId: String(user.id) } }),
+  ]);
+  console.log('Password reset applied from ADMIN_RESET_* variables: remove them now');
 }
