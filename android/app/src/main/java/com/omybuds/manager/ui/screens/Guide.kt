@@ -222,14 +222,14 @@ object Guides {
             "Every customer: website accounts (also those who never ordered) and everyone who ordered, with phone, city, loyalty points and total spent.",
             "Tất cả khách hàng: tài khoản trên website (cả người chưa đặt đơn) và mọi người đã đặt, kèm số điện thoại, thành phố, điểm thưởng và tổng chi tiêu.",
             listOf(
-                "Search by name, phone or email. Filter: returning, one order, no orders yet, inactive 90+ days.",
+                "Search by name, phone or email. Filter: returning, one order, no orders yet, inactive 90+ days, blocked.",
                 "Tap a customer for the full profile.",
-                "New website accounts are added automatically every few hours.",
+                "New website accounts are added automatically every day.",
             ),
             listOf(
-                "Tìm theo tên, số điện thoại hoặc email. Lọc: khách quay lại, mới 1 đơn, chưa đặt đơn, không mua 90+ ngày.",
+                "Tìm theo tên, số điện thoại hoặc email. Lọc: khách quay lại, mới 1 đơn, chưa đặt đơn, không mua 90+ ngày, bị chặn.",
                 "Chạm vào khách để xem hồ sơ đầy đủ.",
-                "Tài khoản mới trên website được tự thêm vào sau mỗi vài giờ.",
+                "Tài khoản mới trên website được tự thêm vào mỗi ngày.",
             ),
             "This list is private: drivers never see it.",
             "Danh sách này là riêng tư: tài xế không bao giờ thấy.",
@@ -243,12 +243,14 @@ object Guides {
                 "Buttons: call, SMS, WhatsApp, email, map.",
                 "Loyalty points with history, and the product reviews they wrote (read live from the website).",
                 "All their orders (tap to open) and private notes only staff can see.",
+                "Block customer: for spam orders. Their new orders (same account, phone or email) get no driver and you are alerted. Unblock any time.",
             ),
             listOf(
                 "Phía trên: tổng chi tiêu, số đơn, giá trị trung bình mỗi đơn và điểm thưởng.",
                 "Nút: gọi, SMS, WhatsApp, email, bản đồ.",
                 "Điểm thưởng kèm lịch sử, và các đánh giá sản phẩm khách đã viết (đọc trực tiếp từ website).",
                 "Tất cả đơn của khách (chạm để mở) và ghi chú riêng chỉ nhân viên thấy.",
+                "Chặn khách: dùng khi khách spam đơn. Đơn mới của họ (cùng tài khoản, số điện thoại hoặc email) không có tài xế và bạn nhận cảnh báo. Bỏ chặn bất cứ lúc nào.",
             ),
         ),
         GuidePage(

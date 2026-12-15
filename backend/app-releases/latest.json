@@ -1,10 +1,10 @@
 {
-  "versionCode": 10,
-  "versionName": "0.3.3",
-  "file": "omybuds-manager-10.apk",
-  "sha256": "7ed557732b50f544d827ab564f1bceb6b035e7add32cd0d851f7e02452531606",
-  "size": 5392918,
-  "notes": "Customers: every website customer with points, reviews and orders. Search fixed. Inventory: set In stock / Out of stock on the website from the app.",
-  "notesVi": "Kh\u00e1ch h\u00e0ng: to\u00e0n b\u1ed9 kh\u00e1ch tr\u00ean website, \u0111i\u1ec3m th\u01b0\u1edfng, \u0111\u00e1nh gi\u00e1, l\u1ecbch s\u1eed \u0111\u01a1n. \u0110\u00e3 s\u1eeda t\u00ecm ki\u1ebfm. Kho: \u0111\u1eb7t C\u00f2n/H\u1ebft h\u00e0ng tr\u00ean website ngay trong app.",
-  "publishedAt": "2026-12-15T10:26:13.969976+00:00"
+  "versionCode": 11,
+  "versionName": "0.3.4",
+  "file": "omybuds-manager-11.apk",
+  "sha256": "fa7212fa9e55cc5e354eba681fcf98244441e3490cf638d8d13e38856b764771",
+  "size": 5425686,
+  "notes": "Customers is a main tab; block spam customers; Hybrid/Indica/Sativa counted once per product; pick website cities when adding a driver.",
+  "notesVi": "Kh\u00e1ch h\u00e0ng th\u00e0nh tab ch\u00ednh; ch\u1eb7n kh\u00e1ch spam \u0111\u01a1n; Hybrid/Indica/Sativa g\u1ed9p th\u00e0nh 1 s\u1ed1 \u0111\u1ebfm m\u1ed7i s\u1ea3n ph\u1ea9m; th\u00eam t\u00e0i x\u1ebf b\u1eb1ng c\u00e1ch ch\u1ecdn th\u00e0nh ph\u1ed1 c\u1ee7a website.",
+  "publishedAt": "2026-12-15T10:53:55.901536+00:00"
 }

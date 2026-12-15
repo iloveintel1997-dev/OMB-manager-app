@@ -161,7 +161,10 @@ private fun OrderRow(o: OrderSummary, onClick: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Text(Fmt.money(o.total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = OmbGreen)
             }
-            Text(o.customerName ?: "—", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                Text(o.customerName ?: "—", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                if (o.customerBlocked) Text("  ⛔ " + t("Blocked customer"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+            }
             val addr = Fmt.address(o.deliveryAddress)
             if (addr != "—") Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Place, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -315,6 +318,15 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
         }
 
         SectionCard(t("Customer")) {
+            o.customerBlocked?.let { b ->
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text("⛔ " + t("Blocked customer"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(t("No driver is suggested and the order cannot be given to a driver. Cancel it, or unblock the customer in Customers."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                        b.reason?.let { Text(tf("Reason: %s", it), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onErrorContainer) }
+                    }
+                }
+            }
             Text(o.customerName ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             val addr = Fmt.address(o.deliveryAddress)
             Text(addr, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))

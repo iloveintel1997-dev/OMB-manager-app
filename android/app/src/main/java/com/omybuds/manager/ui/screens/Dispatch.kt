@@ -45,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -184,14 +185,14 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
                 val zoneIds = form.zoneIds.toMutableList()
                 form.newZone?.let { zoneIds += api.createZone(it).id }
                 val userId = if (form.withLogin) api.createUser(CreateUserRequest(form.email.trim(), form.name.trim(), form.phone.ifBlank { null }, form.tempPassword, listOf("DRIVER"))).id else null
-                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds, form.whatsapp.ifBlank { null }))
+                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds, form.whatsapp.ifBlank { null }, form.cities))
                 drivers.reload(); zones.reload()
                 if (form.withLogin) t("Driver added. Give them the temporary password in person; they must change it at first sign-in.") else t("Driver added. Orders in their zones will suggest them.")
             } catch (e: Exception) { e.userMessage() }
         }
     }
     editing?.let { d ->
-        EditDriverDialog(d, zoneList, onDismiss = { editing = null }) { req ->
+        EditDriverDialog(api, d, zoneList, onDismiss = { editing = null }) { req ->
             editing = null
             scope.launch { message = try { api.updateDriver(d.id, req); drivers.reload(); zones.reload(); tf("%s saved.", req.name ?: d.name) } catch (e: Exception) { e.userMessage() } }
         }
@@ -353,12 +354,19 @@ private fun QuickAssignDialog(d: Driver, waiting: List<StaffDelivery>, onDismiss
 }
 
 @Composable
-private fun EditDriverDialog(d: Driver, zones: List<Zone>, onDismiss: () -> Unit, onSave: (UpdateDriverRequest) -> Unit) {
+private fun EditDriverDialog(api: OmbApi, d: Driver, zones: List<Zone>, onDismiss: () -> Unit, onSave: (UpdateDriverRequest) -> Unit) {
     var name by remember { mutableStateOf(d.name) }
     var phone by remember { mutableStateOf(d.phone ?: "") }
     var whatsapp by remember { mutableStateOf(d.whatsapp ?: "") }
     var active by remember { mutableStateOf(d.employmentStatus == "ACTIVE") }
     val selected = remember { mutableStateMapOf<Int, Boolean>().apply { d.zones.forEach { put(it.id, true) } } }
+    val regions = rememberWebsiteCities(api)
+    val cities = remember { mutableStateMapOf<String, Boolean>() }
+    // Tick the cities this driver already covers once the list arrives.
+    LaunchedEffect(regions) {
+        val mine = d.zones.map { it.id }.toSet()
+        regions?.flatMap { it.cities }?.forEach { c -> if (c.zoneId != null && c.zoneId in mine) cities[c.city] = true }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tf("Edit %s", d.name)) },
@@ -368,13 +376,20 @@ private fun EditDriverDialog(d: Driver, zones: List<Zone>, onDismiss: () -> Unit
                 OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(whatsapp, { whatsapp = it }, label = { Text(t("WhatsApp (if different from phone)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) { Switch(active, { active = it }); Text("  " + t("Active (can receive orders)")) }
-                Text(t("Delivery zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
-                ZoneChecklist(zones, selected)
+                Text(t("Delivery cities"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                CityPicker(regions, cities, self = d.id)
+                val extra = customZones(zones, regions)
+                if (extra.isNotEmpty()) {
+                    Text(t("Other zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                    ZoneChecklist(extra, selected)
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = {
-                onSave(UpdateDriverRequest(employmentStatus = if (active) "ACTIVE" else "INACTIVE", phone = phone.trim(), name = name.trim(), zoneIds = selected.filterValues { it }.keys.toList(), whatsapp = whatsapp.trim()))
+            TextButton(enabled = name.isNotBlank() && regions != null, onClick = {
+                // City zones come from the picked cities; the checklist only holds the other (custom) zones.
+                val custom = customZones(zones, regions).map { it.id }.toSet()
+                onSave(UpdateDriverRequest(employmentStatus = if (active) "ACTIVE" else "INACTIVE", phone = phone.trim(), name = name.trim(), zoneIds = selected.filterValues { it }.keys.filter { it in custom }, whatsapp = whatsapp.trim(), cities = cities.filterValues { it }.keys.toList()))
             }) { Text(t("Save")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },

@@ -38,6 +38,7 @@ interface OmbApi {
     @POST("delivery-zones") suspend fun createZone(@Body body: ZoneRequest): IdOnly
     @PATCH("delivery-zones/{id}") suspend fun updateZone(@Path("id") id: Int, @Body body: ZoneRequest): IdOnly
     @PUT("delivery-zones/{id}/drivers") suspend fun setZoneDrivers(@Path("id") id: Int, @Body body: ZoneDriversRequest): ZoneList
+    @GET("delivery-zones/website-cities") suspend fun websiteCities(): WebsiteCities
     @GET("delivery-zones/match") suspend fun matchZone(@Query("postcode") postcode: String?, @Query("city") city: String?): ZoneMatch
 
     @GET("deliveries/{id}/settlement") suspend fun settlement(@Path("id") id: Int): Settlement
@@ -62,6 +63,8 @@ interface OmbApi {
     @GET("customers") suspend fun customers(@Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50, @Query("segment") segment: String? = null): Page<CustomerRow>
     @GET("customers/{id}") suspend fun customer(@Path("id") id: Int): CustomerProfile
     @GET("customers/{id}/website") suspend fun customerWebsite(@Path("id") id: Int): CustomerWebsite
+    @POST("customers/{id}/block") suspend fun blockCustomer(@Path("id") id: Int, @Body body: BlockRequest): BlockResult
+    @POST("customers/{id}/unblock") suspend fun unblockCustomer(@Path("id") id: Int): BlockResult
     @POST("customers/{id}/notes") suspend fun addCustomerNote(@Path("id") id: Int, @Body body: CustomerNoteRequest): JsonObject
     @POST("inventory/website-status") suspend fun setWebsiteStatus(@Body body: WebStatusRequest): WebStatusResult
     @GET("expenses") suspend fun expenses(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage

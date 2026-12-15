@@ -19,8 +19,28 @@ export const CITY_POSTCODE_PREFIXES: Record<string, string[]> = {
   Oshawa: ['L1G', 'L1H', 'L1J', 'L1K', 'L1L'],
   Newmarket: ['L3X', 'L3Y'],
   Aurora: ['L4G'],
+  // Toronto districts the website lists separately (longer prefixes win over Toronto's "M").
+  Scarborough: ['M1B', 'M1C', 'M1E', 'M1G', 'M1H', 'M1J', 'M1K', 'M1L', 'M1M', 'M1N', 'M1P', 'M1R', 'M1S', 'M1T', 'M1V', 'M1W', 'M1X'],
+  'North York': ['M2H', 'M2J', 'M2K', 'M2L', 'M2M', 'M2N', 'M2P', 'M2R', 'M3A', 'M3B', 'M3C', 'M3H', 'M3J', 'M3K', 'M3L', 'M3M', 'M3N', 'M4A', 'M5M', 'M6A', 'M6B', 'M6L', 'M9L', 'M9M'],
+  Etobicoke: ['M8V', 'M8W', 'M8X', 'M8Y', 'M8Z', 'M9A', 'M9B', 'M9C', 'M9P', 'M9R', 'M9V', 'M9W'],
+  'East York': ['M4B', 'M4C', 'M4G', 'M4H', 'M4J'],
+  Woodbridge: ['L4H', 'L4L'],
+  'East Gwillimbury': ['L9N'],
+  Bradford: ['L3Z'],
+  Innisfil: ['L9S'],
+  Barrie: ['L4M', 'L4N', 'L9J'],
   Hamilton: ['L8E', 'L8G', 'L8H', 'L8J', 'L8K', 'L8L', 'L8M', 'L8N', 'L8P', 'L8R', 'L8S', 'L8T', 'L8V', 'L8W', 'L9A', 'L9B', 'L9C', 'L9G', 'L9H', 'L9K'],
 };
+
+/**
+ * Delivery areas listed on the website's Delivery page ("Where We Deliver Across Ontario"), by region.
+ * The app offers these when adding a driver; each becomes a zone of its own. Edit when the website list changes.
+ */
+export const WEBSITE_CITIES: { region: string; cities: string[] }[] = [
+  { region: 'Greater Toronto Area', cities: ['Toronto', 'Etobicoke', 'Mississauga', 'Brampton', 'Scarborough', 'Oakville', 'Pickering', 'Ajax', 'Whitby', 'Oshawa'] },
+  { region: 'York Region', cities: ['Vaughan', 'Richmond Hill', 'Woodbridge', 'North York', 'East York', 'Newmarket', 'East Gwillimbury'] },
+  { region: 'Simcoe County', cities: ['Barrie', 'Innisfil', 'Bradford'] },
+];
 
 const key = (c: string) => c.trim().toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 const BY_KEY = new Map(Object.entries(CITY_POSTCODE_PREFIXES).map(([c, p]) => [key(c), p]));

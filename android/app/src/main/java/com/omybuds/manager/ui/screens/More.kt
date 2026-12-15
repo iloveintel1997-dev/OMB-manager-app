@@ -68,7 +68,6 @@ data class MoreEntry(val route: String, val label: String, val permission: Strin
 
 val MORE_ENTRIES = listOf(
     MoreEntry("manual", "Message orders", Perm.INVENTORY_READ),
-    MoreEntry("customers", "Customers", Perm.CUSTOMERS_READ),
     MoreEntry("delivered", "Delivered orders & profit", Perm.FINANCIALS_VIEW),
     MoreEntry("financials", "Financial report", Perm.REPORTS_VIEW),
     MoreEntry("expenses", "Expenses", Perm.EXPENSES_READ),

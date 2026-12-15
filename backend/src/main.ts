@@ -17,6 +17,7 @@ import { AppModule } from './app.module';
 import { env } from './config/env';
 import { PrismaService } from './prisma/prisma.service';
 import { seed } from './bootstrap/seed';
+import { handleWebsiteSwitch } from './bootstrap/website-switch';
 import { refreshAllWaiting } from './deliveries/zones';
 import { ProductSyncService } from './synchronization/product-sync.service';
 
@@ -54,6 +55,15 @@ async function bootstrap() {
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('Startup zone refresh failed', err instanceof Error ? err.message : err);
+  }
+  // Pointed at another website (e.g. staging copy → live shop): clear the old site's data once and re-import.
+  try {
+    const sw = await handleWebsiteSwitch(app.get(PrismaService));
+    // eslint-disable-next-line no-console
+    if (sw.switched) console.log(`Website switched from ${sw.from} to ${sw.to}: old website data cleared, fresh import queued`);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('Website switch check failed', err instanceof Error ? err.message : err);
   }
   // Weight products (1/4 oz, 1 oz, 7 g …) share one gram pool per product: create any that are missing.
   try {

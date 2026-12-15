@@ -5,7 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-context';
 import { P } from '../common/permissions';
 import { idParam, ZodPipe } from '../common/validation';
-import { CITY_POSTCODE_PREFIXES } from './city-postcodes';
+import { CITY_POSTCODE_PREFIXES, WEBSITE_CITIES } from './city-postcodes';
 import { loadZones, matchZone, normalizePostcode, refreshSuggestion, toStringArray } from './zones';
 
 const prefixes = z.array(z.string().trim().min(1).max(7)).max(200).transform((a) => [...new Set(a.map(normalizePostcode).filter(Boolean))]);
@@ -45,6 +45,26 @@ export class ZonesController {
   @RequirePermissions(P.DRIVERS_READ)
   presets() {
     return { items: Object.entries(CITY_POSTCODE_PREFIXES).map(([city, postcodePrefixes]) => ({ city, postcodePrefixes })) };
+  }
+
+  /**
+   * Delivery cities shown on the website, by region, with the zone and drivers already covering each one.
+   * Used by the Add / Edit driver screen.
+   */
+  @Get('website-cities')
+  @RequirePermissions(P.DRIVERS_READ)
+  async websiteCities() {
+    const zones = await this.prisma.deliveryZone.findMany({ include: { drivers: { include: { driver: { select: { id: true, name: true, employmentStatus: true } } } } } });
+    const norm = (v: string) => v.trim().toLowerCase();
+    return {
+      regions: WEBSITE_CITIES.map((r) => ({
+        region: r.region,
+        cities: r.cities.map((city) => {
+          const z = zones.find((x) => norm(x.name) === norm(city)) ?? zones.find((x) => toStringArray(x.cities).length === 1 && toStringArray(x.cities).some((c) => norm(c) === norm(city)));
+          return { city, zoneId: z?.id ?? null, drivers: (z?.drivers ?? []).filter((d) => d.driver.employmentStatus === 'ACTIVE').map((d) => ({ id: d.driver.id, name: d.driver.name })) };
+        }),
+      })),
+    };
   }
 
   /** Preview which zone an address would fall into (for testing zone setup). */

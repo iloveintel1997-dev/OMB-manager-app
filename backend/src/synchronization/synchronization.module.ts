@@ -64,6 +64,9 @@ export class WebhooksController {
 
     const topic = headers['x-wc-webhook-topic'] ?? '';
     if (!ALLOWED_TOPICS.test(topic)) return { ok: true, ignored: true };
+    // Only the website the app is connected to counts (e.g. after moving from the staging copy to the live shop,
+    // the staging copy's webhooks must not write its orders into the app).
+    if (!sameSiteHost(headers['x-wc-webhook-source'], env().WOO_BASE_URL)) return { ok: true, ignored: true, reason: 'other website' };
 
     let payload: Record<string, unknown>;
     try {
@@ -91,6 +94,17 @@ export class WebhooksController {
       throw err;
     }
     return { ok: true };
+  }
+}
+
+/** True when the webhook's source site is the connected website (or either is unknown). */
+export function sameSiteHost(source: string | undefined, base: string | undefined): boolean {
+  if (!source || !base) return true;
+  try {
+    const host = (u: string) => new URL(u).host.replace(/^www\./, '').toLowerCase();
+    return host(source) === host(base);
+  } catch {
+    return true;
   }
 }
 

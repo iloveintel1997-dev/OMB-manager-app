@@ -230,7 +230,7 @@ private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onWeb: (Int?, St
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (p.kind == "WEIGHT") t("Counted by weight · all sizes share one stock") else t("Counted in pieces"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (p.kind == "WEIGHT") t("Counted by weight · all sizes share one stock") else if (p.stocks.firstOrNull()?.label == "All strains") t("Counted in pieces · Hybrid, Indica and Sativa share one stock") else t("Counted in pieces"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             p.stocks.forEachIndexed { i, b ->
@@ -281,7 +281,7 @@ private fun StockBlockView(p: StockProduct, b: StockBlock, canEdit: Boolean, onA
     val grams = b.unit == "g"
     val unitLabel = if (grams) "g" else t("pcs")
     Column(Modifier.padding(top = 10.dp)) {
-        if (p.stocks.size > 1 || p.kind != "WEIGHT") Text(b.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (p.stocks.size > 1 || p.kind != "WEIGHT") Text(if (b.label == "All strains" || b.label == "All sizes") t(b.label) else b.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!b.counted) {
             Text(t("Not counted yet"), style = MaterialTheme.typography.titleMedium, color = Color(0xFF5F6B66), fontWeight = FontWeight.SemiBold)
             Text(t("Tap Count to enter how much you have now."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

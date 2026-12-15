@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
-import { GRAM_SCALE, reservedByItem } from '../inventory/stock-units';
+import { GRAM_SCALE, poolFactor, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema, wooGmt } from '../woocommerce/woo-schemas';
@@ -251,11 +251,14 @@ export class SyncQueueService {
         await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
       case 'IMPORT_CUSTOMERS':
-        await this.importCustomers();
+        await this.importCustomers(typeof p.startPage === 'number' && p.startPage > 1 ? p.startPage : 1);
         return;
-      case 'RECONCILE_PRODUCTS':
-        await this.products.reconcile();
+      case 'RECONCILE_PRODUCTS': {
+        const r = await this.products.reconcile();
+        // A big catalogue (e.g. right after connecting a website) continues on the next tick.
+        if (r.more) await this.enqueueJob('RECONCILE_PRODUCTS', {}, { dedupeKey: `reconcile-products:more:${Date.now()}`, priority: 9 });
         return;
+      }
       default:
         throw new PermanentSyncError(`Unknown job type ${type}`);
     }
@@ -265,11 +268,17 @@ export class SyncQueueService {
    * Brings every website customer account into the app (also those who never ordered), with email, phone,
    * city, registration date and loyalty points. Matches existing records by customer id, then by email.
    */
-  async importCustomers(): Promise<{ imported: number }> {
-    if (!this.woo.configured) return { imported: 0 };
+  /**
+   * Imports website accounts a few pages per run (gentle on the shared host); when more remain it queues the next
+   * pages as a follow-up job, so a large customer list is spread over several cron ticks.
+   */
+  async importCustomers(startPage = 1): Promise<{ imported: number; nextPage: number | null }> {
+    if (!this.woo.configured) return { imported: 0, nextPage: null };
     let imported = 0;
-    for (let page = 1; page <= 200; page++) {
-      const rows = await this.woo.listCustomers(page, 100);
+    const PAGES_PER_RUN = 4;
+    let nextPage: number | null = null;
+    for (let page = startPage; page < startPage + PAGES_PER_RUN && page <= 400; page++) {
+      const rows = await this.woo.listCustomers(page, 50);
       for (const c of rows) {
         const id = Number(c.id);
         const email = typeof c.email === 'string' && c.email ? c.email.trim() : null;
@@ -297,9 +306,14 @@ export class SyncQueueService {
         }
         imported++;
       }
-      if (rows.length < 100) break;
+      if (rows.length < 50) {
+        nextPage = null;
+        break;
+      }
+      nextPage = page + 1;
     }
-    return { imported };
+    if (nextPage) await this.enqueueJob('IMPORT_CUSTOMERS', { startPage: nextPage }, { dedupeKey: `import-customers:${Date.now()}:p${nextPage}`, priority: 9 });
+    return { imported, nextPage };
   }
 
   /**
@@ -327,11 +341,11 @@ export class SyncQueueService {
     const [vars, prods] = await Promise.all([this.prisma.productVariationCache.findMany({ select: { wcVariationId: true, stockStatus: true } }), this.prisma.productCache.findMany({ select: { wcProductId: true, type: true, stockStatus: true } })]);
     let queued = 0;
     for (const it of items) {
-      if (it.unit === 'GRAM' && it.wcVariationId === 0) continue; // the pool itself is not a website product
+      if (it.wcVariationId === 0 && items.some((x) => x.poolItemId === it.id)) continue; // the pool itself is not a website product
       const pooled = it.poolItemId != null && it.gramsPerUnit != null;
       const source = pooled ? items.find((x) => x.id === it.poolItemId) : it;
       if (!source || !counted.has(source.id)) continue;
-      const need = pooled ? Math.round(Number(it.gramsPerUnit) * GRAM_SCALE) : 1;
+      const need = pooled ? poolFactor(source.unit, it.gramsPerUnit!) : 1;
       const free = source.onHand - (reserved.get(source.id) ?? 0);
       const wanted = free >= need ? 'instock' : 'outofstock';
       const current = it.wcVariationId ? vars.find((v) => v.wcVariationId === it.wcVariationId)?.stockStatus : prods.find((p) => p.wcProductId === it.wcProductId && p.type === 'simple')?.stockStatus;
@@ -389,7 +403,7 @@ export class SyncQueueService {
     return { pulled, failed };
   }
 
-  /** Every 10 minutes enqueue an incremental order reconcile; products every 6 hours. */
+  /** Enqueues the periodic safety-net pulls (orders every 30 min, products every 6 h, customers daily by default). */
   /**
    * Makes sure one active WooCommerce webhook per topic points at this API. Runs at most once an
    * hour, only with WOO_MANAGE_WEBHOOKS=true. Never edits or deletes webhooks it did not create.
@@ -423,11 +437,15 @@ export class SyncQueueService {
 
   private async scheduleReconciliation(now: Date): Promise<string | null> {
     if (!this.woo.configured) return null;
-    const slot10 = Math.floor(now.getTime() / 600_000);
-    const slot6h = Math.floor(now.getTime() / 21_600_000);
-    await this.enqueueJob('RECONCILE_ORDERS', {}, { dedupeKey: `reconcile-orders:${slot10}`, priority: 8 });
-    await this.enqueueJob('RECONCILE_PRODUCTS', {}, { dedupeKey: `reconcile-products:${slot6h}`, priority: 9 });
-    await this.enqueueJob('IMPORT_CUSTOMERS', {}, { dedupeKey: `import-customers:${slot6h}`, priority: 9 });
-    return `orders:${slot10}`;
+    // Webhooks bring changes at once; these pulls only catch anything missed, so they run sparsely to keep load on
+    // the shared website host low (intervals in env: RECONCILE_ORDERS_MINUTES, RECONCILE_PRODUCTS_HOURS, IMPORT_CUSTOMERS_HOURS).
+    const e = env();
+    const slotOrders = Math.floor(now.getTime() / (e.RECONCILE_ORDERS_MINUTES * 60_000));
+    const slotProducts = Math.floor(now.getTime() / (e.RECONCILE_PRODUCTS_HOURS * 3_600_000));
+    const slotCustomers = Math.floor(now.getTime() / (e.IMPORT_CUSTOMERS_HOURS * 3_600_000));
+    await this.enqueueJob('RECONCILE_ORDERS', {}, { dedupeKey: `reconcile-orders:${e.RECONCILE_ORDERS_MINUTES}:${slotOrders}`, priority: 8 });
+    await this.enqueueJob('RECONCILE_PRODUCTS', {}, { dedupeKey: `reconcile-products:${e.RECONCILE_PRODUCTS_HOURS}:${slotProducts}`, priority: 9 });
+    await this.enqueueJob('IMPORT_CUSTOMERS', {}, { dedupeKey: `import-customers:${e.IMPORT_CUSTOMERS_HOURS}:${slotCustomers}`, priority: 9 });
+    return `orders:${slotOrders}`;
   }
 }

@@ -46,12 +46,20 @@ export interface StockTarget {
   factor: number;
 }
 
+/**
+ * Base units a linked variation takes from its pool per piece sold. Gram pools: grams × GRAM_SCALE. Piece pools
+ * (strain options such as Hybrid / Indica / Sativa sharing one count): one piece.
+ */
+export function poolFactor(poolUnit: 'UNIT' | 'GRAM', gramsPerUnit: Prisma.Decimal | number | string): number {
+  return poolUnit === 'GRAM' ? Math.round(Number(gramsPerUnit) * GRAM_SCALE) : 1;
+}
+
 /** Where a sale of (product, variation) is counted: its own row, or its product's weight pool. */
 export async function resolveTarget(tx: Tx, wcProductId: number, wcVariationId: number): Promise<StockTarget | null> {
   const item = await tx.inventoryItem.findUnique({ where: { wcProductId_wcVariationId: { wcProductId, wcVariationId } }, include: { pool: true } });
   if (!item) return null;
   if (item.pool && item.gramsPerUnit) {
-    return { itemId: item.pool.id, wcProductId: item.pool.wcProductId, wcVariationId: item.pool.wcVariationId, factor: Math.round(Number(item.gramsPerUnit) * GRAM_SCALE) };
+    return { itemId: item.pool.id, wcProductId: item.pool.wcProductId, wcVariationId: item.pool.wcVariationId, factor: poolFactor(item.pool.unit, item.gramsPerUnit) };
   }
   return { itemId: item.id, wcProductId, wcVariationId, factor: 1 };
 }
@@ -127,13 +135,14 @@ export async function reservedByItem(tx: Tx | Prisma.DefaultPrismaClient): Promi
     select: { wcProductId: true, wcVariationId: true, quantity: true },
   });
   if (!lines.length) return new Map();
-  const items = await tx.inventoryItem.findMany({ where: { OR: lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })) } });
+  const items = await tx.inventoryItem.findMany({ where: { OR: lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })) }, include: { pool: true } });
   const out = new Map<number, number>();
   for (const l of lines) {
     const it = items.find((i) => i.wcProductId === l.wcProductId && i.wcVariationId === l.wcVariationId);
     if (!it) continue;
-    const id = it.poolItemId && it.gramsPerUnit ? it.poolItemId : it.id;
-    const factor = it.poolItemId && it.gramsPerUnit ? Math.round(Number(it.gramsPerUnit) * GRAM_SCALE) : 1;
+    const pooled = it.pool && it.gramsPerUnit;
+    const id = pooled ? it.pool!.id : it.id;
+    const factor = pooled ? poolFactor(it.pool!.unit, it.gramsPerUnit!) : 1;
     out.set(id, (out.get(id) ?? 0) + l.quantity * factor);
   }
   return out;

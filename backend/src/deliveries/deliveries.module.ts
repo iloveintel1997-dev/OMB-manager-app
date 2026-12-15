@@ -1,3 +1,4 @@
+import { loadBlockList } from '../customers/blocking';
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { DeliveryStatus, Prisma } from '../generated/prisma/client';
@@ -11,7 +12,7 @@ import { canTransition } from './delivery-state';
 import { SynchronizationModule } from '../synchronization/synchronization.module';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { freezeSnapshotFromCache, deliverySettlement } from '../financials/delivery-settlement';
-import { refreshSuggestion } from './zones';
+import { refreshSuggestion, toStringArray } from './zones';
 import { ZonesController } from './zones.controller';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { syncOrderStock } from '../inventory/stock-units';
@@ -43,6 +44,8 @@ const driverCreateSchema = z.object({
   assignedArea: z.string().max(120).optional(),
   /** Delivery zones this driver covers. */
   zoneIds: z.array(z.number().int().positive()).max(50).default([]),
+  /** Website delivery cities this driver covers; each city gets its own zone (created on first use). */
+  cities: z.array(z.string().trim().min(1).max(120)).max(60).default([]),
   vehicle: z.object({ description: z.string().min(1).max(120), plate: z.string().max(20).optional() }).optional(),
 });
 const driverUpdateSchema = z.object({
@@ -55,6 +58,8 @@ const driverUpdateSchema = z.object({
   notes: z.string().max(2000).nullable().optional(),
   /** Replaces the zones this driver covers. */
   zoneIds: z.array(z.number().int().positive()).max(50).optional(),
+  /** Replaces the website cities this driver covers (together with zoneIds). */
+  cities: z.array(z.string().trim().min(1).max(120)).max(60).optional(),
 });
 const compensationSchema = z.object({ type: z.enum(['PER_DELIVERY', 'HOURLY', 'FLAT', 'BONUS', 'DEDUCTION']), amount: z.string().regex(/^\d+(\.\d{1,2})?$/), periodDate: z.iso.date(), deliveryJobId: z.number().int().positive().optional(), note: z.string().max(255).optional() });
 
@@ -67,6 +72,26 @@ async function setDriverZones(tx: Prisma.TransactionClient, driverId: number, zo
   if (ids.length && (await tx.deliveryZone.count({ where: { id: { in: ids } } })) !== ids.length) throw new BadRequestException('Unknown delivery zone');
   await tx.driverZone.deleteMany({ where: { driverId, zoneId: { notIn: ids } } });
   if (ids.length) await tx.driverZone.createMany({ data: ids.map((zoneId) => ({ driverId, zoneId, isPrimary: false })), skipDuplicates: true });
+}
+
+/** Zone ids for website cities: an existing zone named after (or listing) the city, else a new zone for it. */
+async function zonesForCities(tx: Prisma.TransactionClient, cities: string[]): Promise<number[]> {
+  if (!cities.length) return [];
+  const zones = await tx.deliveryZone.findMany();
+  const norm = (v: string) => v.trim().toLowerCase();
+  const ids: number[] = [];
+  for (const city of [...new Set(cities.map((c) => c.trim()))]) {
+    const found = zones.find((z) => norm(z.name) === norm(city)) ?? zones.find((z) => toStringArray(z.cities).length === 1 && toStringArray(z.cities).some((c) => norm(c) === norm(city)));
+    if (found) {
+      if (!found.isActive) await tx.deliveryZone.update({ where: { id: found.id }, data: { isActive: true } });
+      ids.push(found.id);
+      continue;
+    }
+    const created = await tx.deliveryZone.create({ data: { name: city.slice(0, 120), cities: [city], postcodePrefixes: [] } });
+    zones.push(created);
+    ids.push(created.id);
+  }
+  return ids;
 }
 
 /** Event note that names the drivers, e.g. "Assigned to Phung" or "Reassigned from Anna to Phung". */
@@ -90,8 +115,9 @@ export class DeliveriesService {
     const driver = await this.prisma.driver.findUnique({ where: { id: driverId } });
     if (!driver || driver.employmentStatus !== 'ACTIVE') throw new BadRequestException('Driver is not active');
     const result = await this.prisma.$transaction(async (tx) => {
-      const job = await tx.deliveryJob.findUnique({ where: { id: jobId }, include: { order: { select: { wcOrderNumber: true } } } });
+      const job = await tx.deliveryJob.findUnique({ where: { id: jobId }, include: { order: { select: { wcOrderNumber: true, customerRefId: true, customerPhone: true, customerEmail: true } } } });
       if (!job) throw new NotFoundException('Delivery not found');
+      if (!job.driverId && (await loadBlockList(tx)).match(job.order)) throw new ConflictException('This customer is blocked. Unblock them in Customers before giving the order to a driver.');
       if (job.driverId === driverId) return { job, previousDriverId: driverId, changed: false };
       const check = canTransition(job.status, 'ASSIGNED', 'STAFF');
       if (!check.ok) throw new ConflictException(check.reason);
@@ -405,11 +431,12 @@ export class DeliveriesController {
         },
         include: { profile: true, vehicles: true },
       });
-      await setDriverZones(tx, d.id, b.zoneIds);
-      await this.audit.record({ actorUserId: u.id, action: 'driver.create', entityType: 'driver', entityId: d.id, after: { name: d.name, userId: d.userId, zoneIds: b.zoneIds } }, tx);
+      const zoneIds = [...b.zoneIds, ...(await zonesForCities(tx, b.cities))];
+      await setDriverZones(tx, d.id, zoneIds);
+      await this.audit.record({ actorUserId: u.id, action: 'driver.create', entityType: 'driver', entityId: d.id, after: { name: d.name, userId: d.userId, zoneIds, cities: b.cities } }, tx);
       return d;
     });
-    if (b.zoneIds.length) await this.refreshWaitingSuggestions();
+    if (b.zoneIds.length || b.cities.length) await this.refreshWaitingSuggestions();
     return created;
   }
 
@@ -437,11 +464,12 @@ export class DeliveriesController {
         },
         include: { profile: true },
       });
-      if (b.zoneIds) await setDriverZones(tx, id, b.zoneIds);
-      await this.audit.record({ actorUserId: u.id, action: 'driver.update', entityType: 'driver', entityId: id, before, after: { ...d, zoneIds: b.zoneIds } }, tx);
+      const zoneIds = b.zoneIds || b.cities ? [...(b.zoneIds ?? []), ...(await zonesForCities(tx, b.cities ?? []))] : undefined;
+      if (zoneIds) await setDriverZones(tx, id, zoneIds);
+      await this.audit.record({ actorUserId: u.id, action: 'driver.update', entityType: 'driver', entityId: id, before, after: { ...d, zoneIds, cities: b.cities } }, tx);
       return d;
     });
-    if (b.zoneIds) await this.refreshWaitingSuggestions();
+    if (b.zoneIds || b.cities) await this.refreshWaitingSuggestions();
     return updated;
   }
 

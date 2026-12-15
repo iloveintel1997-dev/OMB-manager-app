@@ -87,7 +87,8 @@ export class WooClient {
   }
 
   async listProducts(page: number, perPage: number, modifiedAfter?: Date): Promise<WooProduct[]> {
-    const qs = new URLSearchParams({ per_page: String(perPage), page: String(page), status: 'any' });
+    // Oldest change first, so a run that stops after a few pages continues from its checkpoint next time.
+    const qs = new URLSearchParams({ per_page: String(perPage), page: String(page), status: 'any', orderby: 'modified', order: 'asc' });
     if (modifiedAfter) {
       qs.set('modified_after', modifiedAfter.toISOString());
       qs.set('dates_are_gmt', 'true');

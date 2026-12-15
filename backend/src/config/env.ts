@@ -34,6 +34,11 @@ export const envSchema = z.object({
   WOO_MANAGE_WEBHOOKS: bool.default(false),
   PUBLIC_API_URL: z.string().url().default('https://api.omybuds.com'),
 
+  /** Safety-net pulls from WooCommerce (webhooks deliver changes at once). Larger = less load on the website. */
+  RECONCILE_ORDERS_MINUTES: z.coerce.number().int().min(5).max(1440).default(30),
+  RECONCILE_PRODUCTS_HOURS: z.coerce.number().int().min(1).max(48).default(6),
+  IMPORT_CUSTOMERS_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+
   SYNC_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
   SYNC_TICK_BUDGET_MS: z.coerce.number().int().min(5000).max(100000).default(45000),
 

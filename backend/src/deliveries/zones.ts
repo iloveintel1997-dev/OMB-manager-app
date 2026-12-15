@@ -1,3 +1,4 @@
+import { loadBlockList } from '../customers/blocking';
 import { Prisma } from '../generated/prisma/client';
 import { prefixesForCity } from './city-postcodes';
 
@@ -81,12 +82,15 @@ export async function loadZones(tx: Tx): Promise<ZoneDef[]> {
  * Only a suggestion: nothing is assigned and no driver is notified until staff confirm.
  */
 export async function refreshSuggestion(tx: Tx, jobId: number) {
-  const job = await tx.deliveryJob.findUniqueOrThrow({ where: { id: jobId }, include: { order: { select: { deliveryAddress: true } } } });
+  const job = await tx.deliveryJob.findUniqueOrThrow({ where: { id: jobId }, include: { order: { select: { deliveryAddress: true, customerRefId: true, customerPhone: true, customerEmail: true } } } });
   const addr = (job.order.deliveryAddress ?? {}) as Record<string, string>;
   const match = matchZone(await loadZones(tx), { postcode: addr.postcode, city: addr.city });
   let suggested: DriverCandidate | null = null;
   let reason = 'No delivery zone matches this address';
-  if (match) {
+  const blocked = (await loadBlockList(tx)).match(job.order);
+  if (blocked) {
+    reason = 'Customer is blocked: no driver suggested';
+  } else if (match) {
     const links = await tx.driverZone.findMany({ where: { zoneId: match.zone.id, driver: { employmentStatus: 'ACTIVE' } }, include: { driver: { select: { id: true, name: true } } } });
     const busy = links.length
       ? await tx.deliveryJob.groupBy({ by: ['driverId'], where: { driverId: { in: links.map((l) => l.driverId) }, status: { in: ACTIVE } }, _count: { _all: true } })

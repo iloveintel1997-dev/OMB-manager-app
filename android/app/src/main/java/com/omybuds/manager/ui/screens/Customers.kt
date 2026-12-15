@@ -51,6 +51,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.omybuds.manager.data.api.BlockRequest
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +93,7 @@ import com.omybuds.manager.ui.theme.OmbWarn
 import com.omybuds.manager.util.Fmt
 import kotlinx.coroutines.launch
 
-private val SEGMENTS = listOf(null to "All", "returning" to "Returning", "new" to "One order", "no_orders" to "No orders yet", "inactive" to "Inactive 90+ days")
+private val SEGMENTS = listOf(null to "All", "returning" to "Returning", "new" to "One order", "no_orders" to "No orders yet", "inactive" to "Inactive 90+ days", "blocked" to "Blocked")
 
 private fun initials(name: String?) = (name ?: "?").split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "?" }
 
@@ -133,11 +137,12 @@ private fun CustomerCard(c: CustomerRow, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onClick),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(OmbGreen), contentAlignment = Alignment.Center) {
-                Text(initials(c.displayName), color = Color.White, fontWeight = FontWeight.Bold)
+            Box(Modifier.size(44.dp).clip(CircleShape).background(if (c.blockedAt != null) MaterialTheme.colorScheme.error else OmbGreen), contentAlignment = Alignment.Center) {
+                Text(if (c.blockedAt != null) "⛔" else initials(c.displayName), color = Color.White, fontWeight = FontWeight.Bold)
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(c.displayName ?: c.email ?: "—", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (c.blockedAt != null) Text(t("Blocked") + (c.blockedReason?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOfNotNull(c.phone, c.city).joinToString(" · ").ifBlank { c.email ?: "" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                     Text(tf("%s orders", c.orderCount), style = MaterialTheme.typography.labelSmall)
@@ -172,6 +177,7 @@ private fun CustomerBody(api: OmbApi, me: Me, c: CustomerProfile, web: CustomerW
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    var blocking by remember { mutableStateOf(false) }
     val phone = c.phone ?: web?.account?.billing?.phone
     val email = c.email ?: web?.account?.email
     val address = web?.account?.shipping?.address ?: web?.account?.billing?.address ?: c.addressHistory.firstOrNull()?.let { Fmt.address(it) }?.takeIf { it != "—" }
@@ -215,6 +221,27 @@ private fun CustomerBody(api: OmbApi, me: Me, c: CustomerProfile, web: CustomerW
             ContactButton(Icons.Filled.LocationOn, t("Map"), address != null) { open("geo:0,0?q=" + Uri.encode(address)) }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+
+        if (c.blockedAt != null) {
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("⛔ " + t("Blocked customer"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(tf("Since %s", Fmt.dateTime(c.blockedAt)) + (c.blockedReason?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(t("Their new orders (same account, phone or email) get no driver and you are alerted."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(top = 2.dp))
+                    if (me.can(Perm.CUSTOMERS_NOTE)) OutlinedButton(onClick = {
+                        scope.launch { message = try { api.unblockCustomer(c.id); reload(); t("Customer unblocked.") } catch (e: Exception) { e.userMessage() } }
+                    }, modifier = Modifier.padding(top = 6.dp)) { Text(t("Unblock")) }
+                }
+            }
+        } else if (me.can(Perm.CUSTOMERS_NOTE)) {
+            OutlinedButton(onClick = { blocking = true }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error), modifier = Modifier.padding(top = 10.dp).fillMaxWidth()) {
+                Text("⛔ " + t("Block customer (spam orders)"))
+            }
+        }
+        if (blocking) BlockDialog(c.displayName ?: email ?: "", onDismiss = { blocking = false }) { reason ->
+            blocking = false
+            scope.launch { message = try { api.blockCustomer(c.id, BlockRequest(reason)); reload(); t("Customer blocked. Their open orders lost the driver suggestion.") } catch (e: Exception) { e.userMessage() } }
+        }
 
         Block(t("Contact")) {
             Info(t("Phone"), phone)
@@ -291,6 +318,23 @@ private fun CustomerBody(api: OmbApi, me: Me, c: CustomerProfile, web: CustomerW
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun BlockDialog(name: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tf("Block %s?", name)) },
+        text = {
+            Column {
+                Text(t("New orders from this customer (same account, phone or email) will not be suggested to drivers and cannot be given to a driver. Admins get an alert for each one. The website is not changed. You can unblock at any time."), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(reason, { reason = it.take(255) }, label = { Text(t("Reason (e.g. fake orders)")) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(enabled = reason.isNotBlank(), onClick = { onConfirm(reason.trim()) }) { Text(t("Block"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
 }
 
 private fun pointsLabel(type: String): String = when (type) {

@@ -471,6 +471,10 @@ model CustomerReferenceRecord {
   /// Website account: registration date and loyalty points (Points and Rewards plugin), refreshed by the import.
   registeredAt   DateTime? @map("registered_at")
   points         Int?
+  /// Blocked by the owner for spam orders: their new orders get no driver suggestion and cannot be assigned.
+  blockedAt      DateTime? @map("blocked_at")
+  blockedReason  String?   @map("blocked_reason") @db.VarChar(255)
+  blockedBy      Int?      @map("blocked_by")
   firstOrderAt   DateTime? @map("first_order_at")
   lastOrderAt    DateTime? @map("last_order_at")
   orderCount     Int       @default(0) @map("order_count")

@@ -1,3 +1,5 @@
+import { loadBlockList } from '../customers/blocking';
+import { refreshAllWaiting } from '../deliveries/zones';
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Module, NotFoundException, Param, Post, Query, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
 import { idsMatching, likePattern, orderIdsMatching } from '../common/search';
@@ -42,14 +44,16 @@ export class OrdersController {
     const [items, total] = await Promise.all([
       this.prisma.orderCache.findMany({
         where,
-        select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true, total: true, currency: true, paymentMethodTitle: true, dateCreated: true, customerName: true, deliveryAddress: true, deliveryJob: { select: { id: true, status: true, driver: { select: { id: true, name: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } } } } },
+        select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true, total: true, currency: true, paymentMethodTitle: true, dateCreated: true, customerName: true, customerRefId: true, customerPhone: true, customerEmail: true, deliveryAddress: true, deliveryJob: { select: { id: true, status: true, driver: { select: { id: true, name: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } } } } },
         orderBy: { dateCreated: 'desc' },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
       }),
       this.prisma.orderCache.count({ where }),
     ]);
-    return { items, total, page: q.page, pageSize: q.pageSize };
+    const blocks = await loadBlockList(this.prisma);
+    const rows = items.map(({ customerPhone, customerEmail, ...o }) => ({ ...o, customerBlocked: !!blocks.match({ customerRefId: o.customerRefId, customerPhone, customerEmail }) }));
+    return { items: rows, total, page: q.page, pageSize: q.pageSize };
   }
 
   @Get(':id')
@@ -78,7 +82,8 @@ export class OrdersController {
         if (m) e.note = `Reassigned from ${drivers.find((d) => d.id === Number(m[1]))?.name ?? 'another driver'}`;
       }
     }
-    return { ...rest, profitSnapshot: hasPermission(u, P.FINANCIALS_VIEW) ? profitSnapshot : undefined };
+    const blocked = (await loadBlockList(this.prisma)).match(rest);
+    return { ...rest, customerBlocked: blocked ? { customerId: blocked.customerId, reason: blocked.reason } : null, profitSnapshot: hasPermission(u, P.FINANCIALS_VIEW) ? profitSnapshot : undefined };
   }
 
   @Post(':id/notes')
@@ -123,7 +128,8 @@ export class OrdersController {
   }
 }
 
-const customerListSchema = paginationSchema.extend({ q: z.string().max(100).optional(), segment: z.enum(['new', 'returning', 'inactive', 'no_orders']).optional() });
+const customerListSchema = paginationSchema.extend({ q: z.string().max(100).optional(), segment: z.enum(['new', 'returning', 'inactive', 'no_orders', 'blocked']).optional() });
+const blockSchema = z.object({ reason: z.string().trim().min(1).max(255) });
 const customerNoteSchema = z.object({ body: z.string().min(1).max(4000) });
 
 @Controller('customers')
@@ -149,9 +155,10 @@ export class CustomersController {
     if (q.segment === 'new') where.orderCount = 1;
     if (q.segment === 'returning') where.orderCount = { gt: 1 };
     if (q.segment === 'no_orders') where.orderCount = 0;
+    if (q.segment === 'blocked') where.blockedAt = { not: null };
     if (q.segment === 'inactive') where.lastOrderAt = { lt: new Date(Date.now() - 90 * 86400_000) };
     const [items, total] = await Promise.all([
-      this.prisma.customerReferenceRecord.findMany({ where, orderBy: [{ lastOrderAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, select: { id: true, wcCustomerId: true, displayName: true, email: true, phone: true, city: true, points: true, registeredAt: true, orderCount: true, totalSpent: true, firstOrderAt: true, lastOrderAt: true } }),
+      this.prisma.customerReferenceRecord.findMany({ where, orderBy: [{ lastOrderAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, select: { id: true, wcCustomerId: true, displayName: true, email: true, phone: true, city: true, points: true, registeredAt: true, orderCount: true, totalSpent: true, firstOrderAt: true, lastOrderAt: true, blockedAt: true, blockedReason: true } }),
       this.prisma.customerReferenceRecord.count({ where }),
     ]);
     return { items, total, page: q.page, pageSize: q.pageSize };
@@ -219,6 +226,34 @@ export class CustomersController {
       pointsHistory: history.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).slice(0, 50),
       reviews: reviews.map((r) => ({ id: r.id, product: r.product_name ?? null, productId: r.product_id ?? null, rating: num(r.rating), review: String(r.review ?? '').replace(/<[^>]+>/g, '').trim(), date: r.date_created ?? null, status: r.status ?? null, verified: !!r.verified })),
     };
+  }
+
+  /**
+   * Blocks a customer who spams orders. Their open and future orders get no driver suggestion and cannot be given to
+   * a driver until unblocked; admins are alerted on each new order. Orders on the website are not touched.
+   */
+  @Post(':id/block')
+  @HttpCode(200)
+  @RequirePermissions(P.CUSTOMERS_NOTE)
+  async block(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(blockSchema)) b: z.infer<typeof blockSchema>) {
+    const c = await this.prisma.customerReferenceRecord.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException();
+    const updated = await this.prisma.customerReferenceRecord.update({ where: { id }, data: { blockedAt: new Date(), blockedReason: b.reason, blockedBy: u.id } });
+    await this.audit.record({ actorUserId: u.id, action: 'customer.block', entityType: 'customer', entityId: id, after: { reason: b.reason } });
+    await refreshAllWaiting(this.prisma);
+    return { id, blockedAt: updated.blockedAt, blockedReason: updated.blockedReason };
+  }
+
+  @Post(':id/unblock')
+  @HttpCode(200)
+  @RequirePermissions(P.CUSTOMERS_NOTE)
+  async unblock(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
+    const c = await this.prisma.customerReferenceRecord.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException();
+    await this.prisma.customerReferenceRecord.update({ where: { id }, data: { blockedAt: null, blockedReason: null, blockedBy: null } });
+    await this.audit.record({ actorUserId: u.id, action: 'customer.unblock', entityType: 'customer', entityId: id, before: { reason: c.blockedReason } });
+    await refreshAllWaiting(this.prisma);
+    return { id, blockedAt: null, blockedReason: null };
   }
 
   @Post(':id/notes')

@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +70,7 @@ val STAFF_TABS = listOf(
     Tab("dashboard", "Dashboard", Icons.Filled.Dashboard, Perm.DASHBOARD_VIEW),
     Tab("orders", "Orders", Icons.Filled.ReceiptLong, Perm.ORDERS_READ),
     Tab("deliveries", "Drivers", Icons.Filled.LocalShipping, Perm.DRIVERS_READ),
+    Tab("customers", "Customers", Icons.Filled.People, Perm.CUSTOMERS_READ),
     Tab("inventory", "Inventory", Icons.Filled.Inventory2, Perm.INVENTORY_READ),
     Tab("more", "More", Icons.Filled.Menu, null),
 )
@@ -124,7 +126,7 @@ private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable 
                         selected = route == t.route,
                         onClick = { nav.navigate(t.route) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true } },
                         icon = { Icon(t.icon, contentDescription = tr(t.label)) },
-                        label = { Text(tr(t.label)) },
+                        label = { Text(tr(t.label), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.labelSmall) },
                     )
                 }
             }

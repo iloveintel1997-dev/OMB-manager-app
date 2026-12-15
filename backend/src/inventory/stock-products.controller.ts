@@ -88,7 +88,9 @@ export class StockProductsController {
 
     const rows = products.map((p) => {
       const mine = items.filter((i) => i.wcProductId === p.wcProductId);
-      const pool = mine.find((i) => i.wcVariationId === 0 && i.unit === 'GRAM');
+      // A product pool: gram pool for weight sizes, piece pool for strain options (Hybrid / Indica / Sativa).
+      const pool = p.type === 'variable' ? mine.find((i) => i.wcVariationId === 0 && mine.some((x) => x.poolItemId === i.id)) : undefined;
+      const gramPool = pool?.unit === 'GRAM';
       const option = (attrs: unknown) => (Array.isArray(attrs) ? (attrs as { option?: string }[]).map((a) => a.option ?? '').join(' / ') : '');
       const variations = p.variations
         .slice()
@@ -97,18 +99,19 @@ export class StockProductsController {
           const it = mine.find((i) => i.wcVariationId === v.wcVariationId);
           const grams = it?.gramsPerUnit ? Number(it.gramsPerUnit) : null;
           const free = pool ? pool.onHand - (reserved.get(pool.id) ?? 0) : null;
+          const per = pool && grams ? (gramPool ? grams * GRAM_SCALE : 1) : null;
           return {
             wcVariationId: v.wcVariationId,
             itemId: it?.id ?? null,
             option: option(v.attributes),
             price: v.price?.toString() ?? null,
-            grams,
+            grams: gramPool ? grams : null,
             websiteStatus: v.stockStatus,
-            piecesLeft: pool && grams && counted.has(pool.id) && free != null ? Math.max(0, Math.floor(free / (grams * GRAM_SCALE))) : null,
+            piecesLeft: pool && per && counted.has(pool.id) && free != null ? Math.max(0, Math.floor(free / per)) : null,
           };
         });
       const stocks = pool
-        ? [block(pool, 'All sizes')]
+        ? [block(pool, gramPool ? 'All sizes' : 'All strains')]
         : p.type === 'simple'
           ? mine.filter((i) => i.wcVariationId === 0).map((i) => block(i, p.name))
           : p.variations.map((v) => mine.find((i) => i.wcVariationId === v.wcVariationId)).filter((i): i is Item => !!i).map((i) => block(i, option(p.variations.find((v) => v.wcVariationId === i.wcVariationId)?.attributes)));
@@ -117,7 +120,7 @@ export class StockProductsController {
         name: p.name,
         imageUrl: p.imageUrl,
         price: p.price?.toString() ?? null,
-        kind: pool ? 'WEIGHT' : 'PIECES',
+        kind: gramPool ? 'WEIGHT' : 'PIECES',
         websiteStatus: p.stockStatus,
         stocks,
         variations,

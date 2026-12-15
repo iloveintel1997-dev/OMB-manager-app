@@ -1,3 +1,4 @@
+import { loadBlockList } from '../customers/blocking';
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
@@ -113,9 +114,17 @@ export class OrderSyncService {
       { timeout: 20000 },
     );
 
-    if (outcome.result === 'created') {
+    // Only recent orders alert staff: an import of older orders (e.g. when connecting a website) stays quiet.
+    const fresh = Date.now() - n.dateCreated.getTime() < 6 * 3_600_000;
+    if (outcome.result === 'created' && fresh) {
       // Lock-screen safe: order number, zone and driver first name only (no customer data or amounts).
       const job = await this.prisma.deliveryJob.findUnique({ where: { orderId: outcome.orderId }, include: { zone: { select: { name: true } }, suggestedDriver: { select: { name: true } } } });
+      const ref = await this.prisma.orderCache.findUnique({ where: { id: outcome.orderId }, select: { customerRefId: true, customerPhone: true, customerEmail: true } });
+      const blocked = ref ? (await loadBlockList(this.prisma)).match(ref) : null;
+      if (blocked) {
+        await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `Order #${n.number} is from a BLOCKED customer. Check it before delivery.`, `order.new:${n.wcOrderId}`);
+        return outcome.result;
+      }
       const hint = !job ? '' : job.suggestedDriver ? ` · ${job.zone?.name} · suggested: ${job.suggestedDriver.name.split(' ')[0]}` : job.zone ? ` · ${job.zone.name} · no driver in zone` : ' · zone unknown';
       await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `New order #${n.number}${hint}`, `order.new:${n.wcOrderId}`);
     } else if (outcome.result === 'updated' && outcome.statusChanged && n.status === 'cancelled') {

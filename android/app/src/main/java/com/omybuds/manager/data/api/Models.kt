@@ -49,6 +49,8 @@ data class OrderSummary(
     val customerName: String? = null,
     val deliveryAddress: kotlinx.serialization.json.JsonElement? = null,
     val deliveryJob: DeliveryRef? = null,
+    /** The customer (or their phone/email) is blocked for spam orders. */
+    val customerBlocked: Boolean = false,
 )
 
 @Serializable
@@ -115,6 +117,7 @@ data class OrderDetail(
     val deliveryJob: DeliveryJobDetail? = null,
     val paymentRecon: PaymentRecon? = null,
     val profitSnapshot: ProfitSnapshot? = null,
+    val customerBlocked: CustomerBlockFlag? = null,
 )
 
 @Serializable data class NoteRequest(val body: String, val pushToWoo: Boolean = false)
@@ -286,8 +289,12 @@ data class Zone(
 @Serializable data class ZoneMatch(val zoneId: Int? = null, val zone: String? = null, val reason: String)
 
 @Serializable data class CreateUserRequest(val email: String, val displayName: String, val phone: String? = null, val temporaryPassword: String, val roles: List<String>)
-@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null)
-@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null)
+@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null, val cities: List<String> = emptyList())
+@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null)
+@Serializable data class WebsiteCityDriver(val id: Int, val name: String)
+@Serializable data class WebsiteCity(val city: String, val zoneId: Int? = null, val drivers: List<WebsiteCityDriver> = emptyList())
+@Serializable data class WebsiteRegion(val region: String, val cities: List<WebsiteCity>)
+@Serializable data class WebsiteCities(val regions: List<WebsiteRegion>)
 @Serializable data class IdOnly(val id: Int)
 @Serializable data class ResyncRequest(val days: Int = 7)
 @Serializable data class ResyncError(val error: String, val createdAt: String? = null)
@@ -431,7 +438,12 @@ data class StockBlock(
     val totalSpent: String = "0",
     val firstOrderAt: String? = null,
     val lastOrderAt: String? = null,
+    val blockedAt: String? = null,
+    val blockedReason: String? = null,
 )
+@Serializable data class BlockRequest(val reason: String)
+@Serializable data class BlockResult(val id: Int, val blockedAt: String? = null, val blockedReason: String? = null)
+@Serializable data class CustomerBlockFlag(val customerId: Int, val reason: String? = null)
 @Serializable data class CustomerOrder(val id: Int, val wcOrderNumber: String, val status: String, val total: String, val dateCreated: String)
 @Serializable data class CustomerNoteItem(val id: Int, val body: String, val createdAt: String)
 @Serializable data class CustomerProfile(
@@ -447,6 +459,8 @@ data class StockBlock(
     val totalSpent: String = "0",
     val firstOrderAt: String? = null,
     val lastOrderAt: String? = null,
+    val blockedAt: String? = null,
+    val blockedReason: String? = null,
     val averageOrderValue: String = "0.00",
     val ordersPer30Days: String? = null,
     val isReturning: Boolean = false,

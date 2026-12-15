@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            11, "0.3.4",
+            en = listOf(
+                "Customers is now a main tab at the bottom.",
+                "Block a customer who spams orders: their new orders (same account, phone or email) get no driver, cannot be given to a driver, and you are alerted. Unblock any time.",
+                "Inventory: Hybrid / Indica / Sativa are no longer separate items. Pre-rolls, vapes and gummies are counted once per product; any strain sold takes from that count.",
+                "Add or edit a driver by picking the cities from the website's delivery list (several allowed). Orders in those cities suggest that driver.",
+            ),
+            vi = listOf(
+                "Khách hàng giờ là tab chính ở thanh dưới.",
+                "Chặn khách spam đơn: đơn mới của họ (cùng tài khoản, số điện thoại hoặc email) không được gợi ý tài xế, không giao được cho tài xế, và bạn nhận cảnh báo. Có thể bỏ chặn bất cứ lúc nào.",
+                "Kho: Hybrid / Indica / Sativa không còn là mục riêng. Pre-roll, vape, gummies được đếm 1 lần cho mỗi sản phẩm; bán loại nào cũng trừ vào số đó.",
+                "Thêm hoặc sửa tài xế bằng cách chọn các thành phố trong danh sách giao hàng của website (chọn được nhiều). Đơn ở những thành phố đó sẽ gợi ý tài xế này.",
+            ),
+        ),
+        ReleaseNotes(
             10, "0.3.3",
             en = listOf(
                 "Customers: every website customer (also those who never ordered) with phone, city, points and spend. Profile with call / SMS / WhatsApp / email / map, loyalty points and history, reviews, all orders and private notes.",

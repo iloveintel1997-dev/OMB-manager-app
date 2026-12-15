@@ -5,6 +5,14 @@ import com.omybuds.manager.ui.i18n.tf
 
 import com.omybuds.manager.ui.components.PasswordField
 import androidx.compose.foundation.layout.Arrangement
+import com.omybuds.manager.data.api.WebsiteRegion
+import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -107,7 +115,7 @@ fun DriverAdminList(api: OmbApi, canManage: Boolean) {
                 val userId = if (form.withLogin) {
                     api.createUser(CreateUserRequest(form.email.trim(), form.name.trim(), form.phone.ifBlank { null }, form.tempPassword, listOf("DRIVER"))).id
                 } else null
-                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds, form.whatsapp.ifBlank { null }))
+                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds, form.whatsapp.ifBlank { null }, form.cities))
                 drivers.reload(); zones.reload()
                 if (form.withLogin) "Driver added. Give them the temporary password in person; they must change it at first sign-in."
                 else "Driver added. Orders in their zones will suggest them."
@@ -131,6 +139,8 @@ data class NewDriverForm(
     val withLogin: Boolean,
     val email: String,
     val tempPassword: String,
+    /** Website delivery cities picked for this driver (each is its own zone on the server). */
+    val cities: List<String> = emptyList(),
 )
 
 /** Zone checkboxes shared by the add-driver and change-zones dialogs. */
@@ -148,18 +158,57 @@ internal fun ZoneChecklist(zones: List<Zone>, selected: MutableMap<Int, Boolean>
     }
 }
 
+/** Cities from the website's Delivery page, loaded once per dialog. */
+@Composable
+internal fun rememberWebsiteCities(api: OmbApi): List<WebsiteRegion>? {
+    val loader = rememberLoader(Unit) { api.websiteCities().regions }
+    return (loader.state as? com.omybuds.manager.ui.components.Load.Ok)?.value
+}
+
+/**
+ * Pick the website delivery cities a driver covers (several allowed). Orders with an address in a picked city
+ * suggest this driver. Shows who already covers each city.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CityPicker(regions: List<WebsiteRegion>?, selected: MutableMap<String, Boolean>, self: Int? = null) {
+    if (regions == null) { Text(t("Loading cities…"), style = MaterialTheme.typography.bodySmall); return }
+    regions.forEach { r ->
+        Text(t(r.region), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            r.cities.forEach { c ->
+                val on = selected[c.city] == true
+                val others = c.drivers.filter { it.id != self }.map { it.name.substringBefore(' ') }
+                FilterChip(
+                    selected = on,
+                    onClick = { selected[c.city] = !on },
+                    label = { Text(if (others.isEmpty()) c.city else "${c.city} · ${others.joinToString()}") },
+                    leadingIcon = if (on) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null,
+                )
+            }
+        }
+    }
+    val n = selected.count { it.value }
+    Text(if (n == 0) t("No city picked yet") else tf("%s cities picked", n), style = MaterialTheme.typography.bodySmall, color = if (n == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** Zones that are not one of the website cities (custom areas made on the Zones tab). */
+internal fun customZones(zones: List<Zone>, regions: List<WebsiteRegion>?): List<Zone> {
+    val cityZoneIds = regions.orEmpty().flatMap { r -> r.cities.mapNotNull { it.zoneId } }.toSet()
+    return zones.filter { it.id !in cityZoneIds }
+}
+
 @Composable
 internal fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Unit, onSave: (NewDriverForm) -> Unit) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var whatsapp by remember { mutableStateOf("") }
     val selected = remember { mutableStateMapOf<Int, Boolean>() }
-    var newZoneName by remember { mutableStateOf("") }
-    var newZoneArea by remember { mutableStateOf("") }
+    val regions = rememberWebsiteCities(api)
+    val cities = remember { mutableStateMapOf<String, Boolean>() }
     var withLogin by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var temp by remember { mutableStateOf("") }
-    val newZoneOk = newZoneName.isBlank() || splitList(newZoneArea).isNotEmpty()
     val loginOk = !withLogin || (email.contains('@') && temp.length >= 12)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -169,12 +218,14 @@ internal fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Un
                 OutlinedTextField(name, { name = it }, label = { Text(t("Name")) }, singleLine = true)
                 OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
                 OutlinedTextField(whatsapp, { whatsapp = it }, label = { Text(t("WhatsApp (if different from phone)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                Text(t("Delivery zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-                Text(t("Orders with an address in these zones will suggest this driver."), style = MaterialTheme.typography.bodySmall)
-                ZoneChecklist(zones, selected)
-                Text(t("Or add a new zone"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-                OutlinedTextField(newZoneName, { newZoneName = it }, label = { Text(t("Zone name (e.g. Downtown)")) }, singleLine = true)
-                OutlinedTextField(newZoneArea, { newZoneArea = it }, label = { Text(t("Postal codes or cities, comma separated")) }, supportingText = { Text(t("e.g. M5V, M5H or Mississauga")) })
+                Text(t("Delivery cities"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                Text(t("Pick every city this driver covers. New orders in these cities will suggest this driver."), style = MaterialTheme.typography.bodySmall)
+                CityPicker(regions, cities)
+                val extra = customZones(zones, regions)
+                if (extra.isNotEmpty()) {
+                    Text(t("Other zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                    ZoneChecklist(extra, selected)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     Switch(withLogin, { withLogin = it })
                     Text(t("  Driver signs in to the app (optional)"))
@@ -186,12 +237,8 @@ internal fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Un
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && newZoneOk && loginOk, onClick = {
-                val area = splitList(newZoneArea)
-                // Entries that look like postal codes (start with a letter and a digit) are prefixes; the rest are cities.
-                val (codes, cities) = area.partition { Regex("^[A-Za-z]\\d").containsMatchIn(it) }
-                val newZone = if (newZoneName.isBlank()) null else ZoneRequest(newZoneName.trim(), codes, cities)
-                onSave(NewDriverForm(name, phone, whatsapp, selected.filterValues { it }.keys.toList(), newZone, withLogin, email, temp))
+            TextButton(enabled = name.isNotBlank() && loginOk, onClick = {
+                onSave(NewDriverForm(name, phone, whatsapp, selected.filterValues { it }.keys.toList(), null, withLogin, email, temp, cities = cities.filterValues { it }.keys.toList()))
             }) { Text(t("Save")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
