@@ -145,7 +145,12 @@ data class Driver(
     val activeDeliveries: Int = 0,
     val delivered: Int = 0,
     val failed: Int = 0,
+    val whatsapp: String? = null,
+    val deliveredLast24h: Int = 0,
+    val current: List<DriverJob> = emptyList(),
 )
+
+@Serializable data class DriverJob(val jobId: Int, val orderId: Int, val orderNumber: String, val status: String, val customerName: String? = null, val zone: String? = null, val address: String? = null)
 
 @Serializable data class DriverZoneRef(val id: Int, val name: String, val isPrimary: Boolean = false)
 
@@ -270,8 +275,8 @@ data class Zone(
 @Serializable data class ZoneMatch(val zoneId: Int? = null, val zone: String? = null, val reason: String)
 
 @Serializable data class CreateUserRequest(val email: String, val displayName: String, val phone: String? = null, val temporaryPassword: String, val roles: List<String>)
-@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList())
-@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null)
+@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null)
+@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null)
 @Serializable data class IdOnly(val id: Int)
 @Serializable data class ResyncRequest(val days: Int = 7)
 @Serializable data class ResyncError(val error: String, val createdAt: String? = null)
@@ -327,6 +332,7 @@ data class AppRelease(
     val sha256: String = "",
     val size: Long = 0,
     val notes: String = "",
+    val notesVi: String = "",
 )
 
 @Serializable data class PushTestResult(val configured: Boolean = false, val devices: Int = 0, val sent: Int = 0, val errors: List<String> = emptyList())
@@ -367,3 +373,35 @@ data class StockBlock(
 @Serializable data class StockSettingsRequest(val autoWebsiteStock: Boolean)
 @Serializable data class StockSettingsResult(val autoWebsiteStock: Boolean, val writeEnabled: Boolean, val queued: Int = 0)
 @Serializable data class QueuedResult(val queued: Int = 0)
+
+// Orders taken by text message / WhatsApp / phone (not on the website). Stock is deducted when saved.
+@Serializable data class ManualSaleLineRequest(val wcProductId: Int, val wcVariationId: Int = 0, val quantity: Int = 1, val grams: Double? = null, val lineTotal: String? = null)
+@Serializable data class ManualSaleRequest(
+    val channel: String? = null,
+    val customerName: String? = null,
+    val customerPhone: String? = null,
+    val address: String? = null,
+    val note: String? = null,
+    val lines: List<ManualSaleLineRequest>,
+    val total: String? = null,
+)
+@Serializable data class ManualSaleLine(val name: String, val quantity: Int = 1, val grams: String? = null, val lineTotal: String, val stockUsed: String = "")
+@Serializable data class ManualSale(
+    val id: Int,
+    val number: String,
+    val status: String,
+    val channel: String? = null,
+    val customerName: String? = null,
+    val customerPhone: String? = null,
+    val address: String? = null,
+    val note: String? = null,
+    val createdAt: String,
+    val voidReason: String? = null,
+    val total: String,
+    val cost: String? = null,
+    val profit: String? = null,
+    val lines: List<ManualSaleLine> = emptyList(),
+)
+@Serializable data class ManualSaleSummary(val count: Int = 0, val total: String? = null, val profit: String? = null)
+@Serializable data class ManualSaleList(val summary: ManualSaleSummary = ManualSaleSummary(), val items: List<ManualSale> = emptyList())
+@Serializable data class VoidRequest(val reason: String)

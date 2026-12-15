@@ -55,13 +55,13 @@ fun DeliveriesScreen(api: OmbApi, me: Me, onOpenOrder: (Int) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
-            Tab(tab == 0, { tab = 0 }, text = { Text(t("Deliveries")) })
-            Tab(tab == 1, { tab = 1 }, text = { Text(t("Drivers")) })
+            Tab(tab == 0, { tab = 0 }, text = { Text(t("Drivers")) })
+            Tab(tab == 1, { tab = 1 }, text = { Text(t("Deliveries")) })
             Tab(tab == 2, { tab = 2 }, text = { Text(t("Zones")) })
         }
         when (tab) {
-            0 -> DeliveryBoard(api, me)
-            1 -> DriverAdminList(api, canManage = me.can(Perm.DRIVERS_MANAGE) && me.can(Perm.USERS_MANAGE))
+            0 -> DriverDispatchList(api, canManage = me.can(Perm.DRIVERS_MANAGE), canAssign = me.can(Perm.DELIVERIES_ASSIGN), onOpenOrder = onOpenOrder)
+            1 -> DeliveryBoard(api, me)
             else -> ZonesScreen(api, canManage = me.can(Perm.DRIVERS_MANAGE))
         }
     }

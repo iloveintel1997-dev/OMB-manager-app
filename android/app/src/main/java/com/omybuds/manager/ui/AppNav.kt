@@ -89,6 +89,7 @@ fun OmbRoot(deps: AppDeps) {
         is SessionState.SignedIn -> {
             if (s.me.isDriverOnly) DriverApp(deps, s.me) else StaffApp(deps, s.me)
             com.omybuds.manager.ui.screens.AppUpdatePrompt(deps.api)
+            com.omybuds.manager.ui.screens.WhatsNewPrompt()
         }
     }
 }
@@ -111,7 +112,7 @@ private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable 
             TopAppBar(
                 title = { Text(titleFor(route?.substringBefore("/{")?.let { if (route.contains("{")) "$it/" else it })) },
                 navigationIcon = { if (!isTop && nav.previousBackStackEntry != null) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = { actions() },
+                actions = { com.omybuds.manager.ui.screens.GuideButton(route); actions() },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0F3D2E), titleContentColor = Color.White, navigationIconContentColor = Color.White, actionIconContentColor = Color.White),
             )
         },
@@ -140,7 +141,7 @@ private fun StaffApp(c: AppDeps, me: Me) {
             composable("orders") { OrdersScreen(c.api) { nav.navigate("order/$it") } }
             composable("order/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { OrderDetailScreen(c.api, me, it.arguments!!.getInt("id")) }
             composable("deliveries") { DeliveriesScreen(c.api, me) { nav.navigate("order/$it") } }
-            composable("inventory") { InventoryScreen(c.api, me) }
+            composable("inventory") { InventoryScreen(c.api, me) { nav.navigate("manual") } }
             composable("more") { MoreScreen(me, c.api) { r -> nav.navigate(r) } }
             composable("customers") {
                 JsonListScreen("customers", listOf("displayName" to "Name", "orderCount" to "Orders", "totalSpent" to "Total spent", "lastOrderAt" to "Last order"), searchable = true) { q -> c.api.customers(q).items }
@@ -157,6 +158,8 @@ private fun StaffApp(c: AppDeps, me: Me) {
                 JsonListScreen("users", listOf("displayName" to "", "email" to "Email", "status" to "Status", "lastLoginAt" to "Last login")) { c.api.users().items }
             }
             composable("sync") { SyncStatusScreen(c.api) }
+            composable("manual") { com.omybuds.manager.ui.screens.ManualSalesScreen(c.api, me) }
+            composable("guide") { com.omybuds.manager.ui.screens.UserGuideScreen() }
             composable("account") { AccountScreen(c.session, me, c.api) }
         }
     }
@@ -175,6 +178,7 @@ private fun DriverApp(c: AppDeps, me: Me) {
                 DriverDeliveryScreen(c.deliveries, it.arguments!!.getInt("id")) { scope.launch { nav.popBackStack() } }
             }
             composable("account") { AccountScreen(c.session, me, c.api) }
+            composable("guide") { com.omybuds.manager.ui.screens.UserGuideScreen(isDriver = true) }
         }
     }
 }

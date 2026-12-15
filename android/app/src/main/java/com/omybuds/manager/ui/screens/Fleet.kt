@@ -107,7 +107,7 @@ fun DriverAdminList(api: OmbApi, canManage: Boolean) {
                 val userId = if (form.withLogin) {
                     api.createUser(CreateUserRequest(form.email.trim(), form.name.trim(), form.phone.ifBlank { null }, form.tempPassword, listOf("DRIVER"))).id
                 } else null
-                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds))
+                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds, form.whatsapp.ifBlank { null }))
                 drivers.reload(); zones.reload()
                 if (form.withLogin) "Driver added. Give them the temporary password in person; they must change it at first sign-in."
                 else "Driver added. Orders in their zones will suggest them."
@@ -125,6 +125,7 @@ fun DriverAdminList(api: OmbApi, canManage: Boolean) {
 data class NewDriverForm(
     val name: String,
     val phone: String,
+    val whatsapp: String = "",
     val zoneIds: List<Int>,
     val newZone: ZoneRequest?,
     val withLogin: Boolean,
@@ -134,7 +135,7 @@ data class NewDriverForm(
 
 /** Zone checkboxes shared by the add-driver and change-zones dialogs. */
 @Composable
-private fun ZoneChecklist(zones: List<Zone>, selected: MutableMap<Int, Boolean>) {
+internal fun ZoneChecklist(zones: List<Zone>, selected: MutableMap<Int, Boolean>) {
     if (zones.isEmpty()) Text(t("No delivery zones yet. Create one below (or on the Zones tab)."), style = MaterialTheme.typography.bodySmall)
     zones.filter { it.isActive || selected[it.id] == true }.forEach { z ->
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -148,9 +149,10 @@ private fun ZoneChecklist(zones: List<Zone>, selected: MutableMap<Int, Boolean>)
 }
 
 @Composable
-private fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Unit, onSave: (NewDriverForm) -> Unit) {
+internal fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Unit, onSave: (NewDriverForm) -> Unit) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var whatsapp by remember { mutableStateOf("") }
     val selected = remember { mutableStateMapOf<Int, Boolean>() }
     var newZoneName by remember { mutableStateOf("") }
     var newZoneArea by remember { mutableStateOf("") }
@@ -166,6 +168,7 @@ private fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Uni
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it }, label = { Text(t("Name")) }, singleLine = true)
                 OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                OutlinedTextField(whatsapp, { whatsapp = it }, label = { Text(t("WhatsApp (if different from phone)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
                 Text(t("Delivery zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
                 Text(t("Orders with an address in these zones will suggest this driver."), style = MaterialTheme.typography.bodySmall)
                 ZoneChecklist(zones, selected)
@@ -188,7 +191,7 @@ private fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Uni
                 // Entries that look like postal codes (start with a letter and a digit) are prefixes; the rest are cities.
                 val (codes, cities) = area.partition { Regex("^[A-Za-z]\\d").containsMatchIn(it) }
                 val newZone = if (newZoneName.isBlank()) null else ZoneRequest(newZoneName.trim(), codes, cities)
-                onSave(NewDriverForm(name, phone, selected.filterValues { it }.keys.toList(), newZone, withLogin, email, temp))
+                onSave(NewDriverForm(name, phone, whatsapp, selected.filterValues { it }.keys.toList(), newZone, withLogin, email, temp))
             }) { Text(t("Save")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },

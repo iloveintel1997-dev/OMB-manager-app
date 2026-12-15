@@ -1,0 +1,382 @@
+package com.omybuds.manager.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AssignmentInd
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.omybuds.manager.data.api.AssignRequest
+import com.omybuds.manager.data.api.CreateDriverRequest
+import com.omybuds.manager.data.api.CreateUserRequest
+import com.omybuds.manager.data.api.Driver
+import com.omybuds.manager.data.api.DriverJob
+import com.omybuds.manager.data.api.OmbApi
+import com.omybuds.manager.data.api.StaffDelivery
+import com.omybuds.manager.data.api.UpdateDriverRequest
+import com.omybuds.manager.data.api.Zone
+import com.omybuds.manager.data.api.userMessage
+import com.omybuds.manager.ui.components.EmptyBox
+import com.omybuds.manager.ui.components.Load
+import com.omybuds.manager.ui.components.LoadView
+import com.omybuds.manager.ui.components.rememberLoader
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+import com.omybuds.manager.ui.theme.OmbAccent
+import com.omybuds.manager.ui.theme.OmbError
+import com.omybuds.manager.ui.theme.OmbGreen
+import com.omybuds.manager.ui.theme.OmbWarn
+import com.omybuds.manager.util.Fmt
+import kotlinx.coroutines.launch
+
+private val WhatsAppGreen = Color(0xFF25D366)
+
+/** Digits for wa.me: 10-digit Canadian/US numbers get country code 1. */
+fun whatsappDigits(raw: String?): String? {
+    val d = raw?.filter { it.isDigit() }?.takeIf { it.length >= 7 } ?: return null
+    return if (d.length == 10) "1$d" else d
+}
+
+fun openWhatsApp(context: Context, number: String?, text: String? = null): Boolean {
+    val d = whatsappDigits(number) ?: return false
+    val url = "https://wa.me/$d" + (text?.let { "?text=" + Uri.encode(it) } ?: "")
+    return runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+}
+
+private fun dial(context: Context, phone: String) =
+    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+
+private fun sms(context: Context, phone: String, text: String? = null) =
+    runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(phone))).apply { text?.let { putExtra("sms_body", it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+
+/** Short delivery brief a driver can act on: order number, address, zone. No prices or customer history. */
+private fun jobBrief(orderNumber: String, address: String?, zone: String?): String =
+    listOfNotNull("Omybuds delivery #$orderNumber", address, zone?.let { "Zone: $it" }).joinToString("\n")
+
+/**
+ * Dispatch board for the owner: every driver with contact buttons (WhatsApp, call, SMS), what they carry now,
+ * their zones and numbers, and one tap to give them a waiting order.
+ */
+@Composable
+fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOpenOrder: (Int) -> Unit) {
+    val drivers = rememberLoader(Unit) { api.drivers().items }
+    val zones = rememberLoader(Unit) { runCatching { api.zones().items }.getOrDefault(emptyList()) }
+    val waiting = rememberLoader(drivers.version) { runCatching { api.deliveries("READY", pageSize = 100).items }.getOrDefault(emptyList()) }
+    var filter by rememberSaveable { mutableStateOf("active") }
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Driver?>(null) }
+    var assigningTo by remember { mutableStateOf<Driver?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val zoneList = (zones.state as? Load.Ok)?.value.orEmpty()
+    val waitingList = (waiting.state as? Load.Ok)?.value.orEmpty()
+
+    Box(Modifier.fillMaxSize()) {
+        LoadView(drivers) { list ->
+            val shown = list.filter {
+                when (filter) {
+                    "active" -> it.employmentStatus == "ACTIVE"
+                    "busy" -> it.employmentStatus == "ACTIVE" && it.activeDeliveries > 0
+                    "free" -> it.employmentStatus == "ACTIVE" && it.activeDeliveries == 0
+                    else -> true
+                }
+            }.sortedWith(compareBy({ it.employmentStatus != "ACTIVE" }, { it.activeDeliveries }, { it.name }))
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val active = list.count { it.employmentStatus == "ACTIVE" }
+                        MiniStat(t("Active drivers"), active.toString(), OmbGreen, Modifier.weight(1f))
+                        MiniStat(t("Delivering now"), list.sumOf { it.activeDeliveries }.toString(), Color(0xFF2F6FA5), Modifier.weight(1f))
+                        MiniStat(t("Waiting orders"), waitingList.size.toString(), if (waitingList.isEmpty()) OmbGreen else OmbWarn, Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("active" to "Active", "free" to "Free", "busy" to "Delivering", "all" to "All").forEach { (v, l) ->
+                            FilterChip(selected = filter == v, onClick = { filter = v }, label = { Text(t(l)) })
+                        }
+                    }
+                }
+                message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
+                if (shown.isEmpty()) item { EmptyBox(t("No drivers yet")) }
+                items(shown, key = { it.id }) { d ->
+                    DriverCard(
+                        d, canManage, canAssign, waitingFor = waitingList.count { w -> w.zone != null && d.zones.any { it.id == w.zone.id } },
+                        onWhatsApp = { if (!openWhatsApp(context, d.whatsapp ?: d.phone, tf("Hi %s, ", d.name))) message = t("Add a phone or WhatsApp number for this driver first.") },
+                        onCall = { d.phone?.let { dial(context, it) } },
+                        onSms = { d.phone?.let { sms(context, it) } },
+                        onAssign = { assigningTo = d },
+                        onEdit = { editing = d },
+                        onOpenOrder = onOpenOrder,
+                        onSendJob = { j -> if (!openWhatsApp(context, d.whatsapp ?: d.phone, jobBrief(j.orderNumber, j.address, j.zone))) message = t("Add a phone or WhatsApp number for this driver first.") },
+                    )
+                }
+                item { Spacer(Modifier.height(88.dp)) }
+            }
+        }
+        if (canManage) ExtendedFloatingActionButton(
+            onClick = { adding = true }, icon = { Icon(Icons.Default.Add, null) }, text = { Text(t("Add driver")) },
+            containerColor = OmbGreen, contentColor = Color.White,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        )
+    }
+
+    if (adding) AddDriverDialog(api, zoneList, onDismiss = { adding = false }) { form ->
+        adding = false
+        scope.launch {
+            message = try {
+                val zoneIds = form.zoneIds.toMutableList()
+                form.newZone?.let { zoneIds += api.createZone(it).id }
+                val userId = if (form.withLogin) api.createUser(CreateUserRequest(form.email.trim(), form.name.trim(), form.phone.ifBlank { null }, form.tempPassword, listOf("DRIVER"))).id else null
+                api.createDriver(CreateDriverRequest(form.name.trim(), form.phone.ifBlank { null }, form.email.trim().ifBlank { null }, userId, zoneIds, form.whatsapp.ifBlank { null }))
+                drivers.reload(); zones.reload()
+                if (form.withLogin) t("Driver added. Give them the temporary password in person; they must change it at first sign-in.") else t("Driver added. Orders in their zones will suggest them.")
+            } catch (e: Exception) { e.userMessage() }
+        }
+    }
+    editing?.let { d ->
+        EditDriverDialog(d, zoneList, onDismiss = { editing = null }) { req ->
+            editing = null
+            scope.launch { message = try { api.updateDriver(d.id, req); drivers.reload(); zones.reload(); tf("%s saved.", req.name ?: d.name) } catch (e: Exception) { e.userMessage() } }
+        }
+    }
+    assigningTo?.let { d ->
+        QuickAssignDialog(d, waitingList, onDismiss = { assigningTo = null }) { job, notify ->
+            assigningTo = null
+            scope.launch {
+                message = try {
+                    api.assign(job.id, AssignRequest(d.id)); drivers.reload()
+                    if (notify) openWhatsApp(context, d.whatsapp ?: d.phone, jobBrief(job.order.wcOrderNumber, null, job.zone?.name))
+                    tf("Order #%s assigned to %s.", job.order.wcOrderNumber, d.name)
+                } catch (e: Exception) { e.userMessage() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, value: String, color: Color, modifier: Modifier) {
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = modifier) {
+        Column(Modifier.padding(vertical = 10.dp, horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, color = color, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun DriverCard(
+    d: Driver, canManage: Boolean, canAssign: Boolean, waitingFor: Int,
+    onWhatsApp: () -> Unit, onCall: () -> Unit, onSms: () -> Unit, onAssign: () -> Unit, onEdit: () -> Unit,
+    onOpenOrder: (Int) -> Unit, onSendJob: (DriverJob) -> Unit,
+) {
+    val active = d.employmentStatus == "ACTIVE"
+    val stateColor = when { !active -> Color.Gray; d.activeDeliveries > 0 -> Color(0xFF2F6FA5); else -> Color(0xFF1E8E4E) }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (active) OmbGreen else Color.Gray), contentAlignment = Alignment.Center) {
+                        Text(d.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(stateColor))
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(d.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        when { !active -> t("Inactive"); d.activeDeliveries > 0 -> tf("Delivering %s orders", d.activeDeliveries); else -> t("Free") } +
+                            (d.phone?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall, color = stateColor,
+                    )
+                    if (d.userId == null) Text(t("No app login (admin assigns deliveries for them)"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (canManage) IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, t("Edit")) }
+            }
+
+            // Contact
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ContactButton(t("WhatsApp"), Icons.AutoMirrored.Filled.Chat, WhatsAppGreen, enabled = whatsappDigits(d.whatsapp ?: d.phone) != null, onClick = onWhatsApp, modifier = Modifier.weight(1f))
+                ContactButton(t("Call"), Icons.Default.Call, OmbGreen, enabled = d.phone != null, onClick = onCall, modifier = Modifier.weight(1f))
+                ContactButton("SMS", Icons.Default.Sms, Color(0xFF2F6FA5), enabled = d.phone != null, onClick = onSms, modifier = Modifier.weight(1f))
+            }
+
+            // Numbers
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Num(d.activeDeliveries.toString(), t("Delivering"))
+                Num(d.deliveredLast24h.toString(), t("Last 24 h"))
+                Num(d.delivered.toString(), t("Delivered"))
+                Num(d.failed.toString(), t("Failed"), if (d.failed > 0) OmbError else null)
+            }
+
+            // Zones
+            Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (d.zones.isEmpty()) Text(t("No delivery zone yet: tap Edit to choose zones."), color = OmbError, style = MaterialTheme.typography.bodySmall)
+                d.zones.forEach { z ->
+                    Surface(shape = RoundedCornerShape(50), color = OmbAccent.copy(alpha = 0.18f)) {
+                        Text((if (z.isPrimary) "★ " else "") + z.name, style = MaterialTheme.typography.labelMedium, color = OmbGreen, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
+                }
+            }
+
+            // Current orders
+            if (d.current.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Text(t("Carrying now"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                d.current.forEach { j ->
+                    Surface(onClick = { onOpenOrder(j.orderId) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Row(Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("#${j.orderNumber} · " + deliveryLabel(j.status), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                Text(listOfNotNull(j.customerName, j.address ?: j.zone).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { onSendJob(j) }) { Icon(Icons.AutoMirrored.Filled.Chat, t("Send on WhatsApp"), tint = WhatsAppGreen) }
+                        }
+                    }
+                }
+            }
+
+            if (canAssign && active) {
+                FilledTonalButton(onClick = onAssign, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Icon(Icons.Default.AssignmentInd, null, Modifier.size(18.dp))
+                    Text(" " + t("Give an order") + if (waitingFor > 0) " · " + tf("%s waiting in their zones", waitingFor) else "")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, color: Color, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp), color = if (enabled) color.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), modifier = modifier) {
+        Row(Modifier.padding(vertical = 9.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(18.dp), tint = if (enabled) color else Color.Gray)
+            Text(" $label", color = if (enabled) color else Color.Gray, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun Num(value: String, label: String, color: Color? = null) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = color ?: MaterialTheme.colorScheme.onSurface)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun QuickAssignDialog(d: Driver, waiting: List<StaffDelivery>, onDismiss: () -> Unit, onPick: (StaffDelivery, Boolean) -> Unit) {
+    var notify by remember { mutableStateOf(whatsappDigits(d.whatsapp ?: d.phone) != null) }
+    val inZone = { w: StaffDelivery -> w.zone != null && d.zones.any { it.id == w.zone.id } }
+    val sorted = waiting.sortedWith(compareBy({ it.suggestedDriver?.id != d.id }, { !inZone(it) }, { it.order.dateCreated }))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tf("Give an order to %s", d.name)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (sorted.isEmpty()) Text(t("No orders are waiting for a driver."))
+                sorted.forEach { w ->
+                    val star = w.suggestedDriver?.id == d.id
+                    Surface(onClick = { onPick(w, notify) }, shape = RoundedCornerShape(12.dp), color = if (star || inZone(w)) OmbAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text((if (star) "★ " else "") + "#${w.order.wcOrderNumber} · ${Fmt.money(w.order.total)}", fontWeight = FontWeight.SemiBold)
+                            Text(listOfNotNull(w.order.customerName, w.zone?.name?.let { tf("Zone: %s", it) } ?: t("No zone matched"), Fmt.dateTime(w.order.dateCreated)).joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                            if (star) Text(t("Suggested for this driver"), style = MaterialTheme.typography.labelSmall, color = OmbGreen)
+                            else if (inZone(w)) Text(t("In this driver's zone"), style = MaterialTheme.typography.labelSmall, color = OmbGreen)
+                        }
+                    }
+                }
+                if (whatsappDigits(d.whatsapp ?: d.phone) != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                    Switch(notify, { notify = it })
+                    Text("  " + t("Also send the order on WhatsApp"), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}
+
+@Composable
+private fun EditDriverDialog(d: Driver, zones: List<Zone>, onDismiss: () -> Unit, onSave: (UpdateDriverRequest) -> Unit) {
+    var name by remember { mutableStateOf(d.name) }
+    var phone by remember { mutableStateOf(d.phone ?: "") }
+    var whatsapp by remember { mutableStateOf(d.whatsapp ?: "") }
+    var active by remember { mutableStateOf(d.employmentStatus == "ACTIVE") }
+    val selected = remember { mutableStateMapOf<Int, Boolean>().apply { d.zones.forEach { put(it.id, true) } } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tf("Edit %s", d.name)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(t("Name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(whatsapp, { whatsapp = it }, label = { Text(t("WhatsApp (if different from phone)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) { Switch(active, { active = it }); Text("  " + t("Active (can receive orders)")) }
+                Text(t("Delivery zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                ZoneChecklist(zones, selected)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = {
+                onSave(UpdateDriverRequest(employmentStatus = if (active) "ACTIVE" else "INACTIVE", phone = phone.trim(), name = name.trim(), zoneIds = selected.filterValues { it }.keys.toList(), whatsapp = whatsapp.trim()))
+            }) { Text(t("Save")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}

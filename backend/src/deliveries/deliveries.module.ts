@@ -37,6 +37,7 @@ const locationSchema = z.object({ points: z.array(z.object({ lat: z.number().min
 const driverCreateSchema = z.object({
   name: z.string().min(1).max(120),
   phone: z.string().max(40).optional(),
+  whatsapp: z.string().max(40).optional(),
   email: z.email().max(191).optional(),
   userId: z.number().int().positive().optional(),
   assignedArea: z.string().max(120).optional(),
@@ -47,6 +48,7 @@ const driverCreateSchema = z.object({
 const driverUpdateSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   phone: z.string().max(40).nullable().optional(),
+  whatsapp: z.string().max(40).nullable().optional(),
   email: z.email().max(191).nullable().optional(),
   employmentStatus: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'TERMINATED']).optional(),
   assignedArea: z.string().max(120).nullable().optional(),
@@ -353,9 +355,25 @@ export class DeliveriesController {
     const drivers = await this.prisma.driver.findMany({ include: { profile: true, vehicles: { where: { isActive: true } }, zones: { include: { zone: { select: { id: true, name: true } } } } }, orderBy: { name: 'asc' } });
     const active = await this.prisma.deliveryJob.groupBy({ by: ['driverId'], where: { status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } }, _count: { _all: true } });
     const done = await this.prisma.driverDeliveryHistory.groupBy({ by: ['driverId', 'outcome'], _count: { _all: true } });
+    // What each driver is carrying now, for the dispatch board.
+    const current = await this.prisma.deliveryJob.findMany({
+      where: { driverId: { not: null }, status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } },
+      select: { id: true, driverId: true, status: true, orderId: true, zone: { select: { name: true } }, order: { select: { wcOrderNumber: true, customerName: true, deliveryAddress: true } } },
+      orderBy: { id: 'asc' },
+      take: 300,
+    });
+    const today = new Date(Date.now() - 24 * 3600_000);
+    const recent = await this.prisma.driverDeliveryHistory.groupBy({ by: ['driverId'], where: { outcome: 'DELIVERED', completedAt: { gte: today } }, _count: { _all: true } });
     return {
       items: drivers.map(({ zones, ...d }) => ({
         ...d,
+        deliveredLast24h: recent.find((r) => r.driverId === d.id)?._count._all ?? 0,
+        current: current
+          .filter((j) => j.driverId === d.id)
+          .map((j) => {
+            const a = (j.order.deliveryAddress ?? {}) as Record<string, string | undefined>;
+            return { jobId: j.id, orderId: j.orderId, orderNumber: j.order.wcOrderNumber, status: j.status, customerName: j.order.customerName, zone: j.zone?.name ?? null, address: [a.address_1, a.city, a.postcode].filter(Boolean).join(', ') || null };
+          }),
         zones: zones.map((z) => ({ id: z.zone.id, name: z.zone.name, isPrimary: z.isPrimary })).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.name.localeCompare(b.name)),
         activeDeliveries: active.find((a) => a.driverId === d.id)?._count._all ?? 0,
         delivered: done.find((x) => x.driverId === d.id && x.outcome === 'DELIVERED')?._count._all ?? 0,
@@ -376,6 +394,7 @@ export class DeliveriesController {
         data: {
           name: b.name,
           phone: b.phone,
+          whatsapp: b.whatsapp,
           email: b.email,
           userId: b.userId,
           profile: { create: { assignedArea: b.assignedArea } },
@@ -408,6 +427,7 @@ export class DeliveriesController {
         data: {
           name: b.name,
           phone: b.phone,
+          whatsapp: b.whatsapp,
           email: b.email,
           employmentStatus: b.employmentStatus,
           profile: { upsert: { create: { assignedArea: b.assignedArea ?? null, notes: b.notes ?? null }, update: { assignedArea: b.assignedArea, notes: b.notes } } },

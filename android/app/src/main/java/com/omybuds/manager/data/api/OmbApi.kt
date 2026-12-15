@@ -48,6 +48,9 @@ interface OmbApi {
     @POST("driver/deliveries/{id}/status") suspend fun driverStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
 
     @GET("inventory/items") suspend fun inventory(@Query("q") q: String?, @Query("filter") filter: String, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): Page<InventoryItem>
+    @GET("manual-sales") suspend fun manualSales(@Query("days") days: Int = 30): ManualSaleList
+    @POST("manual-sales") suspend fun createManualSale(@Header("Idempotency-Key") key: String, @Body body: ManualSaleRequest): ManualSale
+    @POST("manual-sales/{id}/void") suspend fun voidManualSale(@Path("id") id: Int, @Body body: VoidRequest): ManualSale
     @GET("inventory/products") suspend fun stockProducts(@Query("q") q: String?, @Query("filter") filter: String): StockOverview
     @POST("inventory/items/{id}/receive") suspend fun receiveStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
     @POST("inventory/items/{id}/count") suspend fun countStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject

@@ -17,6 +17,8 @@ const manifestSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   size: z.number().int().positive(),
   notes: z.string().max(2000).default(''),
+  /** Vietnamese release notes (optional). */
+  notesVi: z.string().max(2000).default(''),
   publishedAt: z.string().optional(),
 });
 export type AppReleaseManifest = z.infer<typeof manifestSchema>;

@@ -1,0 +1,431 @@
+package com.omybuds.manager.ui.screens
+
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.omybuds.manager.ui.i18n.I18n
+import com.omybuds.manager.ui.i18n.t
+
+/** One help popup: what a screen is for and how to use it, in English and Vietnamese. */
+data class GuidePage(
+    val key: String,
+    val titleEn: String,
+    val titleVi: String,
+    val introEn: String,
+    val introVi: String,
+    val stepsEn: List<String>,
+    val stepsVi: List<String>,
+    val tipEn: String? = null,
+    val tipVi: String? = null,
+) {
+    private val vi get() = I18n.lang == "vi"
+    fun title() = if (vi) titleVi else titleEn
+    fun intro() = if (vi) introVi else introEn
+    fun steps() = if (vi) stepsVi else stepsEn
+    fun tip() = if (vi) tipVi else tipEn
+}
+
+/** Dialogs that should not be covered by a first-visit guide (e.g. What's new). */
+object Overlays {
+    var blocking by mutableStateOf(0)
+}
+
+object Guides {
+    val pages: List<GuidePage> = listOf(
+        GuidePage(
+            "dashboard", "Dashboard", "Tổng quan",
+            "The shop at a glance: sales, profit, orders and stock for the period you choose.",
+            "Nhìn nhanh toàn cửa hàng: doanh thu, lợi nhuận, đơn hàng và kho trong khoảng thời gian bạn chọn.",
+            listOf(
+                "Money: net product revenue (after discounts, without tax), gross and net profit, cash received and what is still outstanding.",
+                "Orders: how many are pending, delivering, completed or cancelled.",
+                "Inventory value at purchase price, and how many products are low or out.",
+                "The chart shows revenue by day.",
+            ),
+            listOf(
+                "Tiền: doanh thu sản phẩm thực (sau giảm giá, không tính thuế), lợi nhuận gộp và ròng, tiền đã thu và tiền còn chưa thu.",
+                "Đơn hàng: số đơn đang chờ, đang giao, đã xong và đã hủy.",
+                "Giá trị kho theo giá nhập, và số sản phẩm sắp hết hoặc đã hết.",
+                "Biểu đồ cho thấy doanh thu theo từng ngày.",
+            ),
+            "Figures come only from real website orders. Profit is exact only for products that have a purchase price (Inventory → Receive).",
+            "Số liệu chỉ lấy từ đơn thật trên website. Lợi nhuận chỉ chính xác với sản phẩm đã có giá nhập (Kho hàng → Nhập hàng).",
+        ),
+        GuidePage(
+            "orders", "Orders", "Đơn hàng",
+            "Every website order arrives here by itself within seconds, with the customer, the delivery zone and the driver.",
+            "Mọi đơn trên website tự về đây trong vài giây, kèm khách hàng, khu vực giao và tài xế.",
+            listOf(
+                "Search by order number, name or phone. Use the status filter at the top.",
+                "Each card shows the driver's name, or \"No driver yet\" and the suggested driver for that zone.",
+                "Tap an order to open it: delivery, customer (call / map), items, totals, profit and notes.",
+                "Inside an order: Choose driver (the suggested driver is on top), Change status, Add internal note.",
+            ),
+            listOf(
+                "Tìm theo số đơn, tên hoặc số điện thoại. Lọc theo trạng thái ở phía trên.",
+                "Mỗi thẻ ghi tên tài xế, hoặc \"Chưa có tài xế\" và tài xế được gợi ý cho khu vực đó.",
+                "Chạm vào đơn để mở: giao hàng, khách (gọi / bản đồ), sản phẩm, tổng tiền, lợi nhuận và ghi chú.",
+                "Trong đơn: Chọn tài xế (tài xế gợi ý ở trên cùng), Đổi trạng thái, Thêm ghi chú nội bộ.",
+            ),
+            "A status change is sent to the website by the sync job, so refresh after a minute.",
+            "Đổi trạng thái sẽ được gửi lên website qua tiến trình đồng bộ, nên chờ khoảng 1 phút rồi làm mới.",
+        ),
+        GuidePage(
+            "order", "Order details", "Chi tiết đơn",
+            "Everything about one order, and what you can do with it.",
+            "Toàn bộ thông tin một đơn và những việc bạn có thể làm với nó.",
+            listOf(
+                "Delivery card: zone, driver, Choose / Reassign driver and Call driver.",
+                "Timeline: each step of the order and who did it.",
+                "Customer: tap Call or Map. Items and totals are below.",
+                "Profit is frozen when the driver marks the order delivered.",
+                "Cancel or refund: stock is not put back automatically; a restock review appears in Inventory for approval.",
+            ),
+            listOf(
+                "Thẻ giao hàng: khu vực, tài xế, Chọn / Đổi tài xế và Gọi tài xế.",
+                "Dòng thời gian: từng bước của đơn và ai đã làm.",
+                "Khách hàng: bấm Gọi hoặc Bản đồ. Sản phẩm và tổng tiền ở bên dưới.",
+                "Lợi nhuận được chốt khi tài xế bấm đã giao.",
+                "Hủy hoặc hoàn tiền: hàng không tự cộng lại kho; một mục xem xét nhập lại sẽ hiện trong Kho hàng để duyệt.",
+            ),
+        ),
+        GuidePage(
+            "deliveries", "Drivers", "Tài xế",
+            "Manage your drivers and hand out orders. Three tabs: Drivers, Deliveries and Zones.",
+            "Quản lý tài xế và giao đơn. Có 3 thẻ: Tài xế, Giao hàng và Khu vực.",
+            listOf(
+                "Drivers: each driver with WhatsApp, Call and SMS buttons, the orders they carry now, their zones and today's numbers. Filter: active, free, busy, all.",
+                "\"Give an order\": pick a waiting order (orders in the driver's zones come first) and optionally send it to them on WhatsApp.",
+                "Tap the pencil to edit name, phone, WhatsApp, zones, or set a driver inactive. \"Add driver\" needs only a name and zone(s).",
+                "Deliveries: the board of all delivery jobs by status.",
+                "Zones: postal code prefixes or cities for each area. New orders in a zone suggest that zone's driver automatically.",
+            ),
+            listOf(
+                "Tài xế: mỗi người có nút WhatsApp, Gọi, SMS, các đơn đang chở, khu vực và số liệu hôm nay. Lọc: đang làm, rảnh, bận, tất cả.",
+                "\"Giao đơn\": chọn một đơn đang chờ (đơn trong khu vực của tài xế hiện trước) và có thể gửi cho họ qua WhatsApp.",
+                "Bấm biểu tượng bút để sửa tên, số điện thoại, WhatsApp, khu vực, hoặc cho tài xế nghỉ. \"Thêm tài xế\" chỉ cần tên và khu vực.",
+                "Giao hàng: bảng tất cả chuyến giao theo trạng thái.",
+                "Khu vực: đầu mã bưu điện hoặc tên thành phố của từng vùng. Đơn mới trong vùng sẽ tự gợi ý tài xế của vùng đó.",
+            ),
+            "A driver only sees their own deliveries, never profit, costs or the customer list.",
+            "Tài xế chỉ thấy chuyến giao của mình, không bao giờ thấy lợi nhuận, giá vốn hay danh sách khách.",
+        ),
+        GuidePage(
+            "inventory", "Inventory", "Kho hàng",
+            "How much you have of each product, what it cost, and what the website shows as in or out of stock.",
+            "Bạn còn bao nhiêu mỗi sản phẩm, giá nhập bao nhiêu, và website hiện còn hàng hay hết hàng.",
+            listOf(
+                "Flower and other weight products: all sizes (1/4, 1/2, 1 oz, grams) share one stock in grams. 1 oz = 28 g.",
+                "Receive: add what arrived, in g, oz or pieces, with the purchase price. It is added to the current stock.",
+                "Count: set what you really have now (after a physical count).",
+                "Low-stock alert: you are warned when available stock falls to that level.",
+                "Stock leaves only when the driver marks the order delivered. Open orders just reserve it.",
+                "Customer ordered by text or phone? Use \"Message order\" so the stock is taken right away.",
+                "\"Sync stock to website\": when on, sizes you cannot fill turn Out of stock on the website, and back In stock after you receive more.",
+            ),
+            listOf(
+                "Hoa và sản phẩm bán theo khối lượng: mọi size (1/4, 1/2, 1 oz, gram) dùng chung một kho tính bằng gram. 1 oz = 28 g.",
+                "Nhập hàng: cộng thêm hàng mới về, theo g, oz hoặc cái, kèm giá nhập.",
+                "Kiểm kho: đặt lại đúng số lượng đang có (sau khi đếm thực tế).",
+                "Cảnh báo sắp hết: app báo khi lượng còn lại xuống tới mức này.",
+                "Hàng chỉ bị trừ khi tài xế bấm đã giao. Đơn chưa giao chỉ giữ hàng.",
+                "Khách đặt qua tin nhắn hoặc điện thoại? Dùng \"Đơn qua tin nhắn\" để trừ kho ngay.",
+                "\"Đồng bộ kho lên website\": khi bật, size nào không đủ hàng sẽ tự chuyển Hết hàng trên website, và Còn hàng lại sau khi bạn nhập thêm.",
+            ),
+            "Only counted products are synced. The website shows in / out of stock, never the quantity.",
+            "Chỉ sản phẩm đã kiểm kho mới được đồng bộ. Website chỉ hiện còn / hết hàng, không hiện số lượng.",
+        ),
+        GuidePage(
+            "manual", "Message orders", "Đơn qua tin nhắn",
+            "For customers who order by text, WhatsApp or phone instead of the website. Stock is taken from Inventory as soon as you save.",
+            "Dành cho khách đặt qua tin nhắn, WhatsApp hoặc điện thoại thay vì website. Hàng bị trừ khỏi kho ngay khi bạn lưu.",
+            listOf(
+                "Tap \"New message order\", choose how it came and (optionally) the customer's name, phone and address.",
+                "Add product: search, pick a size (1/4, 1/2, 1 oz...) or \"Other weight\" in grams, the quantity and the price.",
+                "The price starts at the website price; change it if you gave a deal. The total can also be changed.",
+                "Save: the weight or pieces are taken from Inventory right away, and the website switches to Out of stock if nothing is left (when sync is on).",
+                "Entered by mistake or the customer cancelled before the goods left? Tap \"Cancel order\" with a reason: the stock goes back.",
+            ),
+            listOf(
+                "Bấm \"Đơn qua tin nhắn mới\", chọn khách liên hệ qua đâu và (không bắt buộc) tên, số điện thoại, địa chỉ khách.",
+                "Thêm sản phẩm: tìm, chọn size (1/4, 1/2, 1 oz...) hoặc \"Khối lượng khác\" theo gram, số lượng và giá.",
+                "Giá mặc định là giá website; sửa nếu bạn bớt giá. Tổng tiền cũng sửa được.",
+                "Lưu: khối lượng hoặc số cái bị trừ khỏi kho ngay, và website tự chuyển Hết hàng nếu không còn (khi đang bật đồng bộ).",
+                "Nhập nhầm hoặc khách hủy trước khi giao? Bấm \"Hủy đơn\" kèm lý do: hàng được cộng lại vào kho.",
+            ),
+            "These orders are not sent to the website and do not appear in Orders. Profit shows when the product has a purchase price.",
+            "Các đơn này không gửi lên website và không nằm trong mục Đơn hàng. Lợi nhuận hiện khi sản phẩm đã có giá nhập.",
+        ),
+        GuidePage(
+            "more", "More", "Thêm",
+            "Everything else: reports, customers, expenses, users, settings.",
+            "Các mục còn lại: báo cáo, khách hàng, chi phí, người dùng, cài đặt.",
+            listOf(
+                "Message orders: sales by text, WhatsApp or phone that take stock right away.",
+                "Customers: everyone who ordered, with order count and total spent.",
+                "Delivered orders & profit: each delivered order with cost, driver pay and profit.",
+                "Financial report, Expenses and Suppliers.",
+                "Users: who can sign in and what they may do.",
+                "Website sync status: whether orders and stock reach the app, with a \"Sync orders now\" button.",
+                "Language, What's new, User guide and Check for updates.",
+            ),
+            listOf(
+                "Đơn qua tin nhắn: bán qua tin nhắn, WhatsApp hoặc điện thoại, trừ kho ngay.",
+                "Khách hàng: tất cả người đã đặt, kèm số đơn và tổng chi tiêu.",
+                "Đơn đã giao & lợi nhuận: từng đơn đã giao với giá vốn, tiền tài xế và lợi nhuận.",
+                "Báo cáo tài chính, Chi phí và Nhà cung cấp.",
+                "Người dùng: ai được đăng nhập và được làm gì.",
+                "Trạng thái đồng bộ website: đơn và kho có về app không, có nút \"Đồng bộ đơn ngay\".",
+                "Ngôn ngữ, Có gì mới, Hướng dẫn sử dụng và Kiểm tra cập nhật.",
+            ),
+        ),
+        GuidePage(
+            "customers", "Customers", "Khách hàng",
+            "Customers from the website, with how many orders they placed and how much they spent.",
+            "Khách hàng từ website, kèm số đơn đã đặt và tổng tiền đã chi.",
+            listOf("Search by name, email or phone.", "This list is private: drivers never see it."),
+            listOf("Tìm theo tên, email hoặc số điện thoại.", "Danh sách này là riêng tư: tài xế không bao giờ thấy."),
+        ),
+        GuidePage(
+            "delivered", "Delivered orders & profit", "Đơn đã giao & lợi nhuận",
+            "Each delivered order with its result: revenue, cost of goods, driver pay, delivery fee and profit.",
+            "Từng đơn đã giao và kết quả: doanh thu, giá vốn, tiền tài xế, phí giao và lợi nhuận.",
+            listOf(
+                "Profit is frozen at the moment of delivery, so later price changes do not rewrite it.",
+                "Tap an order to see the stock left after it.",
+                "\"Profit not available yet\" means a product in the order has no purchase price.",
+            ),
+            listOf(
+                "Lợi nhuận được chốt lúc giao, nên đổi giá sau này không làm thay đổi nó.",
+                "Chạm vào đơn để xem lượng hàng còn lại sau đơn đó.",
+                "\"Chưa có lợi nhuận\" nghĩa là có sản phẩm trong đơn chưa có giá nhập.",
+            ),
+        ),
+        GuidePage(
+            "financials", "Financial report", "Báo cáo tài chính",
+            "Revenue, cost, expenses and profit for a period.",
+            "Doanh thu, giá vốn, chi phí và lợi nhuận trong một khoảng thời gian.",
+            listOf("Tax is not counted as revenue.", "Add your expenses so net profit is right."),
+            listOf("Thuế không được tính vào doanh thu.", "Hãy nhập chi phí để lợi nhuận ròng chính xác."),
+        ),
+        GuidePage(
+            "expenses", "Expenses", "Chi phí",
+            "Business costs that are not products, such as rent, gas or packaging.",
+            "Chi phí kinh doanh ngoài hàng hóa, như thuê mặt bằng, xăng hay bao bì.",
+            listOf("They are subtracted in net profit on the Dashboard and the Financial report."),
+            listOf("Các khoản này được trừ vào lợi nhuận ròng ở Tổng quan và Báo cáo tài chính."),
+        ),
+        GuidePage(
+            "suppliers", "Suppliers", "Nhà cung cấp",
+            "The people and companies you buy stock from, with their contacts.",
+            "Người và công ty bạn nhập hàng, kèm thông tin liên hệ.",
+            listOf("Use it to keep phone numbers and emails in one place."),
+            listOf("Dùng để lưu số điện thoại và email ở một chỗ."),
+        ),
+        GuidePage(
+            "users", "Users", "Người dùng",
+            "Everyone who can sign in to the app, their status and last login.",
+            "Tất cả người có thể đăng nhập app, trạng thái và lần đăng nhập gần nhất.",
+            listOf("Each user's role decides what they can see. Drivers only see their deliveries."),
+            listOf("Vai trò của mỗi người quyết định họ thấy gì. Tài xế chỉ thấy chuyến giao của mình."),
+        ),
+        GuidePage(
+            "sync", "Website sync status", "Trạng thái đồng bộ website",
+            "Checks that the website and the app talk to each other.",
+            "Kiểm tra website và app có kết nối với nhau không.",
+            listOf(
+                "If a new website order does not appear, tap \"Sync orders now\".",
+                "Recent errors are listed here; send a screenshot if something keeps failing.",
+            ),
+            listOf(
+                "Nếu đơn mới trên website không hiện, bấm \"Đồng bộ đơn ngay\".",
+                "Các lỗi gần đây được liệt kê ở đây; gửi ảnh chụp màn hình nếu lỗi lặp lại.",
+            ),
+        ),
+        GuidePage(
+            "account", "My account", "Tài khoản",
+            "Your sign-in, notifications and sign out.",
+            "Thông tin đăng nhập, thông báo và đăng xuất.",
+            listOf("\"Send test notification\" checks that this phone receives alerts for new orders."),
+            listOf("\"Gửi thông báo thử\" kiểm tra điện thoại này có nhận thông báo đơn mới không."),
+        ),
+        GuidePage(
+            "driver", "My deliveries", "Chuyến giao của tôi",
+            "The orders you have to deliver today.",
+            "Các đơn bạn cần giao hôm nay.",
+            listOf(
+                "Tap a delivery to see the address, items and the amount to collect.",
+                "Navigate opens the map; Call calls the customer.",
+                "Mark each step: picked up, on the way, delivered or failed.",
+            ),
+            listOf(
+                "Chạm vào chuyến giao để xem địa chỉ, sản phẩm và số tiền cần thu.",
+                "Chỉ đường mở bản đồ; Gọi để gọi khách.",
+                "Bấm từng bước: đã lấy hàng, đang giao, đã giao hoặc giao thất bại.",
+            ),
+            "Always check government photo ID (19+) before handing over.",
+            "Luôn kiểm tra giấy tờ tùy thân có ảnh (19+) trước khi giao.",
+        ),
+        GuidePage(
+            "driver_job", "Delivery", "Chuyến giao",
+            "One delivery: address, customer, items and payment.",
+            "Một chuyến giao: địa chỉ, khách, sản phẩm và thanh toán.",
+            listOf(
+                "Check the ID box before marking delivered.",
+                "\"To collect\" is the cash or e-Transfer amount to receive.",
+                "If you cannot deliver, choose failed and give the reason.",
+            ),
+            listOf(
+                "Đánh dấu ô kiểm tra giấy tờ trước khi bấm đã giao.",
+                "\"Cần thu\" là số tiền mặt hoặc e-Transfer phải nhận.",
+                "Nếu không giao được, chọn thất bại và ghi lý do.",
+            ),
+        ),
+    )
+
+    private val byKey = pages.associateBy { it.key }
+
+    /** Guide key for a navigation route such as "order/{id}". */
+    fun keyFor(route: String?): String? = when {
+        route == null -> null
+        route.startsWith("order/") -> "order"
+        route.startsWith("driver/") -> "driver_job"
+        else -> route.takeIf { byKey.containsKey(it) }
+    }
+
+    fun page(key: String?): GuidePage? = key?.let { byKey[it] }
+
+    private const val PREFS = "omb_prefs"
+    fun seen(context: Context, key: String) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("guideSeen_$key", false)
+    fun markSeen(context: Context, key: String) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("guideSeen_$key", true).apply()
+    fun resetAll(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().apply { prefs.all.keys.filter { it.startsWith("guideSeen_") }.forEach { remove(it) } }.apply()
+    }
+}
+
+/** "?" button for the top bar, plus the popup the first time a screen is opened. */
+@Composable
+fun GuideButton(route: String?) {
+    val key = Guides.keyFor(route)
+    val page = Guides.page(key) ?: return
+    val context = LocalContext.current
+    var open by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key, Overlays.blocking) {
+        if (Overlays.blocking == 0 && !Guides.seen(context, page.key)) open = true
+    }
+    IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = t("Help")) }
+    if (open) GuideDialog(page) {
+        Guides.markSeen(context, page.key)
+        open = false
+    }
+}
+
+@Composable
+fun GuideDialog(page: GuidePage, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.HelpOutline, null, tint = Color(0xFF0F3D2E)) },
+        title = { Text(page.title()) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(page.intro(), style = MaterialTheme.typography.bodyLarge)
+                page.steps().forEachIndexed { i, s ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${i + 1}.", fontWeight = FontWeight.Bold, color = Color(0xFF0F3D2E))
+                        Text(s, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                page.tip()?.let { tip ->
+                    Surface(color = Color(0xFFE8F3EC), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Filled.Lightbulb, null, tint = Color(0xFF2E7D32))
+                            Text(tip, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                Text(t("Tap ? at the top of any screen to see this again."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("Got it")) } },
+    )
+}
+
+/** More → User guide row. */
+@Composable
+fun UserGuideRow(onOpen: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(t("User guide")) },
+        supportingContent = { Text(t("What each screen is for and how to use it")) },
+        leadingContent = { Icon(Icons.AutoMirrored.Filled.HelpOutline, null) },
+        modifier = Modifier.clickable(onClick = onOpen),
+    )
+    HorizontalDivider()
+}
+
+/** Full user guide: every section, tap one to open its explanation. */
+@Composable
+fun UserGuideScreen(isDriver: Boolean = false) {
+    val context = LocalContext.current
+    var shown by remember { mutableStateOf<GuidePage?>(null) }
+    var resetDone by remember { mutableStateOf(false) }
+    val list = Guides.pages.filter { if (isDriver) it.key in setOf("driver", "driver_job", "account") else it.key !in setOf("driver", "driver_job") }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Text(
+                t("Tap a section to see what it does. Each screen also has a ? button at the top."),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        items(list) { p ->
+            ListItem(
+                headlineContent = { Text(p.title(), fontWeight = FontWeight.SemiBold) },
+                supportingContent = { Text(p.intro(), maxLines = 2) },
+                modifier = Modifier.clickable { shown = p },
+            )
+            HorizontalDivider()
+        }
+        item {
+            TextButton(onClick = { Guides.resetAll(context); resetDone = true }, modifier = Modifier.padding(16.dp)) {
+                Text(if (resetDone) t("Done: tips will show again on each screen.") else t("Show the tips again on every screen"))
+            }
+        }
+    }
+    shown?.let { GuideDialog(it) { shown = null } }
+}

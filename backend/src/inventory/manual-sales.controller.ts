@@ -1,0 +1,211 @@
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { AuthUser, CurrentUser, hasPermission, RequirePermissions } from '../common/auth-context';
+import { P } from '../common/permissions';
+import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
+import { InventoryLedgerService } from './inventory-ledger.service';
+import { SyncQueueService } from '../synchronization/sync-queue.service';
+import { GRAM_SCALE, resolveTarget } from './stock-units';
+import { loadCostLookup } from '../financials/cost-resolver';
+
+const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
+const lineSchema = z
+  .object({
+    wcProductId: z.number().int().positive(),
+    /** A size of the product; 0 for a simple product or a custom weight. */
+    wcVariationId: z.number().int().min(0).default(0),
+    quantity: z.number().int().positive().max(1000).default(1),
+    /** Custom weight from the product's gram pool (instead of a size). */
+    grams: z.number().positive().max(100000).optional(),
+    /** Price for the whole line; defaults to website price × quantity. */
+    lineTotal: money.optional(),
+  })
+  .refine((l) => !(l.grams && l.wcVariationId), 'Choose a size or a weight, not both');
+const createSchema = z.object({
+  channel: z.string().max(40).optional(),
+  customerName: z.string().max(120).optional(),
+  customerPhone: z.string().max(40).optional(),
+  address: z.string().max(255).optional(),
+  note: z.string().max(500).optional(),
+  lines: z.array(lineSchema).min(1).max(50),
+  /** Final amount the customer pays; defaults to the sum of the lines. */
+  total: money.optional(),
+});
+const listSchema = z.object({ days: z.coerce.number().int().min(1).max(366).default(30) });
+const voidSchema = z.object({ reason: z.string().min(1).max(255) });
+
+const dec = (v: Prisma.Decimal | string | number) => new Prisma.Decimal(v);
+const option = (attrs: unknown) => (Array.isArray(attrs) ? (attrs as { option?: string }[]).map((a) => a.option ?? '').join(' / ') : '');
+
+/**
+ * Orders taken outside the website (text message, WhatsApp, phone call).
+ * Saving one deducts its stock right away; voiding one puts the stock back (owner's explicit action).
+ */
+@Controller('manual-sales')
+export class ManualSalesController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ledger: InventoryLedgerService,
+    private readonly audit: AuditService,
+    private readonly queue: SyncQueueService,
+  ) {}
+
+  @Get()
+  @RequirePermissions(P.INVENTORY_READ)
+  async list(@CurrentUser() u: AuthUser, @Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {
+    const showMoney = hasPermission(u, P.FINANCIALS_VIEW);
+    const since = new Date(Date.now() - q.days * 86400_000);
+    const rows = await this.prisma.manualSale.findMany({ where: { createdAt: { gte: since } }, include: { lines: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
+    const active = rows.filter((r) => r.status === 'ACTIVE');
+    return {
+      summary: {
+        count: active.length,
+        total: showMoney ? active.reduce((a, r) => a.add(r.total), dec(0)).toFixed(2) : undefined,
+        profit: showMoney && active.every((r) => r.costTotal != null) ? active.reduce((a, r) => a.add(r.total).sub(r.costTotal ?? 0), dec(0)).toFixed(2) : undefined,
+      },
+      items: rows.map((r) => this.view(r, showMoney)),
+    };
+  }
+
+  @Post()
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async create(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Body(new ZodPipe(createSchema)) b: z.infer<typeof createSchema>) {
+    const idem = parseIdempotencyKey(key);
+    const existing = await this.prisma.manualSale.findUnique({ where: { idempotencyKey: idem }, include: { lines: true } });
+    if (existing) return this.view(existing, true);
+
+    const products = await this.prisma.productCache.findMany({ where: { wcProductId: { in: [...new Set(b.lines.map((l) => l.wcProductId))] } }, include: { variations: true } });
+    const sale = await this.prisma.$transaction(async (tx) => {
+      const costOf = await loadCostLookup(tx, b.lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })), new Date());
+      const prepared: {
+        wcProductId: number; wcVariationId: number; name: string; quantity: number; grams: number | null;
+        unitPrice: Prisma.Decimal; lineTotal: Prisma.Decimal; unitCost: Prisma.Decimal | null; stockDelta: number;
+        target: { wcProductId: number; wcVariationId: number };
+      }[] = [];
+      for (const l of b.lines) {
+        const p = products.find((x) => x.wcProductId === l.wcProductId);
+        if (!p) throw new BadRequestException(`Unknown product ${l.wcProductId}`);
+        if (l.grams) {
+          const pool = await tx.inventoryItem.findUnique({ where: { wcProductId_wcVariationId: { wcProductId: p.wcProductId, wcVariationId: 0 } } });
+          if (!pool || pool.unit !== 'GRAM') throw new BadRequestException(`${p.name} is not sold by weight`);
+          const perGram = costOf(p.wcProductId, 0);
+          const lineTotal = l.lineTotal ? dec(l.lineTotal) : null;
+          if (!lineTotal) throw new BadRequestException(`Enter the price for ${l.grams} g of ${p.name}`);
+          prepared.push({
+            wcProductId: p.wcProductId, wcVariationId: 0, name: `${p.name} · ${l.grams} g`, quantity: 1, grams: l.grams,
+            unitPrice: lineTotal, lineTotal, unitCost: perGram ? dec(perGram.unitCost).mul(l.grams) : null,
+            stockDelta: -Math.round(l.grams * GRAM_SCALE), target: { wcProductId: p.wcProductId, wcVariationId: 0 },
+          });
+          continue;
+        }
+        const v = l.wcVariationId ? p.variations.find((x) => x.wcVariationId === l.wcVariationId) : null;
+        if (l.wcVariationId && !v) throw new BadRequestException(`Unknown size for ${p.name}`);
+        if (!l.wcVariationId && p.type === 'variable') throw new BadRequestException(`Choose a size for ${p.name}`);
+        const listPrice = dec(v?.price ?? p.price ?? 0);
+        const lineTotal = l.lineTotal ? dec(l.lineTotal) : listPrice.mul(l.quantity);
+        const target = (await resolveTarget(tx, l.wcProductId, l.wcVariationId)) ?? { itemId: 0, wcProductId: l.wcProductId, wcVariationId: l.wcVariationId, factor: 1 };
+        const cost = costOf(l.wcProductId, l.wcVariationId);
+        prepared.push({
+          wcProductId: l.wcProductId, wcVariationId: l.wcVariationId, name: v ? `${p.name} · ${option(v.attributes)}` : p.name,
+          quantity: l.quantity, grams: null, unitPrice: lineTotal.div(l.quantity).toDecimalPlaces(2), lineTotal,
+          unitCost: cost ? dec(cost.unitCost) : null, stockDelta: -l.quantity * target.factor,
+          target: { wcProductId: target.wcProductId, wcVariationId: target.wcVariationId },
+        });
+      }
+      const linesTotal = prepared.reduce((a, l) => a.add(l.lineTotal), dec(0));
+      const costKnown = prepared.every((l) => l.unitCost != null);
+      const created = await tx.manualSale.create({
+        data: {
+          idempotencyKey: idem,
+          channel: b.channel, customerName: b.customerName, customerPhone: b.customerPhone, address: b.address, note: b.note,
+          total: b.total ? dec(b.total) : linesTotal,
+          costTotal: costKnown ? prepared.reduce((a, l) => a.add(l.grams ? l.unitCost! : l.unitCost!.mul(l.quantity)), dec(0)).toDecimalPlaces(2) : null,
+          createdBy: u.id,
+          lines: {
+            create: prepared.map((l) => ({
+              wcProductId: l.wcProductId, wcVariationId: l.wcVariationId, name: l.name.slice(0, 255), quantity: l.quantity,
+              grams: l.grams, unitPrice: l.unitPrice, lineTotal: l.lineTotal, unitCost: l.unitCost?.toDecimalPlaces(4) ?? null, stockDelta: l.stockDelta,
+            })),
+          },
+        },
+        include: { lines: { orderBy: { id: 'asc' } } },
+      });
+      for (const [i, line] of created.lines.entries()) {
+        await this.ledger.post(tx, {
+          wcProductId: prepared[i].target.wcProductId,
+          wcVariationId: prepared[i].target.wcVariationId,
+          label: line.name,
+          type: 'SALE',
+          quantityDelta: line.stockDelta,
+          reference: `manual:${created.id}:line:${line.id}`,
+          actorUserId: u.id,
+          note: `Message order M${created.id}${b.customerName ? ` (${b.customerName})` : ''}`,
+        });
+      }
+      await this.audit.record({ actorUserId: u.id, action: 'manual_sale.create', entityType: 'manual_sale', entityId: created.id, after: { ...b, total: created.total.toString() } }, tx);
+      return created;
+    });
+    void this.queue.pushStockStatusDiffs().catch(() => undefined);
+    return this.view(sale, true);
+  }
+
+  /** Undo a message order entered by mistake or cancelled before the goods left: its stock goes back. */
+  @Post(':id/void')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async void(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(voidSchema)) b: z.infer<typeof voidSchema>) {
+    const sale = await this.prisma.$transaction(async (tx) => {
+      const s = await tx.manualSale.findUnique({ where: { id }, include: { lines: true } });
+      if (!s) throw new NotFoundException('Unknown message order');
+      if (s.status === 'VOIDED') return s;
+      for (const line of s.lines) {
+        const sold = await tx.inventoryMovement.findUnique({ where: { type_reference: { type: 'SALE', reference: `manual:${s.id}:line:${line.id}` } }, include: { inventoryItem: true } });
+        if (!sold) continue;
+        await this.ledger.post(tx, {
+          wcProductId: sold.inventoryItem.wcProductId,
+          wcVariationId: sold.inventoryItem.wcVariationId,
+          type: 'SALE_REVERSAL',
+          quantityDelta: -sold.quantityDelta,
+          reference: `manual:${s.id}:line:${line.id}:void`,
+          actorUserId: u.id,
+          note: `Message order M${s.id} voided: ${b.reason}`,
+        });
+      }
+      const updated = await tx.manualSale.update({ where: { id }, data: { status: 'VOIDED', voidedAt: new Date(), voidedBy: u.id, voidReason: b.reason }, include: { lines: { orderBy: { id: 'asc' } } } });
+      await this.audit.record({ actorUserId: u.id, action: 'manual_sale.void', entityType: 'manual_sale', entityId: id, after: b }, tx);
+      return updated;
+    });
+    void this.queue.pushStockStatusDiffs().catch(() => undefined);
+    return this.view(sale, true);
+  }
+
+  private view(s: Prisma.ManualSaleGetPayload<{ include: { lines: true } }>, showMoney: boolean) {
+    return {
+      id: s.id,
+      number: `M${s.id}`,
+      status: s.status,
+      channel: s.channel,
+      customerName: s.customerName,
+      customerPhone: s.customerPhone,
+      address: s.address,
+      note: s.note,
+      createdAt: s.createdAt.toISOString(),
+      voidReason: s.voidReason,
+      total: s.total.toFixed(2),
+      cost: showMoney ? s.costTotal?.toFixed(2) ?? null : null,
+      profit: showMoney && s.costTotal != null ? s.total.sub(s.costTotal).toFixed(2) : null,
+      lines: s.lines.map((l) => ({
+        name: l.name,
+        quantity: l.quantity,
+        grams: l.grams?.toString() ?? null,
+        lineTotal: l.lineTotal.toFixed(2),
+        stockUsed: l.grams ? `${l.grams} g` : Math.abs(l.stockDelta) !== l.quantity ? `${Math.abs(l.stockDelta) / GRAM_SCALE} g` : `${l.quantity} pcs`,
+      })),
+    };
+  }
+}
+

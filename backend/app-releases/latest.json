@@ -1,9 +1,10 @@
 {
-  "versionCode": 7,
-  "versionName": "0.3.0",
-  "file": "omybuds-manager-7.apk",
-  "sha256": "c245d38d4a7defe0d47fc3a391a645fbf52fd0161751d03c673782597011827f",
-  "size": 5081622,
-  "notes": "New Inventory (grams/ounces, purchase price, receive and count), stock leaves when the driver delivers, website stock sync, new Orders design with driver names, Vietnamese language (More > Language).",
-  "publishedAt": "2026-12-15T09:02:16.269919+00:00"
+  "versionCode": 8,
+  "versionName": "0.3.1",
+  "file": "omybuds-manager-8.apk",
+  "sha256": "fee8655544891ce3ded59f67a661b993889f6f72522686f46e0a93d6da992813",
+  "size": 5229078,
+  "notes": "Message orders: pick products, a size or grams, stock is taken right away. User guide: a popup explains each screen, ? to see it again. New Drivers screen with WhatsApp / call / SMS and one-tap order hand-out. A \"What's new\" window after every update.",
+  "notesVi": "\u0110\u01a1n qua tin nh\u1eafn: ch\u1ecdn s\u1ea3n ph\u1ea9m, size ho\u1eb7c s\u1ed1 gram, tr\u1eeb kho ngay. H\u01b0\u1edbng d\u1eabn s\u1eed d\u1ee5ng: popup gi\u1ea3i th\u00edch t\u1eebng m\u00e0n h\u00ecnh, n\u00fat ? \u0111\u1ec3 xem l\u1ea1i. M\u00e0n T\u00e0i x\u1ebf m\u1edbi v\u1edbi WhatsApp / g\u1ecdi / SMS, giao \u0111\u01a1n m\u1ed9t ch\u1ea1m. H\u1ed9p \"C\u00f3 g\u00ec m\u1edbi\" sau m\u1ed7i l\u1ea7n c\u1eadp nh\u1eadt.",
+  "publishedAt": "2026-12-15T09:34:00.738470+00:00"
 }

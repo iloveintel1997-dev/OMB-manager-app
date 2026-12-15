@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -91,7 +92,7 @@ private const val GRAMS_PER_OZ = 28
 private enum class StockAction { RECEIVE, COUNT, ALERT }
 
 @Composable
-fun InventoryScreen(api: OmbApi, me: Me) {
+fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
     var filter by rememberSaveable { mutableStateOf("all") }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
@@ -106,6 +107,11 @@ fun InventoryScreen(api: OmbApi, me: Me) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Spacer(Modifier.height(4.dp)) }
                 item { SummaryRow(data, filter) { filter = it } }
+                if (canEdit) item {
+                    FilledTonalButton(onClick = onMessageOrders, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(t("Message order (text / WhatsApp / phone)"))
+                    }
+                }
                 if (canEdit) item {
                     WebsiteSyncCard(data) { on ->
                         scope.launch {

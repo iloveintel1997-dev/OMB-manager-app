@@ -3,7 +3,11 @@ package com.omybuds.manager.ui.screens
 import com.omybuds.manager.ui.i18n.t
 import com.omybuds.manager.ui.i18n.tf
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -53,7 +57,8 @@ fun UpdateDialog(api: OmbApi, release: AppRelease, onDismiss: () -> Unit) {
         text = {
             Column {
                 Text(tf("Version %s is ready (you have %s).", release.versionName, BuildConfig.VERSION_NAME))
-                if (release.notes.isNotBlank()) Text(release.notes, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                val notes = if (com.omybuds.manager.ui.i18n.I18n.lang == "vi" && release.notesVi.isNotBlank()) release.notesVi else release.notes
+                if (notes.isNotBlank()) Text(notes, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
                 if (!AppUpdater.canInstall(context)) Text(t("Android will first ask you to allow this app to install updates. Turn it on, come back and tap Update again."), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
@@ -70,7 +75,7 @@ fun UpdateDialog(api: OmbApi, release: AppRelease, onDismiss: () -> Unit) {
                     } catch (e: Exception) { error = e.userMessage() }
                     progress = null
                 }
-            }) { Text(if (progress != null) "Downloading…" else "Update") }
+            }) { Text(if (progress != null) t("Downloading…") else t("Update")) }
         },
         dismissButton = { TextButton(enabled = progress == null, onClick = onDismiss) { Text(t("Later")) } },
     )
@@ -86,11 +91,53 @@ fun CheckForUpdates(api: OmbApi) {
         Text(tf("App version %s (%s)", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)
         if (AppUpdater.enabled) TextButton(onClick = {
             scope.launch {
-                message = try { AppUpdater.check(api).also { release = it }?.let { null } ?: "You have the latest version." } catch (e: Exception) { e.userMessage() }
+                message = try { AppUpdater.check(api).also { release = it }?.let { null } ?: t("You have the latest version.") } catch (e: Exception) { e.userMessage() }
             }
         }) { Text(t("Check for updates")) }
         else Text(t("Test build: updates are installed by file."), style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
     release?.let { UpdateDialog(api, it) { release = null } }
+}
+
+/** Shows once after an update: what changed in the installed version. */
+@Composable
+fun WhatsNewPrompt() {
+    val context = LocalContext.current
+    var notes by remember { mutableStateOf<com.omybuds.manager.ui.i18n.ReleaseNotes?>(null) }
+    LaunchedEffect(Unit) { notes = com.omybuds.manager.ui.i18n.Changelog.unseen(context, BuildConfig.VERSION_CODE) }
+    notes?.let {
+        LaunchedEffect(it) { Overlays.blocking++ }
+        WhatsNewDialog(listOf(it)) { notes = null; Overlays.blocking-- }
+    }
+}
+
+@Composable
+fun WhatsNewDialog(releases: List<com.omybuds.manager.ui.i18n.ReleaseNotes>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("What's new")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                releases.forEach { r ->
+                    Text(tf("Version %s", r.versionName), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    r.lines().forEach { line -> Text("•  $line", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp)) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("Got it")) } },
+    )
+}
+
+/** More → What's new: every version's notes. */
+@Composable
+fun WhatsNewRow() {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.material3.ListItem(
+        headlineContent = { Text(t("What's new")) },
+        supportingContent = { Text(tf("Version %s", BuildConfig.VERSION_NAME)) },
+        modifier = Modifier.clickable { open = true },
+    )
+    androidx.compose.material3.HorizontalDivider()
+    if (open) WhatsNewDialog(com.omybuds.manager.ui.i18n.Changelog.releases) { open = false }
 }

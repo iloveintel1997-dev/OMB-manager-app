@@ -13,6 +13,7 @@ import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { WooClient } from '../woocommerce/woo-client';
 import { costTimesQty, fromCents } from '../common/money';
 import { StockProductsController } from './stock-products.controller';
+import { ManualSalesController } from './manual-sales.controller';
 
 const listSchema = paginationSchema.extend({ q: z.string().max(100).optional(), filter: z.enum(['low', 'out', 'all', 'uncounted']).default('all') });
 const adjustSchema = z.object({
@@ -245,5 +246,5 @@ export class InventoryController {
   }
 }
 
-@Module({ imports: [SynchronizationModule], controllers: [InventoryController, StockProductsController] })
+@Module({ imports: [SynchronizationModule], controllers: [InventoryController, StockProductsController, ManualSalesController] })
 export class InventoryModule {}

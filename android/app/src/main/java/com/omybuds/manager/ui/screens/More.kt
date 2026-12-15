@@ -67,6 +67,7 @@ import java.io.File
 data class MoreEntry(val route: String, val label: String, val permission: String?)
 
 val MORE_ENTRIES = listOf(
+    MoreEntry("manual", "Message orders", Perm.INVENTORY_READ),
     MoreEntry("customers", "Customers", Perm.CUSTOMERS_READ),
     MoreEntry("delivered", "Delivered orders & profit", Perm.FINANCIALS_VIEW),
     MoreEntry("financials", "Financial report", Perm.REPORTS_VIEW),
@@ -75,6 +76,7 @@ val MORE_ENTRIES = listOf(
     MoreEntry("users", "Users", Perm.USERS_MANAGE),
     MoreEntry("sync", "Website sync status", Perm.SYNC_VIEW),
     MoreEntry("account", "My account", null),
+    MoreEntry("guide", "User guide", null),
 )
 
 @Composable
@@ -86,6 +88,7 @@ fun MoreScreen(me: Me, api: OmbApi? = null, onOpen: (String) -> Unit) {
             HorizontalDivider()
         }
         item { LanguagePicker() }
+        item { WhatsNewRow() }
         if (api != null) item { CheckForUpdates(api) }
     }
 }
