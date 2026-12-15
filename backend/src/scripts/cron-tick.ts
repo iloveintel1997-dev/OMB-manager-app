@@ -1,7 +1,7 @@
 /**
  * Hostinger "Node.js" cron entry. hPanel runs it as
- *   node --env-file=<app .env> <app dir>/scripts/cron-tick.js [tick|daily]
- * (<app dir> is the deployed output folder, i.e. dist/, so this file is compiled with the app).
+ *   node --env-file=<app .env> <app dir>/dist/scripts/cron-tick.js [tick|daily]
+ * (<app dir> is backend/ as deployed; the file is compiled into dist/ with the app).
  * so CRON_SECRET comes from the app's environment and never appears in the cron command.
  */
 const kind = process.argv[2] === 'daily' ? 'daily' : 'tick';
