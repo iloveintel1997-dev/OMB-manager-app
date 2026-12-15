@@ -7,7 +7,7 @@
     "node": ">=24.9 <25"
   },
   "scripts": {
-    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "build": "prisma generate && prisma migrate deploy && tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "start:dev": "tsx watch src/main.ts",
     "prisma:generate": "prisma generate",
@@ -18,7 +18,7 @@
     "test": "NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
     "test:unit": "NODE_OPTIONS=--experimental-vm-modules jest --runInBand tests/unit",
     "test:e2e": "NODE_OPTIONS=--experimental-vm-modules jest --runInBand tests/e2e",
-    "build:hostinger": "prisma generate && prisma migrate deploy && tsc -p tsconfig.build.json"
+    "build:nodb": "prisma generate && tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",

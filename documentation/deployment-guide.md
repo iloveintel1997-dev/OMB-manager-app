@@ -16,7 +16,7 @@ Status: **not deployed yet**. Steps marked 🔒 need Paul's explicit approval (p
 1. hPanel › Websites › Add website › "Push your code, we host it" (Node.js) › GitHub › select the repo.
 2. Domain: `api.omybuds.com` (subdomain of the existing domain; Hostinger adds the DNS record and SSL).
 3. Build settings: Framework **NestJS** (or Other) · Root directory `backend` · Node **24.x** ·
-   Install `npm ci` · Build `npm run build` · Entry file `dist/main.js`.
+   Install `npm ci` · Build `npm run build` (runs `prisma generate`, `prisma migrate deploy`, `tsc`; needs DATABASE_URL in the env vars) · Entry file `dist/main.js`. Use `npm run build:nodb` to compile without a database.
 4. Environment variables: copy every key from `backend/.env.example`, fill real values in hPanel.
    Keep `WOO_WRITE_ENABLED=false` for the first release.
 5. Deploy. Check build log, then `https://api.omybuds.com/health` → `{"status":"ok"}`.
