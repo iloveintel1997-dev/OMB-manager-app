@@ -108,7 +108,7 @@ fun Throwable.userMessage(): String = when (this) {
         val msg = body?.let { runCatching { ombJson.parseToJsonElement(it).let { e -> (e as? kotlinx.serialization.json.JsonObject)?.get("message")?.toString()?.trim('"') } }.getOrNull() }
         when (code()) {
             401 -> "Session expired or wrong credentials."
-            403 -> "You do not have permission for this action."
+            403 -> msg ?: "You do not have permission for this action."
             409 -> msg ?: "The data changed. Refresh and try again."
             429 -> "Too many requests. Try again in a minute."
             else -> msg ?: "Server error (${code()})."

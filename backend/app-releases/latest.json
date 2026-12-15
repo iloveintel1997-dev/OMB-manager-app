@@ -1,9 +1,9 @@
 {
-  "versionCode": 2,
-  "versionName": "0.2.0",
-  "file": "omybuds-manager-2.apk",
-  "sha256": "0096fd5a681c0ceb71ac7577667833702d57f21bd5d17ec31dc4ee12cf4bdaac",
+  "versionCode": 3,
+  "versionName": "0.2.1",
+  "file": "omybuds-manager-3.apk",
+  "sha256": "732e37c5cf21f98415f132ba95f54768a72d2731ee3277271b18ae9265a1413d",
   "size": 4764574,
-  "notes": "Drivers: name + delivery zones only. Sync orders now button. In-app updates.",
-  "publishedAt": "2026-12-15T06:59:36.865376+00:00"
+  "notes": "Clearer sign-in messages (for example when an account is locked after too many wrong passwords).",
+  "publishedAt": "2026-12-15T07:22:28.644982+00:00"
 }
