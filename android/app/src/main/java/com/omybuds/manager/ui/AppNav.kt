@@ -125,7 +125,9 @@ private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable 
                 tabs.forEach { t ->
                     NavigationBarItem(
                         selected = route == t.route,
-                        onClick = { nav.navigate(t.route) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true } },
+                        // A tab always opens at its start (list at the top, filters cleared), also when tapped again: nothing is kept
+                        // from the last visit (Paul, 0.4.3).
+                        onClick = { nav.navigate(t.route) { popUpTo(nav.graph.startDestinationId) { inclusive = t.route == tabs.first().route } } },
                         icon = { Icon(t.icon, contentDescription = tr(t.label)) },
                         label = { Text(tr(t.label), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.labelSmall) },
                     )
@@ -155,9 +157,10 @@ private fun StaffApp(c: AppDeps, me: Me) {
             composable("driverdetail/{id}?tab={tab}", arguments = listOf(navArgument("id") { type = NavType.IntType }, navArgument("tab") { type = NavType.IntType; defaultValue = 0 })) {
                 com.omybuds.manager.ui.screens.DriverDetailScreen(c.api, me, it.arguments!!.getInt("id"), it.arguments!!.getInt("tab")) { o -> nav.navigate("order/$o") }
             }
-            composable("inventory") { InventoryScreen(c.api, me) { nav.navigate("manual") } }
+            composable("inventory") { InventoryScreen(c.api, me, onMessageOrders = { nav.navigate("manual") }, onOpenDriver = { id -> nav.navigate("driverdetail/$id?tab=0") }) }
+            composable("reviews") { com.omybuds.manager.ui.screens.ReviewsScreen(c.api, me) { nav.navigate("customer/$it") } }
             composable("more") { MoreScreen(me, c.api) { r -> nav.navigate(r) } }
-            composable("customers") { com.omybuds.manager.ui.screens.CustomersScreen(c.api) { nav.navigate("customer/$it") } }
+            composable("customers") { com.omybuds.manager.ui.screens.CustomersScreen(c.api, onReviews = { nav.navigate("reviews") }) { nav.navigate("customer/$it") } }
             composable("customer/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) {
                 com.omybuds.manager.ui.screens.CustomerDetailScreen(c.api, me, it.arguments!!.getInt("id")) { o -> nav.navigate("order/$o") }
             }

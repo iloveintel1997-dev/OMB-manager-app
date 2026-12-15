@@ -82,6 +82,30 @@ export class WooClient {
     return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
   }
 
+  /** Product reviews by status (hold = waiting for approval), newest first. */
+  async listReviews(status: 'hold' | 'approved' | 'all', perPage = 50): Promise<Record<string, unknown>[]> {
+    const qs = new URLSearchParams({ status, per_page: String(perPage), orderby: 'date_gmt', order: 'desc' });
+    const rows = await this.request('GET', `products/reviews?${qs}`);
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+
+  async getReview(id: number): Promise<Record<string, unknown>> {
+    return (await this.request('GET', `products/reviews/${id}`)) as Record<string, unknown>;
+  }
+
+  async setReviewStatus(id: number, status: 'approved' | 'hold' | 'spam'): Promise<Record<string, unknown>> {
+    return (await this.request('PUT', `products/reviews/${id}`, { status })) as Record<string, unknown>;
+  }
+
+  async findCustomerByEmail(email: string): Promise<Record<string, unknown> | null> {
+    const rows = await this.request('GET', `customers?${new URLSearchParams({ email, role: 'all' })}`);
+    return Array.isArray(rows) && rows.length ? (rows[0] as Record<string, unknown>) : null;
+  }
+
+  async updateCustomerMeta(id: number, meta: { key: string; value: unknown }[]): Promise<Record<string, unknown>> {
+    return (await this.request('PUT', `customers/${id}`, { meta_data: meta })) as Record<string, unknown>;
+  }
+
   async getProduct(id: number): Promise<WooProduct> {
     return wooProductSchema.parse(await this.request('GET', `products/${id}`));
   }
@@ -104,6 +128,11 @@ export class WooClient {
 
   async updateOrderStatus(id: number, status: string): Promise<WooOrder> {
     return parseWooOrder(await this.request('PUT', `orders/${id}`, { status }));
+  }
+
+  /** Changes the delivery (shipping) address of an order, and the billing phone when given. */
+  async updateOrderAddress(id: number, shipping: Record<string, string>, phone?: string): Promise<WooOrder> {
+    return parseWooOrder(await this.request('PUT', `orders/${id}`, { shipping, ...(phone ? { billing: { phone } } : {}) }));
   }
 
   async addOrderNote(id: number, note: string, customerNote = false): Promise<{ id: number }> {

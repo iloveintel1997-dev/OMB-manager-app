@@ -94,7 +94,19 @@ private const val GRAMS_PER_OZ = 28
 private enum class StockAction { RECEIVE, COUNT, ALERT, ADD, REMOVE }
 
 @Composable
-fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
+fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}, onOpenDriver: (Int) -> Unit = {}) {
+    var view by rememberSaveable { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        androidx.compose.material3.TabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.surface) {
+            androidx.compose.material3.Tab(view == 0, onClick = { view = 0 }, text = { Text(t("Main stock"), fontWeight = FontWeight.SemiBold) })
+            androidx.compose.material3.Tab(view == 1, onClick = { view = 1 }, text = { Text(t("Drivers' stock"), fontWeight = FontWeight.SemiBold) })
+        }
+        if (view == 0) MainStock(api, me) else DriversStockView(api, me.can(Perm.INVENTORY_APPROVE), onOpenDriver)
+    }
+}
+
+@Composable
+private fun MainStock(api: OmbApi, me: Me) {
     var filter by rememberSaveable { mutableStateOf("all") }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }

@@ -1,10 +1,10 @@
 {
-  "versionCode": 19,
-  "versionName": "0.4.2",
-  "file": "omybuds-manager-19.apk",
-  "sha256": "0b8308500e4ac8e3c476e135ab2879722983907f76dd82ca28eb750ee81b472c",
-  "size": 5802542,
-  "notes": "Driver stock easier to read on phones; Google Sheets read more accurately.",
-  "notesVi": "Kho t\u00e0i x\u1ebf d\u1ec5 xem h\u01a1n tr\u00ean \u0111i\u1ec7n tho\u1ea1i; \u0111\u1ecdc Google Sheet chu\u1ea9n h\u01a1n.",
-  "publishedAt": "2026-12-15T19:27:09.746594+00:00"
+  "versionCode": 20,
+  "versionName": "0.4.3",
+  "file": "omybuds-manager-20.apk",
+  "sha256": "61d9063975e4a135afc6c3066b6b143a249c236ff64fb6589d4560567eb664d7",
+  "size": 5884458,
+  "notes": "Reviews & points, edit order address, drivers' stock in Inventory, clearer stock colours, detailed notifications.",
+  "notesVi": "Duy\u1ec7t \u0111\u00e1nh gi\u00e1 & t\u1eb7ng \u0111i\u1ec3m, s\u1eeda \u0111\u1ecba ch\u1ec9 \u0111\u01a1n, kho t\u00e0i x\u1ebf trong Kho h\u00e0ng, m\u00e0u t\u1ed3n kho r\u00f5 h\u01a1n, th\u00f4ng b\u00e1o chi ti\u1ebft.",
+  "publishedAt": "2026-12-15T20:03:46.823842+00:00"
 }

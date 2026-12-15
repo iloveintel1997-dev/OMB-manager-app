@@ -300,6 +300,21 @@ object Guides {
             ),
         ),
         GuidePage(
+            "reviews", "Reviews & points", "Đánh giá & điểm thưởng",
+            "Product reviews from the website: approve them and give the customer loyalty points.",
+            "Đánh giá sản phẩm từ web: duyệt và tặng điểm thưởng cho khách.",
+            listOf(
+                "Approve publishes the review on the website.",
+                "Enter points to add them to the customer's balance (it shows in their points history). The last amount is remembered.",
+                "Spam hides the review; it can be restored in WordPress → Products → Reviews.",
+            ),
+            listOf(
+                "Duyệt sẽ đăng đánh giá lên web.",
+                "Nhập số điểm để cộng vào tài khoản điểm của khách (hiện trong lịch sử điểm). App nhớ số điểm lần trước.",
+                "Spam sẽ ẩn đánh giá; có thể khôi phục trong WordPress → Products → Reviews.",
+            ),
+        ),
+        GuidePage(
             "financials", "Financial report", "Báo cáo tài chính",
             "Revenue, cost, expenses and profit for a period.",
             "Doanh thu, giá vốn, chi phí và lợi nhuận trong một khoảng thời gian.",

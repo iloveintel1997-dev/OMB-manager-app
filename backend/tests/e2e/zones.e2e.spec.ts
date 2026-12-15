@@ -114,7 +114,7 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     expect(snap.grossProfit.toString()).toBe('40');
 
     const owner = await h.prisma.notificationLog.findMany({ where: { eventType: 'delivery.completed' } });
-    expect(owner.map((n) => n.title)).toEqual(['Order #3001 delivered · profit and stock updated']); // administrator only
+    expect(owner.map((n) => n.title)).toEqual(['✅ #3001 delivered by Driver Two · stock updated']); // administrator only
     expect(owner[0].title).not.toMatch(/\$|\d+\.\d{2}/); // no amounts on the lock screen
 
     // Drivers cannot read the settlement; the owner can.

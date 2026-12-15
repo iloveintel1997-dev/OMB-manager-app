@@ -79,6 +79,7 @@ class Session(
     suspend fun logout() {
         tokens.current()?.let { runCatching { api.logout(RefreshRequest(it.refresh)) } }
         tokens.clear()
+        com.omybuds.manager.ui.components.LoadCache.clear()
         onSignedOut()
         _state.value = SessionState.SignedOut
     }

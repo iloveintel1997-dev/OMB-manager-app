@@ -251,6 +251,7 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
             message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
             if (sheet.sections.isNotEmpty()) item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StockLegend()
                     OutlinedTextField(q, { q = it }, placeholder = { Text(t("Search product")) }, leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(section == null, onClick = { section = null }, label = { Text(t("All")) })
@@ -489,17 +490,12 @@ private fun SheetTable(s: SheetSection, canEdit: Boolean, onCell: (SheetRow, She
 @Composable
 private fun SizeChip(c: SheetCell, canEdit: Boolean, onClick: () -> Unit) {
     val qty = c.qty ?: 0
-    val free = qty - c.forOrders
-    val (bg, fg) = when {
-        qty <= 0 -> OmbError.copy(alpha = 0.12f) to OmbError
-        free < 0 -> OmbWarn.copy(alpha = 0.18f) to OmbWarn
-        else -> OmbGreen.copy(alpha = 0.10f) to OmbGreen
-    }
+    val (bg, fg) = StockColors.of(qty, c.forOrders)
     Surface(onClick = onClick, enabled = canEdit, shape = RoundedCornerShape(10.dp), color = bg) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(colLabel(c.option), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(colLabel(c.option), style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.85f))
             Text("  $qty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fg)
-            if (c.forOrders > 0) Text("  −${c.forOrders}", style = MaterialTheme.typography.labelSmall, color = OmbWarn)
+            if (c.forOrders > 0) Text("  " + tf("%s in orders", c.forOrders), style = MaterialTheme.typography.labelSmall, color = fg)
         }
     }
 }

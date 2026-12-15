@@ -225,3 +225,38 @@ export function namesCompatible(sheetName: string, productName: string): boolean
   };
   return inside(a, b) || inside(b, a);
 }
+
+/**
+ * What an order took from stock, for the "delivered" notification: per driver sheet, each line with packs taken and
+ * packs left; lines that came from the main stock are listed apart. Empty when nothing has been taken yet.
+ */
+export async function orderStockSummary(db: Db, orderId: number): Promise<{ driverName: string | null; text: string }> {
+  const o = await db.orderCache.findUnique({ where: { id: orderId }, select: { wcOrderId: true, items: { where: { isBundleContainer: false }, select: { wcLineItemId: true, wcProductId: true, wcVariationId: true, name: true, quantity: true } }, deliveryJob: { select: { driver: { select: { name: true } } } } } });
+  if (!o) return { driverName: null, text: '' };
+  const sales = await db.driverPackMovement.findMany({ where: { reference: { startsWith: `pack:wc_order:${o.wcOrderId}:line:` } }, select: { holderDriverId: true, wcProductId: true, wcVariationId: true, quantityDelta: true, reference: true } });
+  const byLine = new Map<string, { holder: number; packs: number }>();
+  for (const s of sales) {
+    const line = /:line:(\d+):/.exec(s.reference)?.[1];
+    if (!line) continue;
+    const k = `${line}`;
+    const cur = byLine.get(k) ?? { holder: s.holderDriverId, packs: 0 };
+    cur.packs += -s.quantityDelta;
+    byLine.set(k, cur);
+  }
+  const holders = new Map<number, string[]>();
+  const main: string[] = [];
+  const balances = new Map<number, Map<string, number>>();
+  const names = new Map((await db.driver.findMany({ where: { id: { in: [...new Set([...byLine.values()].map((x) => x.holder))] } }, select: { id: true, name: true } })).map((d) => [d.id, d.name]));
+  for (const it of o.items) {
+    const label = it.name.replace(/\s+/g, ' ').slice(0, 60);
+    const fromSheet = byLine.get(String(it.wcLineItemId));
+    if (fromSheet && fromSheet.packs > 0) {
+      if (!balances.has(fromSheet.holder)) balances.set(fromSheet.holder, await packBalances(db, fromSheet.holder));
+      const left = balances.get(fromSheet.holder)!.get(`${it.wcProductId}:${it.wcVariationId}`) ?? 0;
+      holders.set(fromSheet.holder, [...(holders.get(fromSheet.holder) ?? []), `${label} −${fromSheet.packs} (${left <= 0 ? '⚠ 0 left' : `${left} left`})`]);
+    } else main.push(`${label} −${it.quantity}`);
+  }
+  const parts = [...holders.entries()].map(([h, lines]) => `${names.get(h) ?? 'Driver'}'s stock: ${lines.join(', ')}`);
+  if (main.length) parts.push(`Main stock: ${main.join(', ')}`);
+  return { driverName: o.deliveryJob?.driver?.name ?? null, text: parts.join(' · ') };
+}

@@ -10,6 +10,25 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            20, "0.4.3",
+            en = listOf(
+                "Reviews & points: approve website reviews in the app and give the customer loyalty points (Customers shows how many wait; also in More).",
+                "Orders: \"Edit address\" fixes a wrongly typed address on the website too; the delivery zone and suggested driver update and the driver gets the new address.",
+                "Inventory → Drivers' stock: every driver's stock on one screen, low and empty lines first, with a button to read all Google Sheets now.",
+                "Driver stock counts have clear colours: green 3+, yellow 1–2, orange short for orders, red none.",
+                "When an order is delivered or completed, the notification says which stock it came from (the driver's sheet with packs left, or the main stock).",
+                "Tapping a bottom tab always opens it from the start. The Complete order button is bright orange.",
+            ),
+            vi = listOf(
+                "Đánh giá & điểm thưởng: duyệt đánh giá từ web ngay trong app và tặng điểm cho khách (mục Customers báo số đánh giá đang chờ; có cả trong More).",
+                "Đơn hàng: nút \"Sửa địa chỉ\" sửa địa chỉ khách gõ sai, lưu cả trên web; vùng giao và tài xế gợi ý tự cập nhật, tài xế nhận địa chỉ mới.",
+                "Kho hàng → Kho tài xế: xem kho của mọi tài xế trên một màn hình, hàng sắp hết và đã hết hiện trước, có nút đọc lại tất cả Google Sheet.",
+                "Số hàng trong kho tài xế có màu rõ ràng: xanh từ 3 trở lên, vàng còn 1–2, cam là thiếu cho đơn, đỏ là hết.",
+                "Khi đơn giao xong hoặc hoàn tất, thông báo ghi rõ trừ kho nào (kho tài xế và còn bao nhiêu, hay kho chính).",
+                "Bấm tab dưới cùng luôn mở lại từ đầu. Nút Complete order màu cam nổi bật.",
+            ),
+        ),
+        ReleaseNotes(
             19, "0.4.2",
             en = listOf(
                 "Driver stock is easier to read on a phone: each product on its own line with its full name, and one chip per size (\"¼ oz  6\"). Tap a chip to change it; \"+ Size\" adds a size.",

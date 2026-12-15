@@ -104,6 +104,40 @@ export class DriverOpsController {
     return { items: (await loadCatalog(this.prisma)).map((p) => ({ wcProductId: p.wcProductId, name: p.name, section: p.section, imageUrl: p.imageUrl, sizes: p.variations.map((v) => ({ wcVariationId: v.wcVariationId, option: v.option })) })) };
   }
 
+  /**
+   * Every driver's stock on one screen (Inventory tab): one entry per sheet (pairs share one), with only the lines
+   * on the sheet, flattened to "product · size · packs". Kept small on purpose; editing stays in the driver's page.
+   */
+  @Get('drivers/inventory/overview')
+  @RequirePermissions(P.DRIVERS_READ)
+  async overview() {
+    const drivers = await this.prisma.driver.findMany({ where: { employmentStatus: { not: 'TERMINATED' } }, select: { id: true, stockHolderId: true }, orderBy: { name: 'asc' } });
+    const holderIds = [...new Set(drivers.map((d) => d.stockHolderId ?? d.id))];
+    const out = [];
+    for (const h of holderIds) {
+      const v = await this.sheetView(h);
+      const lines = v.sections.flatMap((s) =>
+        (s.rows as { wcProductId: number; name: string; cells: { wcVariationId: number; option: string; onSheet: boolean; qty: number | null; forOrders: number }[] }[]).flatMap((r) =>
+          r.cells.filter((c) => c.onSheet).map((c) => ({ section: s.title, wcProductId: r.wcProductId, wcVariationId: c.wcVariationId, name: r.name, size: c.option, qty: c.qty ?? 0, forOrders: c.forOrders })),
+        ),
+      );
+      if (!lines.length && !v.googleSheet) continue;
+      out.push({ holderId: h, team: v.team, totals: v.totals, googleSheet: v.googleSheet ? { checkedAt: v.googleSheet.checkedAt, changedAt: v.googleSheet.changedAt, error: v.googleSheet.error } : null, lines });
+    }
+    return { holders: out };
+  }
+
+  /** Reads every linked Google Sheet now (Inventory tab → Drivers → Sync all). */
+  @Post('drivers/inventory/google-sheets/sync')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async syncAllSheets(@CurrentUser() u: AuthUser) {
+    const holders = await this.prisma.driver.findMany({ where: { sheetUrl: { not: null }, employmentStatus: { not: 'TERMINATED' } }, select: { id: true } });
+    const results = [];
+    for (const h of holders) results.push(await syncGoogleSheet(this.prisma, h.id, { force: true, actorUserId: u.id }));
+    return { results, ...(await this.overview()) };
+  }
+
   @Get('drivers/:id/inventory')
   @RequirePermissions(P.DRIVERS_READ)
   async inventory(@Param('id', new ZodPipe(idParam)) id: number) {

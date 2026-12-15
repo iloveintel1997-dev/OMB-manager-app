@@ -99,7 +99,7 @@ private fun initials(name: String?) = (name ?: "?").split(' ').filter { it.isNot
 
 /** All customers: website accounts and everyone who ordered, with contact, points and spend. */
 @Composable
-fun CustomersScreen(api: OmbApi, onOpen: (Int) -> Unit) {
+fun CustomersScreen(api: OmbApi, onReviews: () -> Unit = {}, onOpen: (Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     var segment by rememberSaveable { mutableStateOf<String?>(null) }
@@ -121,6 +121,7 @@ fun CustomersScreen(api: OmbApi, onOpen: (Int) -> Unit) {
         }
         LoadView(loader) { page ->
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { ReviewsBanner(api, onReviews) }
                 item { Text(tf("%s customers", page.total), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp)) }
                 if (page.items.isEmpty()) item { EmptyBox(t("No customers found")) }
                 items(page.items, key = { it.id }) { c -> CustomerCard(c) { onOpen(c.id) } }

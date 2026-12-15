@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.Edit
+import com.omybuds.manager.data.api.OrderAddressRequest
 import androidx.compose.material.icons.filled.ReceiptLong
 import android.content.Intent
 import android.net.Uri
@@ -270,6 +273,39 @@ fun OrderDetailScreen(api: OmbApi, me: Me, id: Int) {
     LoadView(loader) { o -> OrderDetailBody(api, me, o) { loader.reload() } }
 }
 
+/** Fix a wrongly typed delivery address; saved on the website, then zone and driver suggestion are recomputed. */
+@Composable
+private fun AddressDialog(o: OrderDetail, onDismiss: () -> Unit, onSave: (OrderAddressRequest) -> Unit) {
+    val a = (o.deliveryAddress as? kotlinx.serialization.json.JsonObject)?.mapValues { (it.value as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "" } ?: emptyMap()
+    var line1 by remember { mutableStateOf(a["address_1"] ?: "") }
+    var line2 by remember { mutableStateOf(a["address_2"] ?: "") }
+    var city by remember { mutableStateOf(a["city"] ?: "") }
+    var postcode by remember { mutableStateOf(a["postcode"] ?: "") }
+    var phone by remember { mutableStateOf(o.customerPhone ?: "") }
+    var saving by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tf("Edit address · #%s", o.wcOrderNumber)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(line1, { line1 = it }, label = { Text(t("Street address")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(line2, { line2 = it }, label = { Text(t("Apt, unit, buzzer")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(city, { city = it }, label = { Text(t("City")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(postcode, { postcode = it.uppercase() }, label = { Text(t("Postal code")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(t("Saved on the website too. The delivery zone and suggested driver are updated, and the driver gets the new address."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !saving && line1.trim().length >= 3 && city.trim().length >= 2, onClick = {
+                saving = true
+                onSave(OrderAddressRequest(line1.trim(), line2.trim().ifBlank { null }, city.trim(), postcode.trim().ifBlank { null }, phone.trim().takeIf { it.isNotBlank() && it != o.customerPhone }))
+            }) { Text(if (saving) t("Saving…") else t("Save")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}
+
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -288,6 +324,7 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
     var showStatus by remember { mutableStateOf(false) }
     var showAssign by remember { mutableStateOf(false) }
     var confirmComplete by remember { mutableStateOf(false) }
+    var editAddress by remember { mutableStateOf(false) }
     var completing by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var pushNote by remember { mutableStateOf(false) }
@@ -314,12 +351,14 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
             val delivered = job?.status == "DELIVERED"
             Button(
                 onClick = { confirmComplete = true }, enabled = !completing,
-                colors = ButtonDefaults.buttonColors(containerColor = if (delivered) OmbAccent else OmbGreen, contentColor = if (delivered) OmbGreen else Color.White),
+                // Bright orange so it stands out from the green screen (Paul, 0.4.3).
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF57C00), contentColor = Color.White),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
             ) {
                 if (completing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else { Icon(Icons.Default.CheckCircle, null); Text("  " + t("Complete order"), fontWeight = FontWeight.Bold) }
+                else { Icon(Icons.Default.CheckCircle, null); Text("  " + t("Complete order"), fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium) }
             }
             if (delivered) Text(t("The driver delivered it. Complete it to close the order on the website too."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
@@ -399,6 +438,19 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
                     OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(ph))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Icon(Icons.Default.Call, null, Modifier.size(18.dp)); Text(" $ph") }
                 }
                 if (addr != "—") OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(addr))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Icon(Icons.Default.Map, null, Modifier.size(18.dp)); Text(" " + t("Map")) }
+            }
+            if (me.can(Perm.ORDERS_UPDATE_STATUS) && o.status in setOf("processing", "on-hold", "pending")) {
+                TextButton(onClick = { editAddress = true }, contentPadding = PaddingValues(horizontal = 0.dp)) { Icon(Icons.Default.Edit, null, Modifier.size(18.dp)); Text(" " + t("Edit address")) }
+            }
+            if (editAddress) AddressDialog(o, onDismiss = { editAddress = false }) { req ->
+                editAddress = false
+                scope.launch {
+                    message = try {
+                        val r = api.changeOrderAddress(o.id, req)
+                        reload()
+                        t("Address saved on the website.") + (r.zone?.let { " " + tf("Delivery zone: %s.", it) } ?: "")
+                    } catch (e: Exception) { e.userMessage() }
+                }
             }
         }
 

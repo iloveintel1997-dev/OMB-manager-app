@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.currentCompositeKeyHash
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,22 +49,48 @@ sealed interface Load<out T> {
     data class Err(val message: String) : Load<Nothing>
 }
 
-class Loader<T>(private val block: suspend () -> T) {
-    var state by mutableStateOf<Load<T>>(Load.Loading)
+class Loader<T>(private val cacheKey: String?, private val block: suspend () -> T) {
+    @Suppress("UNCHECKED_CAST")
+    var state by mutableStateOf<Load<T>>(cacheKey?.let { LoadCache.get(it) }?.let { Load.Ok(it as T) } ?: Load.Loading)
         private set
     var version by mutableIntStateOf(0)
         private set
+    /** True while fresh data is being fetched behind data already on screen. */
+    var refreshing by mutableStateOf(false)
+        private set
     fun reload() { version++ }
     suspend fun run() {
-        state = Load.Loading
-        state = try { Load.Ok(block()) } catch (e: Exception) { Load.Err(e.userMessage()) }
+        // Data already on screen (e.g. coming back to a tab) stays visible while it refreshes, so the list keeps its
+        // scroll position instead of jumping back to the top.
+        val showing = state is Load.Ok
+        if (showing) refreshing = true else state = Load.Loading
+        try {
+            val v = block()
+            state = Load.Ok(v)
+            cacheKey?.let { LoadCache.put(it, v) }
+        } catch (e: Exception) {
+            if (!showing) state = Load.Err(e.userMessage())
+        } finally {
+            refreshing = false
+        }
     }
+}
+
+/** Last data shown per screen position (memory only), so returning to a tab shows it at once. */
+object LoadCache {
+    private val map = object : LinkedHashMap<String, Any?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any?>?) = size > 60
+    }
+    @Synchronized fun get(k: String): Any? = map[k]
+    @Synchronized fun put(k: String, v: Any?) { map[k] = v }
+    @Synchronized fun clear() = map.clear()
 }
 
 /** Loads data with [block] whenever any key changes or reload() is called. */
 @Composable
 fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
-    val loader = remember(*keys) { Loader(block) }
+    val site = currentCompositeKeyHash
+    val loader = remember(*keys) { Loader("$site|${keys.joinToString("|")}", block) }
     LaunchedEffect(loader, loader.version) { loader.run() }
     return loader
 }

@@ -2,6 +2,7 @@ import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http
 import { AddressInfo } from 'node:net';
 import { auth, createHarness, Harness, signedWebhook, tick } from './harness';
 import { wooOrder } from '../fixtures/woo';
+import { emailHash } from '../../src/synchronization/order-sync.service';
 
 /**
  * Bidirectional integration against a local fake WooCommerce REST API (no real store is touched):
@@ -15,6 +16,8 @@ describe('WooCommerce REST integration (fake store)', () => {
   const orders = new Map<number, ReturnType<typeof wooOrder>>();
   const variationStock = new Map<number, string>([[601, 'instock']]);
   let failNextPut = false;
+  const reviews = new Map<number, Record<string, unknown>>([[71, { id: 71, status: 'hold', product_id: 501, product_name: 'Strain A', reviewer: 'Rita', reviewer_email: 'rita@example.com', review: '<p>Great &amp; fast</p>', rating: 5, verified: true, date_created: '2026-12-15T10:00:00' }]]);
+  const customer = { id: 9001, email: 'rita@example.com', meta_data: [{ key: 'wps_wpr_points', value: '100' }, { key: 'points_details', value: { comment: [{ comment: 10, date: '2026-01-01 10:00:00' }] } }] as { key: string; value: unknown }[] };
 
   beforeAll(async () => {
     orders.set(2001, wooOrder({ id: 2001, status: 'processing', modified: '2026-12-13T10:00:00' }));
@@ -34,7 +37,9 @@ describe('WooCommerce REST integration (fake store)', () => {
         if (!o) return json(404, { code: 'woocommerce_rest_shop_order_invalid_id' });
         if (req.method === 'PUT') {
           if (failNextPut) { failNextPut = false; return json(503, { code: 'unavailable' }); }
-          o.status = body.status;
+          if (body.status) o.status = body.status;
+          if (body.shipping) (o as unknown as Record<string, unknown>).shipping = { ...((o as unknown as Record<string, Record<string, string>>).shipping ?? {}), ...body.shipping };
+          if (body.billing) (o as unknown as Record<string, unknown>).billing = { ...((o as unknown as Record<string, Record<string, string>>).billing ?? {}), ...body.billing };
           o.date_modified_gmt = '2026-12-13T12:00:00';
         }
         return json(200, o);
@@ -45,6 +50,17 @@ describe('WooCommerce REST integration (fake store)', () => {
       if ((m = path.match(/^products\/501\/variations\/(\d+)$/))) {
         if (req.method === 'PUT') variationStock.set(Number(m[1]), body.stock_status);
         return json(200, { id: Number(m[1]), manage_stock: false, stock_quantity: null, stock_status: variationStock.get(Number(m[1])) });
+      }
+      if (req.method === 'GET' && path === 'products/reviews') return json(200, [...reviews.values()].filter((r) => url.searchParams.get('status') === 'all' || r.status === url.searchParams.get('status')));
+      if ((m = path.match(/^products\/reviews\/(\d+)$/))) {
+        const r = reviews.get(Number(m[1]))!;
+        if (req.method === 'PUT') r.status = body.status;
+        return json(200, r);
+      }
+      if (req.method === 'GET' && path === 'customers') return json(200, url.searchParams.get('email') === customer.email ? [customer] : []);
+      if ((m = path.match(/^customers\/(\d+)$/))) {
+        if (req.method === 'PUT') for (const x of body.meta_data) { const i = customer.meta_data.findIndex((y) => y.key === x.key); if (i >= 0) customer.meta_data[i] = x; else customer.meta_data.push(x); }
+        return json(200, customer);
       }
       json(404, { code: 'not_found' });
     });
@@ -145,5 +161,28 @@ describe('WooCommerce REST integration (fake store)', () => {
     const expected = item.onHand > 0 ? 'instock' : 'outofstock';
     expect(variationStock.get(601)).toBe(expected);
     expect(adj.wooVerifiedValue).toBe(expected);
+  });
+
+  it('fixes a wrong delivery address on the website and in the app', async () => {
+    const o = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2002 } });
+    const r = await h.http().post(`/orders/${o.id}/address`).set(auth(h.tokens.admin)).send({ address1: '12 King St W', city: 'Toronto', postcode: 'm5h 1a1', phone: '4165550000' }).expect(200);
+    expect(r.body.address).toMatchObject({ address_1: '12 King St W', city: 'Toronto', postcode: 'M5H 1A1' });
+    const put = calls.filter((c) => c.method === 'PUT' && c.path === 'orders/2002').pop()!;
+    expect(put.body).toMatchObject({ shipping: { address_1: '12 King St W', city: 'Toronto' }, billing: { phone: '4165550000' } });
+    const notes = await h.prisma.orderNote.findMany({ where: { orderId: o.id } });
+    expect(notes.some((n) => n.body.startsWith('Address changed:'))).toBe(true);
+    await h.http().post(`/orders/${o.id}/address`).set(auth(h.tokens.admin)).send({ address1: 'x', city: 'T' }).expect(400);
+  });
+
+  it('approves a review and gives the customer points once', async () => {
+    await h.prisma.customerReferenceRecord.create({ data: { email: 'rita@example.com', emailHash: emailHash('rita@example.com', 0), points: 100 } });
+    const list = (await h.http().get('/reviews?status=hold').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(list.pending).toBe(1);
+    expect(list.reviews[0]).toMatchObject({ id: 71, review: 'Great & fast', rating: 5, points: 100 });
+    const a = (await h.http().post('/reviews/71/approve').set(auth(h.tokens.admin)).send({ points: 50 }).expect(200)).body;
+    expect(a).toMatchObject({ approved: true, awarded: 50 });
+    expect(customer.meta_data.find((m) => m.key === 'wps_wpr_points')!.value).toBe('150');
+    expect((customer.meta_data.find((m) => m.key === 'points_details')!.value as { comment: unknown[] }).comment).toHaveLength(2);
+    expect((await h.http().get('/reviews?status=hold').set(auth(h.tokens.admin)).expect(200)).body).toMatchObject({ pending: 0, defaultPoints: 50 });
   });
 });

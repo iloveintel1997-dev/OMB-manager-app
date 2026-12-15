@@ -1,3 +1,4 @@
+import { orderStockSummary } from '../inventory/driver-packs';
 import { loadBlockList } from '../customers/blocking';
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
@@ -200,7 +201,11 @@ export class DeliveriesService {
       }
       return { job: updated, orderNumber: job.order.wcOrderNumber };
     });
-    if (input.toStatus === 'DELIVERED') await this.notifications.notifyRoles(['ADMINISTRATOR'], 'delivery.completed', `Order #${out.orderNumber} delivered · profit and stock updated`, `delivery.completed:${jobId}`, { orderId: out.job.orderId });
+    if (input.toStatus === 'DELIVERED') {
+      // Tell the owner exactly which stock the order took: the driver's own sheet (with packs left) or the main stock.
+      const sum = await orderStockSummary(this.prisma, out.job.orderId).catch(() => ({ driverName: null, text: '' }));
+      await this.notifications.notifyRoles(['ADMINISTRATOR'], 'delivery.completed', `✅ #${out.orderNumber} delivered${sum.driverName ? ` by ${sum.driverName}` : ''} · stock updated`, `delivery.completed:${jobId}`, { orderId: out.job.orderId, body: sum.text || undefined });
+    }
     if (input.toStatus === 'FAILED') await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'delivery.failed', `Delivery for order #${out.orderNumber} failed`, `delivery.failed:${jobId}:${input.operationId}`, { orderId: out.job.orderId });
     return { replayed: false, job: out.job };
   }

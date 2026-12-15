@@ -25,6 +25,12 @@ interface OmbApi {
     @GET("orders") suspend fun orders(@Query("q") q: String?, @Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 30): Page<OrderSummary>
     @GET("orders/{id}") suspend fun order(@Path("id") id: Int): OrderDetail
     @POST("orders/{id}/notes") suspend fun addOrderNote(@Path("id") id: Int, @Body body: NoteRequest): JsonObject
+    @GET("drivers/inventory/overview") suspend fun driversStock(): DriversStock
+    @POST("drivers/inventory/google-sheets/sync") suspend fun syncAllSheets(): SheetSyncAll
+    @GET("reviews") suspend fun reviews(@Query("status") status: String): ReviewList
+    @POST("reviews/{id}/approve") suspend fun approveReview(@Path("id") id: Int, @Body body: ApproveReviewRequest): ApproveReviewResult
+    @POST("reviews/{id}/spam") suspend fun spamReview(@Path("id") id: Int): OkResult
+    @POST("orders/{id}/address") suspend fun changeOrderAddress(@Path("id") id: Int, @Body body: OrderAddressRequest): OrderAddressResult
     @POST("orders/{id}/status") suspend fun setOrderStatus(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: OrderStatusRequest): JobAccepted
 
     @GET("deliveries") suspend fun deliveries(@Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): DeliveryPage

@@ -1,0 +1,189 @@
+package com.omybuds.manager.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.omybuds.manager.data.api.HolderLine
+import com.omybuds.manager.data.api.HolderStock
+import com.omybuds.manager.data.api.OmbApi
+import com.omybuds.manager.data.api.userMessage
+import com.omybuds.manager.ui.components.EmptyBox
+import com.omybuds.manager.ui.components.LoadView
+import com.omybuds.manager.ui.components.rememberLoader
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+import com.omybuds.manager.util.Fmt
+import kotlinx.coroutines.launch
+
+/** Stock level colours shared by the driver sheets: green = enough, amber = 1–2 left, orange = orders need more, red = none. */
+internal object StockColors {
+    val Ok = Color(0xFF2E7D32)
+    val Low = Color(0xFFFFB300)
+    val Short = Color(0xFFEF6C00)
+    val Out = Color(0xFFD32F2F)
+    /** Background and text colour for a count. */
+    fun of(qty: Int, forOrders: Int = 0): Pair<Color, Color> = when {
+        qty <= 0 -> Out to Color.White
+        qty - forOrders < 0 -> Short to Color.White
+        qty <= 2 -> Low to Color(0xFF3E2723)
+        else -> Ok to Color.White
+    }
+}
+
+@Composable
+internal fun StockLegend(modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(StockColors.Ok to t("3 or more"), StockColors.Low to t("1–2 left"), StockColors.Short to t("short for orders"), StockColors.Out to t("none")).forEach { (c, l) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).padding(0.dp)) { Surface(shape = CircleShape, color = c, modifier = Modifier.size(10.dp)) {} }
+                Text(" $l", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/**
+ * Inventory tab → Drivers: every driver's stock at a glance. Each sheet shows what is low or out first; "Show all"
+ * lists the rest. Editing stays on the driver's page (tap the name).
+ */
+@Composable
+fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit) {
+    val loader = rememberLoader("drivers-stock") { api.driversStock() }
+    var query by rememberSaveable { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LoadView(loader) { data ->
+        val q = query.trim()
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(query, { query = it }, placeholder = { Text(t("Search product")) }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    if (canEdit) FilledTonalButton(onClick = {
+                        syncing = true
+                        scope.launch {
+                            message = try {
+                                val r = api.syncAllSheets()
+                                loader.reload()
+                                val bad = r.results.count { it.status == "error" }
+                                tf("Read %s Google Sheets.", r.results.size) + if (bad > 0) " " + tf("%s could not be read.", bad) else ""
+                            } catch (e: Exception) { e.userMessage() }
+                            syncing = false
+                        }
+                    }, enabled = !syncing) {
+                        if (syncing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Sync, null, Modifier.size(18.dp))
+                        Text(" " + t("Sync"))
+                    }
+                }
+            }
+            item { StockLegend(Modifier.padding(horizontal = 16.dp)) }
+            message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
+            if (data.holders.isEmpty()) item { EmptyBox(t("No driver has stock yet. Open a driver to add stock or link their Google Sheet.")) }
+            items(data.holders, key = { it.holderId }) { h ->
+                val lines = if (q.isBlank()) h.lines else h.lines.filter { it.name.contains(q, ignoreCase = true) }
+                if (q.isBlank() || lines.isNotEmpty()) HolderCard(h, lines, searching = q.isNotBlank()) { onOpenDriver(h.holderId) }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HolderCard(h: HolderStock, lines: List<HolderLine>, searching: Boolean, onOpen: () -> Unit) {
+    var all by rememberSaveable(h.holderId) { mutableStateOf(false) }
+    val low = lines.filter { it.qty <= 2 || it.qty - it.forOrders < 0 }
+    val shown = if (all || searching) lines else low
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column {
+            Surface(onClick = onOpen, color = Color(0xFF0F3D2E)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(h.team.joinToString(" & ") { it.name }, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sheet = h.googleSheet
+                        Text(
+                            when {
+                                sheet == null -> t("No Google Sheet")
+                                sheet.error != null -> "⚠ " + t(sheet.error)
+                                else -> tf("Google Sheet · updated %s", sheet.changedAt?.let { Fmt.dateTime(it) } ?: "—")
+                            },
+                            color = if (sheet?.error != null) Color(0xFFFFCDD2) else Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(tf("%s packs", h.totals.packs), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        if (low.isNotEmpty()) Text(tf("%s low / out", low.size), color = Color(0xFFFFE082), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                }
+            }
+            if (shown.isEmpty()) Text(if (lines.isEmpty()) t("No stock on this sheet yet.") else "✓ " + t("Nothing low: every line has 3 or more."), style = MaterialTheme.typography.bodySmall, color = StockColors.Ok, modifier = Modifier.padding(14.dp))
+            // One line per product, its sizes as coloured counts.
+            shown.groupBy { it.name }.entries.forEachIndexed { i, (name, sizes) ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        sizes.forEach { l -> CountPill(l.size, l.qty, l.forOrders) }
+                    }
+                }
+            }
+            if (!searching && lines.size > low.size) TextButton(onClick = { all = !all }, modifier = Modifier.padding(horizontal = 6.dp)) {
+                Text(if (all) t("Show low / out only") else tf("Show all %s lines", lines.size))
+            }
+        }
+    }
+}
+
+/** A size with its count on a solid colour: easy to read at a glance. */
+@Composable
+internal fun CountPill(size: String, qty: Int, forOrders: Int) {
+    val (bg, fg) = StockColors.of(qty, forOrders)
+    Surface(shape = RoundedCornerShape(8.dp), color = bg) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(size.replace("1/4", "¼").replace("1/2", "½").replace("1/8", "⅛"), color = fg.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+            Text(" $qty", color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
