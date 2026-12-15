@@ -36,6 +36,8 @@ async function bootstrap() {
   const e = env();
   const app = await createApp();
   await app.listen(e.PORT);
+  // eslint-disable-next-line no-console
+  console.log(`OMB backend listening on ${e.PORT} (dist=${__dirname}, cwd=${process.cwd()})`);
   // Idempotent: roles, permissions, defaults and (if SEED_ADMIN_* are set) the first administrator.
   // Runs after listen() so the host's startup check is not delayed.
   try {
