@@ -128,14 +128,20 @@ export class OrderSyncService {
 
   private async upsertCustomer(tx: Tx, n: NormalizedOrder) {
     const hash = emailHash(n.customerEmail, n.wcOrderId);
+    // Latest order's contact details (only fields that are present, so an empty one never erases data).
+    const contact = {
+      ...(n.customerEmail ? { email: n.customerEmail.slice(0, 191) } : {}),
+      ...(n.customerPhone ? { phone: n.customerPhone.slice(0, 40) } : {}),
+      ...(n.deliveryAddress?.city ? { city: n.deliveryAddress.city.slice(0, 120) } : {}),
+    };
     if (n.wcCustomerId) {
       const byWc = await tx.customerReferenceRecord.findUnique({ where: { wcCustomerId: n.wcCustomerId } });
-      if (byWc) return tx.customerReferenceRecord.update({ where: { id: byWc.id }, data: { displayName: n.customerName || byWc.displayName, syncedAt: new Date() } });
+      if (byWc) return tx.customerReferenceRecord.update({ where: { id: byWc.id }, data: { displayName: n.customerName || byWc.displayName, ...contact, syncedAt: new Date() } });
     }
     return tx.customerReferenceRecord.upsert({
       where: { emailHash: hash },
-      create: { emailHash: hash, wcCustomerId: n.wcCustomerId, displayName: n.customerName || null },
-      update: { displayName: n.customerName || undefined, wcCustomerId: n.wcCustomerId ?? undefined, syncedAt: new Date() },
+      create: { emailHash: hash, wcCustomerId: n.wcCustomerId, displayName: n.customerName || null, ...contact },
+      update: { displayName: n.customerName || undefined, wcCustomerId: n.wcCustomerId ?? undefined, ...contact, syncedAt: new Date() },
     });
   }
 

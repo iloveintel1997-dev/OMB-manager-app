@@ -91,6 +91,19 @@ describe('WooCommerce REST integration (fake store)', () => {
     await h.http().post(`/orders/${order.id}/status`).set(auth(h.tokens.manager)).set('Idempotency-Key', 'status-key-002').send({ status: 'refunded' }).expect(400);
   });
 
+  it('search finds orders by part of the number, customer and product; customers by name', async () => {
+    const byNumber = (await h.http().get('/orders?q=200').set(auth(h.tokens.manager)).expect(200)).body;
+    expect(byNumber.items.map((o: { wcOrderId: number }) => o.wcOrderId)).toContain(2001);
+    expect((await h.http().get('/orders?q=%23zzz-none').set(auth(h.tokens.manager)).expect(200)).body.total).toBe(0);
+    const o = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2001 }, include: { items: true } });
+    const product = o.items[0].name.slice(0, 4);
+    expect((await h.http().get(`/orders?q=${encodeURIComponent(product)}`).set(auth(h.tokens.manager)).expect(200)).body.total).toBeGreaterThan(0);
+    const name = (o.customerName ?? '').split(' ')[0];
+    const cs = (await h.http().get(`/customers?q=${encodeURIComponent(name)}`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(cs.total).toBeGreaterThan(0);
+    await h.http().get('/inventory/products?q=50%25_off').set(auth(h.tokens.admin)).expect(200); // LIKE wildcards are literal
+  });
+
   it('pushes private notes once', async () => {
     const order = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2001 } });
     const n = await h.http().post(`/orders/${order.id}/notes`).set(auth(h.tokens.warehouse)).send({ body: 'Packed in bag 3', pushToWoo: true }).expect(201);

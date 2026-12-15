@@ -6,9 +6,9 @@ import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { GRAM_SCALE, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
-import { wooOrderSchema, wooProductSchema, wooCustomerSchema } from '../woocommerce/woo-schemas';
+import { wooOrderSchema, wooProductSchema, wooCustomerSchema, wooGmt } from '../woocommerce/woo-schemas';
 import { normalizeOrder } from '../woocommerce/order-mapper';
-import { OrderSyncService } from './order-sync.service';
+import { emailHash, OrderSyncService } from './order-sync.service';
 import { ProductSyncService } from './product-sync.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -250,12 +250,56 @@ export class SyncQueueService {
       case 'RECONCILE_ORDERS':
         await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
+      case 'IMPORT_CUSTOMERS':
+        await this.importCustomers();
+        return;
       case 'RECONCILE_PRODUCTS':
         await this.products.reconcile();
         return;
       default:
         throw new PermanentSyncError(`Unknown job type ${type}`);
     }
+  }
+
+  /**
+   * Brings every website customer account into the app (also those who never ordered), with email, phone,
+   * city, registration date and loyalty points. Matches existing records by customer id, then by email.
+   */
+  async importCustomers(): Promise<{ imported: number }> {
+    if (!this.woo.configured) return { imported: 0 };
+    let imported = 0;
+    for (let page = 1; page <= 200; page++) {
+      const rows = await this.woo.listCustomers(page, 100);
+      for (const c of rows) {
+        const id = Number(c.id);
+        const email = typeof c.email === 'string' && c.email ? c.email.trim() : null;
+        if (!id || !email) continue;
+        const billing = (c.billing ?? {}) as Record<string, string>;
+        const shipping = (c.shipping ?? {}) as Record<string, string>;
+        const meta = Array.isArray(c.meta_data) ? (c.meta_data as { key: string; value: unknown }[]) : [];
+        const pointsRaw = meta.find((m) => m.key === 'wps_wpr_points')?.value;
+        const points = pointsRaw != null && pointsRaw !== '' && Number.isFinite(Number(pointsRaw)) ? Math.round(Number(pointsRaw)) : null;
+        const name = `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || `${billing.first_name ?? ''} ${billing.last_name ?? ''}`.trim() || null;
+        const data = {
+          email: email.slice(0, 191),
+          ...(billing.phone ? { phone: billing.phone.slice(0, 40) } : {}),
+          ...((shipping.city || billing.city) ? { city: (shipping.city || billing.city).slice(0, 120) } : {}),
+          registeredAt: wooGmt(typeof c.date_created_gmt === 'string' ? c.date_created_gmt : null),
+          points,
+          syncedAt: new Date(),
+        };
+        const hash = emailHash(email, 0);
+        const existing = (await this.prisma.customerReferenceRecord.findUnique({ where: { wcCustomerId: id } })) ?? (await this.prisma.customerReferenceRecord.findUnique({ where: { emailHash: hash } }));
+        if (existing) {
+          await this.prisma.customerReferenceRecord.update({ where: { id: existing.id }, data: { ...data, displayName: existing.displayName ?? name, wcCustomerId: existing.wcCustomerId ?? id } });
+        } else {
+          await this.prisma.customerReferenceRecord.create({ data: { ...data, emailHash: hash, wcCustomerId: id, displayName: name } });
+        }
+        imported++;
+      }
+      if (rows.length < 100) break;
+    }
+    return { imported };
   }
 
   /**
@@ -383,6 +427,7 @@ export class SyncQueueService {
     const slot6h = Math.floor(now.getTime() / 21_600_000);
     await this.enqueueJob('RECONCILE_ORDERS', {}, { dedupeKey: `reconcile-orders:${slot10}`, priority: 8 });
     await this.enqueueJob('RECONCILE_PRODUCTS', {}, { dedupeKey: `reconcile-products:${slot6h}`, priority: 9 });
+    await this.enqueueJob('IMPORT_CUSTOMERS', {}, { dedupeKey: `import-customers:${slot6h}`, priority: 9 });
     return `orders:${slot10}`;
   }
 }

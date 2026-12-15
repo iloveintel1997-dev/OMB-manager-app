@@ -10,6 +10,19 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            10, "0.3.3",
+            en = listOf(
+                "Customers: every website customer (also those who never ordered) with phone, city, points and spend. Profile with call / SMS / WhatsApp / email / map, loyalty points and history, reviews, all orders and private notes.",
+                "Search fixed: orders by number, customer, driver, zone or product; products in Inventory; customers.",
+                "Inventory: set a product or a single size In stock / Out of stock on the website from the app. Quantities stay in the app.",
+            ),
+            vi = listOf(
+                "Khách hàng: mọi khách trên website (cả người chưa đặt đơn) kèm số điện thoại, thành phố, điểm và tổng chi tiêu. Hồ sơ có gọi / SMS / WhatsApp / email / bản đồ, điểm thưởng và lịch sử, đánh giá, tất cả đơn và ghi chú riêng.",
+                "Đã sửa tìm kiếm: đơn theo số, khách, tài xế, khu vực hoặc sản phẩm; sản phẩm trong Kho; khách hàng.",
+                "Kho: đặt Còn hàng / Hết hàng trên website cho cả sản phẩm hoặc từng size ngay trong app. Số lượng vẫn chỉ nằm trong app.",
+            ),
+        ),
+        ReleaseNotes(
             9, "0.3.2",
             en = listOf(
                 "\"Complete order\" button: closes the order in the app and on the website at once. No need to open WordPress.",

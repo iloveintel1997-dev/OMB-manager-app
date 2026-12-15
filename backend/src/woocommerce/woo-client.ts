@@ -64,6 +64,24 @@ export class WooClient {
     return Array.isArray(rows) ? rows : [];
   }
 
+  /** Website customer accounts (all roles), newest first. Raw rows; the caller reads what it needs. */
+  async listCustomers(page: number, perPage: number): Promise<Record<string, unknown>[]> {
+    const qs = new URLSearchParams({ per_page: String(perPage), page: String(page), role: 'all', orderby: 'id', order: 'asc' });
+    const rows = await this.request('GET', `customers?${qs}`);
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+
+  async getCustomer(id: number): Promise<Record<string, unknown>> {
+    return (await this.request('GET', `customers/${id}`)) as Record<string, unknown>;
+  }
+
+  /** Product reviews written with this email (any status). */
+  async listReviewsByEmail(email: string): Promise<Record<string, unknown>[]> {
+    const qs = new URLSearchParams({ reviewer_email: email, per_page: '50', status: 'all' });
+    const rows = await this.request('GET', `products/reviews?${qs}`);
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+
   async getProduct(id: number): Promise<WooProduct> {
     return wooProductSchema.parse(await this.request('GET', `products/${id}`));
   }

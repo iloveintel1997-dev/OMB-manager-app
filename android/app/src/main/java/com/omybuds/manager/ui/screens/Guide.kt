@@ -157,7 +157,8 @@ object Guides {
                 "Low-stock alert: you are warned when available stock falls to that level.",
                 "Stock leaves only when the driver marks the order delivered. Open orders just reserve it.",
                 "Customer ordered by text or phone? Use \"Message order\" so the stock is taken right away.",
-                "The website is only for listing products: stock is kept here in the app and is not sent to WordPress.",
+                "Quantities stay in the app. The website only shows In stock / Out of stock, and you set it here: tap a size, or \"Set out of stock\" / \"Set in stock\" for the whole product.",
+                "New products you add on the website appear here by themselves.",
             ),
             listOf(
                 "Hoa và sản phẩm bán theo khối lượng: mọi size (1/4, 1/2, 1 oz, gram) dùng chung một kho tính bằng gram. 1 oz = 28 g.",
@@ -166,7 +167,8 @@ object Guides {
                 "Cảnh báo sắp hết: app báo khi lượng còn lại xuống tới mức này.",
                 "Hàng chỉ bị trừ khi tài xế bấm đã giao. Đơn chưa giao chỉ giữ hàng.",
                 "Khách đặt qua tin nhắn hoặc điện thoại? Dùng \"Đơn qua tin nhắn\" để trừ kho ngay.",
-                "Website chỉ để đăng sản phẩm: số lượng hàng được quản lý trong app, không gửi lên WordPress.",
+                "Số lượng chỉ nằm trong app. Website chỉ hiện Còn hàng / Hết hàng, và bạn chỉnh ở đây: chạm vào một size, hoặc \"Đặt hết hàng\" / \"Đặt còn hàng\" cho cả sản phẩm.",
+                "Sản phẩm mới bạn thêm trên website sẽ tự hiện ở đây.",
             ),
             "Count each product once (Count) so the app knows what you really have.",
             "Hãy kiểm kho mỗi sản phẩm một lần (Kiểm kho) để app biết bạn thực sự còn bao nhiêu.",
@@ -217,10 +219,37 @@ object Guides {
         ),
         GuidePage(
             "customers", "Customers", "Khách hàng",
-            "Customers from the website, with how many orders they placed and how much they spent.",
-            "Khách hàng từ website, kèm số đơn đã đặt và tổng tiền đã chi.",
-            listOf("Search by name, email or phone.", "This list is private: drivers never see it."),
-            listOf("Tìm theo tên, email hoặc số điện thoại.", "Danh sách này là riêng tư: tài xế không bao giờ thấy."),
+            "Every customer: website accounts (also those who never ordered) and everyone who ordered, with phone, city, loyalty points and total spent.",
+            "Tất cả khách hàng: tài khoản trên website (cả người chưa đặt đơn) và mọi người đã đặt, kèm số điện thoại, thành phố, điểm thưởng và tổng chi tiêu.",
+            listOf(
+                "Search by name, phone or email. Filter: returning, one order, no orders yet, inactive 90+ days.",
+                "Tap a customer for the full profile.",
+                "New website accounts are added automatically every few hours.",
+            ),
+            listOf(
+                "Tìm theo tên, số điện thoại hoặc email. Lọc: khách quay lại, mới 1 đơn, chưa đặt đơn, không mua 90+ ngày.",
+                "Chạm vào khách để xem hồ sơ đầy đủ.",
+                "Tài khoản mới trên website được tự thêm vào sau mỗi vài giờ.",
+            ),
+            "This list is private: drivers never see it.",
+            "Danh sách này là riêng tư: tài xế không bao giờ thấy.",
+        ),
+        GuidePage(
+            "customer", "Customer profile", "Hồ sơ khách hàng",
+            "Everything about one customer.",
+            "Toàn bộ thông tin về một khách hàng.",
+            listOf(
+                "Top: total spent, orders, average order and loyalty points.",
+                "Buttons: call, SMS, WhatsApp, email, map.",
+                "Loyalty points with history, and the product reviews they wrote (read live from the website).",
+                "All their orders (tap to open) and private notes only staff can see.",
+            ),
+            listOf(
+                "Phía trên: tổng chi tiêu, số đơn, giá trị trung bình mỗi đơn và điểm thưởng.",
+                "Nút: gọi, SMS, WhatsApp, email, bản đồ.",
+                "Điểm thưởng kèm lịch sử, và các đánh giá sản phẩm khách đã viết (đọc trực tiếp từ website).",
+                "Tất cả đơn của khách (chạm để mở) và ghi chú riêng chỉ nhân viên thấy.",
+            ),
         ),
         GuidePage(
             "delivered", "Delivered orders & profit", "Đơn đã giao & lợi nhuận",
@@ -326,6 +355,7 @@ object Guides {
         route == null -> null
         route.startsWith("order/") -> "order"
         route.startsWith("driver/") -> "driver_job"
+        route.startsWith("customer/") -> "customer"
         else -> route.takeIf { byKey.containsKey(it) }
     }
 

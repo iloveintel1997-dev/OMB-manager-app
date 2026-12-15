@@ -416,3 +416,50 @@ data class StockBlock(
 @Serializable data class ManualSaleSummary(val count: Int = 0, val total: String? = null, val profit: String? = null)
 @Serializable data class ManualSaleList(val summary: ManualSaleSummary = ManualSaleSummary(), val items: List<ManualSale> = emptyList())
 @Serializable data class VoidRequest(val reason: String)
+
+// Customers (owner view). Drivers never get these.
+@Serializable data class CustomerRow(
+    val id: Int,
+    val wcCustomerId: Int? = null,
+    val displayName: String? = null,
+    val email: String? = null,
+    val phone: String? = null,
+    val city: String? = null,
+    val points: Int? = null,
+    val registeredAt: String? = null,
+    val orderCount: Int = 0,
+    val totalSpent: String = "0",
+    val firstOrderAt: String? = null,
+    val lastOrderAt: String? = null,
+)
+@Serializable data class CustomerOrder(val id: Int, val wcOrderNumber: String, val status: String, val total: String, val dateCreated: String)
+@Serializable data class CustomerNoteItem(val id: Int, val body: String, val createdAt: String)
+@Serializable data class CustomerProfile(
+    val id: Int,
+    val wcCustomerId: Int? = null,
+    val displayName: String? = null,
+    val email: String? = null,
+    val phone: String? = null,
+    val city: String? = null,
+    val points: Int? = null,
+    val registeredAt: String? = null,
+    val orderCount: Int = 0,
+    val totalSpent: String = "0",
+    val firstOrderAt: String? = null,
+    val lastOrderAt: String? = null,
+    val averageOrderValue: String = "0.00",
+    val ordersPer30Days: String? = null,
+    val isReturning: Boolean = false,
+    val isInactive: Boolean = false,
+    val addressHistory: List<kotlinx.serialization.json.JsonElement?> = emptyList(),
+    val orders: List<CustomerOrder> = emptyList(),
+    val notes: List<CustomerNoteItem> = emptyList(),
+)
+@Serializable data class WebAddress(val name: String? = null, val phone: String? = null, val email: String? = null, val address: String? = null)
+@Serializable data class WebAccount(val username: String? = null, val email: String? = null, val registeredAt: String? = null, val billing: WebAddress = WebAddress(), val shipping: WebAddress = WebAddress(), val isPayingCustomer: Boolean = false)
+@Serializable data class PointsEntry(val type: String, val points: Int, val date: String? = null, val orderId: Int? = null)
+@Serializable data class CustomerReview(val id: Int, val product: String? = null, val productId: Int? = null, val rating: Int? = null, val review: String = "", val date: String? = null, val status: String? = null, val verified: Boolean = false)
+@Serializable data class CustomerWebsite(val account: WebAccount? = null, val points: Int? = null, val pointsHistory: List<PointsEntry> = emptyList(), val reviews: List<CustomerReview> = emptyList())
+@Serializable data class CustomerNoteRequest(val body: String)
+@Serializable data class WebStatusRequest(val wcProductId: Int, val wcVariationId: Int? = null, val status: String)
+@Serializable data class WebStatusResult(val status: String, val done: Int = 0, val pending: Int = 0)

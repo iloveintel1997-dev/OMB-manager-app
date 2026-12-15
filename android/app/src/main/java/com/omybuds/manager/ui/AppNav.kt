@@ -98,6 +98,7 @@ private fun titleFor(route: String?): String = when {
     route == null -> "Omybuds"
     route.startsWith("order/") -> tr("Order")
     route.startsWith("driver/") -> tr("Delivery")
+    route.startsWith("customer/") -> tr("Customer")
     else -> (STAFF_TABS.firstOrNull { it.route == route }?.label ?: MORE_ENTRIES.firstOrNull { it.route == route }?.label)?.let { tr(it) } ?: "Omybuds"
 }
 
@@ -143,8 +144,9 @@ private fun StaffApp(c: AppDeps, me: Me) {
             composable("deliveries") { DeliveriesScreen(c.api, me) { nav.navigate("order/$it") } }
             composable("inventory") { InventoryScreen(c.api, me) { nav.navigate("manual") } }
             composable("more") { MoreScreen(me, c.api) { r -> nav.navigate(r) } }
-            composable("customers") {
-                JsonListScreen("customers", listOf("displayName" to "Name", "orderCount" to "Orders", "totalSpent" to "Total spent", "lastOrderAt" to "Last order"), searchable = true) { q -> c.api.customers(q).items }
+            composable("customers") { com.omybuds.manager.ui.screens.CustomersScreen(c.api) { nav.navigate("customer/$it") } }
+            composable("customer/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) {
+                com.omybuds.manager.ui.screens.CustomerDetailScreen(c.api, me, it.arguments!!.getInt("id")) { o -> nav.navigate("order/$o") }
             }
             composable("financials") { FinancialScreen(c.api, me) }
             composable("delivered") { DeliveredOrdersScreen(c.api) { nav.navigate("order/$it") } }

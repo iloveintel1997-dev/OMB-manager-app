@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { idsMatching } from '../common/search';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -24,6 +25,12 @@ const receiveSchema = amountSchema.extend({
 });
 const countSchema = amountSchema.extend({ note: z.string().max(255).optional() });
 const settingsSchema = z.object({ autoWebsiteStock: z.boolean() });
+const webStatusSchema = z.object({
+  wcProductId: z.number().int().positive(),
+  /** A size; leave out to set every size of the product (or the simple product itself). */
+  wcVariationId: z.number().int().positive().optional(),
+  status: z.enum(['instock', 'outofstock']),
+});
 
 type Item = Prisma.InventoryItemGetPayload<object>;
 
@@ -45,7 +52,7 @@ export class StockProductsController {
   async products(@CurrentUser() u: AuthUser, @Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {
     const showCost = hasPermission(u, P.INVENTORY_COSTS_VIEW);
     const products = await this.prisma.productCache.findMany({
-      where: { status: { not: 'trash' }, type: { in: ['simple', 'variable'] }, ...(q.q ? { name: { contains: q.q } } : {}) },
+      where: { status: { not: 'trash' }, type: { in: ['simple', 'variable'] }, ...(q.q?.trim() ? { id: { in: await idsMatching(this.prisma, 'products_cache', ['name'], q.q) } } : {}) },
       include: { variations: true },
       orderBy: { name: 'asc' },
     });
@@ -219,6 +226,30 @@ export class StockProductsController {
     await this.audit.record({ actorUserId: u.id, action: 'inventory.settings', entityType: 'business_setting', entityId: 'inventory.autoWebsiteStock', after: b });
     const queued = b.autoWebsiteStock ? (await this.queue.pushStockStatusDiffs()).queued : 0;
     return { autoWebsiteStock: b.autoWebsiteStock, writeEnabled: this.woo.writeEnabled, queued };
+  }
+
+  /**
+   * Owner switch: show a product or size as In stock / Out of stock on the website. Only the status is sent,
+   * never quantities. Applied at once; the cron tick retries if WooCommerce is busy.
+   */
+  @Post('website-status')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async websiteStatus(@CurrentUser() u: AuthUser, @Body(new ZodPipe(webStatusSchema)) b: z.infer<typeof webStatusSchema>) {
+    if (!this.woo.writeEnabled) throw new BadRequestException('Writing to the website is turned off on the server');
+    const product = await this.prisma.productCache.findUnique({ where: { wcProductId: b.wcProductId }, include: { variations: true } });
+    if (!product) throw new NotFoundException('Unknown product');
+    const targets = b.wcVariationId
+      ? [b.wcVariationId]
+      : product.type === 'variable' ? product.variations.map((v) => v.wcVariationId) : [0];
+    if (b.wcVariationId && !product.variations.some((v) => v.wcVariationId === b.wcVariationId)) throw new NotFoundException('Unknown size');
+    const results: { wcVariationId: number; ok: boolean | null }[] = [];
+    for (const v of targets) {
+      const job = await this.queue.enqueueJob('PUSH_STOCK_STATUS', { wcProductId: b.wcProductId, wcVariationId: v, stockStatus: b.status }, { createdBy: u.id, priority: 2 });
+      results.push({ wcVariationId: v, ok: await this.queue.runNow(job.id).catch(() => false) });
+    }
+    await this.audit.record({ actorUserId: u.id, action: 'inventory.website_status', entityType: 'product', entityId: b.wcProductId, after: b });
+    return { status: b.status, done: results.filter((r) => r.ok).length, pending: results.filter((r) => !r.ok).length };
   }
 
   @Post('website-sync')

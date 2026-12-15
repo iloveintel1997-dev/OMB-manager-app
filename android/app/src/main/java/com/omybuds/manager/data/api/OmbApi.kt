@@ -59,7 +59,11 @@ interface OmbApi {
     @POST("inventory/website-sync") suspend fun stockWebsiteSync(): QueuedResult
     @POST("inventory/adjustments") suspend fun adjust(@Header("Idempotency-Key") key: String, @Body body: AdjustmentRequest): JsonObject
 
-    @GET("customers") suspend fun customers(@Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage
+    @GET("customers") suspend fun customers(@Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50, @Query("segment") segment: String? = null): Page<CustomerRow>
+    @GET("customers/{id}") suspend fun customer(@Path("id") id: Int): CustomerProfile
+    @GET("customers/{id}/website") suspend fun customerWebsite(@Path("id") id: Int): CustomerWebsite
+    @POST("customers/{id}/notes") suspend fun addCustomerNote(@Path("id") id: Int, @Body body: CustomerNoteRequest): JsonObject
+    @POST("inventory/website-status") suspend fun setWebsiteStatus(@Body body: WebStatusRequest): WebStatusResult
     @GET("expenses") suspend fun expenses(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage
     @GET("suppliers") suspend fun suppliers(): List<JsonObject>
     @GET("users") suspend fun users(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): JsonPage

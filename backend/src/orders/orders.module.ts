@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Module, NotFoundException, Param, Post, Query, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
+import { idsMatching, likePattern, orderIdsMatching } from '../common/search';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -37,10 +38,7 @@ export class OrdersController {
     const where: Prisma.OrderCacheWhereInput = {};
     if (q.status) where.status = q.status;
     if (q.from || q.to) where.dateCreated = { gte: q.from ? new Date(`${q.from}T00:00:00Z`) : undefined, lte: q.to ? new Date(`${q.to}T23:59:59Z`) : undefined };
-    if (q.q) {
-      const s = q.q.trim().replace(/^#/, '');
-      where.OR = [{ wcOrderNumber: s }, { customerName: { contains: s } }, { customerPhone: { contains: s } }, { customerEmail: { contains: s } }];
-    }
+    if (q.q?.trim()) where.id = { in: await orderIdsMatching(this.prisma, q.q) };
     const [items, total] = await Promise.all([
       this.prisma.orderCache.findMany({
         where,
@@ -125,7 +123,7 @@ export class OrdersController {
   }
 }
 
-const customerListSchema = paginationSchema.extend({ q: z.string().max(100).optional(), segment: z.enum(['new', 'returning', 'inactive']).optional() });
+const customerListSchema = paginationSchema.extend({ q: z.string().max(100).optional(), segment: z.enum(['new', 'returning', 'inactive', 'no_orders']).optional() });
 const customerNoteSchema = z.object({ body: z.string().min(1).max(4000) });
 
 @Controller('customers')
@@ -133,18 +131,27 @@ export class CustomersController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly woo: WooClient,
   ) {}
 
   @Get()
   @RequirePermissions(P.CUSTOMERS_READ)
   async list(@Query(new ZodPipe(customerListSchema)) q: z.infer<typeof customerListSchema>) {
     const where: Prisma.CustomerReferenceRecordWhereInput = {};
-    if (q.q) where.displayName = { contains: q.q };
+    if (q.q?.trim()) {
+      // Name on the customer record, or name / phone / email on any of their orders.
+      const [byName, byOrder] = await Promise.all([
+        idsMatching(this.prisma, 'customer_reference_records', ['display_name'], q.q),
+        this.prisma.$queryRaw<{ id: number }[]>`SELECT DISTINCT customer_ref_id AS id FROM orders_cache WHERE customer_ref_id IS NOT NULL AND (customer_name LIKE ${likePattern(q.q)} OR customer_phone LIKE ${likePattern(q.q)} OR customer_email LIKE ${likePattern(q.q)}) LIMIT 2000`,
+      ]);
+      where.id = { in: [...new Set([...byName, ...byOrder.map((r) => Number(r.id))])] };
+    }
     if (q.segment === 'new') where.orderCount = 1;
     if (q.segment === 'returning') where.orderCount = { gt: 1 };
+    if (q.segment === 'no_orders') where.orderCount = 0;
     if (q.segment === 'inactive') where.lastOrderAt = { lt: new Date(Date.now() - 90 * 86400_000) };
     const [items, total] = await Promise.all([
-      this.prisma.customerReferenceRecord.findMany({ where, orderBy: { lastOrderAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize, select: { id: true, wcCustomerId: true, displayName: true, orderCount: true, totalSpent: true, firstOrderAt: true, lastOrderAt: true } }),
+      this.prisma.customerReferenceRecord.findMany({ where, orderBy: [{ lastOrderAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, select: { id: true, wcCustomerId: true, displayName: true, email: true, phone: true, city: true, points: true, registeredAt: true, orderCount: true, totalSpent: true, firstOrderAt: true, lastOrderAt: true } }),
       this.prisma.customerReferenceRecord.count({ where }),
     ]);
     return { items, total, page: q.page, pageSize: q.pageSize };
@@ -169,6 +176,48 @@ export class CustomersController {
       isInactive: !!lastMs && Date.now() - lastMs > 90 * 86400_000,
       addressHistory: addresses,
       orders,
+    };
+  }
+
+  /**
+   * Live from the website: account, addresses, loyalty points with history, and product reviews.
+   * Read-only; nothing is stored except the points balance on the customer record.
+   */
+  @Get(':id/website')
+  @RequirePermissions(P.CUSTOMERS_READ)
+  async website(@Param('id', new ZodPipe(idParam)) id: number) {
+    const c = await this.prisma.customerReferenceRecord.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException();
+    if (!this.woo.configured) return { account: null, points: null, pointsHistory: [], reviews: [] };
+    let account: Record<string, unknown> | null = null;
+    if (c.wcCustomerId) account = await this.woo.getCustomer(c.wcCustomerId).catch(() => null);
+    const email = (account?.email as string | undefined) || c.email;
+    const meta = Array.isArray(account?.meta_data) ? (account!.meta_data as { key: string; value: unknown }[]) : [];
+    const num = (v: unknown) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+    const points = num(meta.find((m) => m.key === 'wps_wpr_points')?.value);
+    const history: { type: string; points: number; date: string | null; orderId: number | null }[] = [];
+    const details = meta.find((m) => m.key === 'points_details')?.value;
+    if (details && typeof details === 'object') {
+      for (const [type, entries] of Object.entries(details as Record<string, unknown>)) {
+        if (!Array.isArray(entries)) continue;
+        for (const e of entries as Record<string, unknown>[]) {
+          const pts = num(e[type]) ?? num(Object.entries(e).find(([k, v]) => k !== 'date' && !k.includes('order') && num(v) != null)?.[1]);
+          if (pts == null) continue;
+          history.push({ type, points: pts, date: typeof e.date === 'string' ? e.date : null, orderId: num(e.refered_order_id ?? e.order_id) });
+        }
+      }
+    }
+    if (points != null && points !== c.points) await this.prisma.customerReferenceRecord.update({ where: { id }, data: { points } });
+    const reviews = email ? await this.woo.listReviewsByEmail(email).catch(() => []) : [];
+    const addr = (a: unknown) => {
+      const o = (a ?? {}) as Record<string, string>;
+      return { name: `${o.first_name ?? ''} ${o.last_name ?? ''}`.trim() || null, phone: o.phone || null, email: o.email || null, address: [o.address_1, o.address_2, o.city, o.state, o.postcode].filter(Boolean).join(', ') || null };
+    };
+    return {
+      account: account ? { username: account.username ?? null, email, registeredAt: account.date_created_gmt ?? null, billing: addr(account.billing), shipping: addr(account.shipping), isPayingCustomer: !!account.is_paying_customer } : null,
+      points,
+      pointsHistory: history.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).slice(0, 50),
+      reviews: reviews.map((r) => ({ id: r.id, product: r.product_name ?? null, productId: r.product_id ?? null, rating: num(r.rating), review: String(r.review ?? '').replace(/<[^>]+>/g, '').trim(), date: r.date_created ?? null, status: r.status ?? null, verified: !!r.verified })),
     };
   }
 

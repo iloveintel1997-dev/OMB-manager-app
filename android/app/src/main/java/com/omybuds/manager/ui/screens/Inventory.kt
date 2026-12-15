@@ -70,6 +70,7 @@ import com.omybuds.manager.data.api.StockOverview
 import com.omybuds.manager.data.api.StockProduct
 import com.omybuds.manager.data.api.StockSettingsRequest
 import com.omybuds.manager.data.api.userMessage
+import com.omybuds.manager.data.api.WebStatusRequest
 import com.omybuds.manager.data.auth.Perm
 import com.omybuds.manager.data.auth.can
 import com.omybuds.manager.ui.components.EmptyBox
@@ -98,6 +99,7 @@ fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
     var submitted by rememberSaveable { mutableStateOf("") }
     val loader = rememberLoader(filter, submitted) { api.stockProducts(submitted.ifBlank { null }, filter) }
     var action by remember { mutableStateOf<Triple<StockAction, StockProduct, StockBlock>?>(null) }
+    var webChange by remember { mutableStateOf<WebChange?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val canEdit = me.can(Perm.INVENTORY_APPROVE)
@@ -125,13 +127,34 @@ fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}) {
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
                 if (data.products.isEmpty()) item { EmptyBox(t("No products")) }
                 items(data.products, key = { it.wcProductId }) { p ->
-                    ProductStockCard(p, canEdit) { a, b -> action = Triple(a, p, b) }
+                    ProductStockCard(p, canEdit, onWeb = { v, label, st -> webChange = WebChange(p, v, label, st) }) { a, b -> action = Triple(a, p, b) }
                 }
                 item { Spacer(Modifier.height(16.dp)) }
             }
         }
     }
 
+    webChange?.let { w ->
+        AlertDialog(
+            onDismissRequest = { webChange = null },
+            title = { Text(if (w.status == "outofstock") t("Show as out of stock on the website?") else t("Show as in stock on the website?")) },
+            text = { Text(w.product.name + " · " + w.label + "\n\n" + t("Only the In stock / Out of stock label changes on the website. Quantities stay in the app.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    webChange = null
+                    scope.launch {
+                        message = try {
+                            val r = api.setWebsiteStatus(WebStatusRequest(w.product.wcProductId, w.variationId, w.status))
+                            loader.reload()
+                            if (r.pending == 0) (if (w.status == "outofstock") t("Done: shown as out of stock on the website.") else t("Done: shown as in stock on the website."))
+                            else t("Saved. The website is busy; the app keeps trying and updates it within a few minutes.")
+                        } catch (e: Exception) { e.userMessage() }
+                    }
+                }) { Text(t("Confirm")) }
+            },
+            dismissButton = { TextButton(onClick = { webChange = null }) { Text(t("Cancel")) } },
+        )
+    }
     action?.let { (kind, product, block) ->
         StockAmountDialog(kind, product, block, onDismiss = { action = null }) { req ->
             action = null
@@ -194,8 +217,10 @@ private fun FilterTile(label: String, value: String, color: Color, selected: Boo
 }
 
 
+private data class WebChange(val product: StockProduct, val variationId: Int?, val label: String, val status: String)
+
 @Composable
-private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onAction: (StockAction, StockBlock) -> Unit) {
+private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onWeb: (Int?, String, String) -> Unit, onAction: (StockAction, StockBlock) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -216,14 +241,36 @@ private fun ProductStockCard(p: StockProduct, canEdit: Boolean, onAction: (Stock
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     p.variations.forEach { v ->
-                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
+                        val inStock = v.websiteStatus != "outofstock"
+                        Surface(
+                            shape = RoundedCornerShape(10.dp), color = if (inStock) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else OmbError.copy(alpha = 0.10f),
+                            modifier = if (canEdit) Modifier.clickable { onWeb(v.wcVariationId, v.option, if (inStock) "outofstock" else "instock") } else Modifier,
+                        ) {
                             Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 Text(v.option, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                 Text(Fmt.money(v.price) + (v.piecesLeft?.let { " · " + tf("%s left", it) } ?: ""), style = MaterialTheme.typography.labelSmall)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (inStock) OmbAccent else OmbError))
+                                    Text(" " + if (inStock) t("Web: in stock") else t("Web: out of stock"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
+            }
+            // Website shows only In stock / Out of stock, set by the owner here (quantities stay in the app).
+            if (canEdit) {
+                val anyOut = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.any { it.websiteStatus == "outofstock" }
+                val allOut = if (p.variations.isEmpty()) p.websiteStatus == "outofstock" else p.variations.all { it.websiteStatus == "outofstock" }
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (allOut) t("Website: out of stock") else if (anyOut) t("Website: some sizes out of stock") else t("Website: in stock"),
+                        style = MaterialTheme.typography.labelMedium, color = if (anyOut) OmbError else OmbGreen, modifier = Modifier.weight(1f),
+                    )
+                    if (!allOut) OutlinedButton(onClick = { onWeb(null, t("all sizes"), "outofstock") }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(t("Set out of stock"), style = MaterialTheme.typography.labelMedium) }
+                    if (anyOut) FilledTonalButton(onClick = { onWeb(null, t("all sizes"), "instock") }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) { Text(t("Set in stock"), style = MaterialTheme.typography.labelMedium) }
+                }
+                if (p.variations.isNotEmpty()) Text(t("Tap a size to switch only that size."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

@@ -464,6 +464,13 @@ model CustomerReferenceRecord {
   wcCustomerId   Int?      @unique @map("wc_customer_id") // null for guest checkouts
   emailHash      String    @unique @map("email_hash") @db.Char(64) // sha256(lower(email)) to group guest orders
   displayName    String?   @map("display_name") @db.VarChar(160)
+  /// Contact details for the owner (staff with customers.read only; never sent to drivers).
+  email          String?   @db.VarChar(191)
+  phone          String?   @db.VarChar(40)
+  city           String?   @db.VarChar(120)
+  /// Website account: registration date and loyalty points (Points and Rewards plugin), refreshed by the import.
+  registeredAt   DateTime? @map("registered_at")
+  points         Int?
   firstOrderAt   DateTime? @map("first_order_at")
   lastOrderAt    DateTime? @map("last_order_at")
   orderCount     Int       @default(0) @map("order_count")

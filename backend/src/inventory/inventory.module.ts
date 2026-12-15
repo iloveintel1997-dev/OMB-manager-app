@@ -1,6 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpCode, Module, NotFoundException, Param, Post, Query, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { idsMatching } from '../common/search';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -50,7 +51,7 @@ export class InventoryController {
   @Get('items')
   @RequirePermissions(P.INVENTORY_READ)
   async items(@CurrentUser() u: AuthUser, @Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {
-    const items = await this.prisma.inventoryItem.findMany({ where: q.q ? { label: { contains: q.q } } : {}, orderBy: { label: 'asc' } });
+    const items = await this.prisma.inventoryItem.findMany({ where: q.q?.trim() ? { id: { in: await idsMatching(this.prisma, 'inventory_items', ['label'], q.q) } } : {}, orderBy: { label: 'asc' } });
     // An item with no ledger movement yet has never been counted: its 0 is "unknown", not "out".
     const countedIds = new Set((await this.prisma.inventoryMovement.groupBy({ by: ['inventoryItemId'] })).map((m) => m.inventoryItemId));
     const filtered = items.filter((i) => {

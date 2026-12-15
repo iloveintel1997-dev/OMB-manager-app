@@ -23,6 +23,7 @@ object Perm {
     const val ORDERS_UPDATE_STATUS = "orders.update_status"
     const val ORDERS_NOTE = "orders.note"
     const val CUSTOMERS_READ = "customers.read"
+    const val CUSTOMERS_NOTE = "customers.note"
     const val DRIVERS_READ = "drivers.read"
     const val DRIVERS_MANAGE = "drivers.manage"
     const val DELIVERIES_ASSIGN = "deliveries.assign"
