@@ -69,7 +69,7 @@ export async function handleWebsiteSwitch(prisma: PrismaService): Promise<{ swit
         for (const t of WEBSITE_TABLES) await tx.$executeRawUnsafe(`DELETE FROM \`${t}\``);
         await tx.$executeRawUnsafe('DELETE FROM `driver_compensation` WHERE `delivery_job_id` IS NOT NULL');
         await tx.$executeRawUnsafe("DELETE FROM `synchronization_checkpoints` WHERE `name` IN ('orders.modified_after', 'products.modified_after')");
-        await tx.$executeRawUnsafe("DELETE FROM `system_settings` WHERE `key` = 'woo.webhooks.lastCheck'"); // set up webhooks on the new site at once
+        await tx.$executeRawUnsafe("DELETE FROM `system_settings` WHERE `key` IN ('woo.webhooks.lastCheck', 'inventory.reset.liveStart')"); // set up webhooks on the new site at once
       } finally {
         await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
       }
@@ -83,4 +83,31 @@ export async function handleWebsiteSwitch(prisma: PrismaService): Promise<{ swit
     { timeout: 60000 },
   );
   return { switched: true, from: cp.value, to: current };
+}
+
+const STOCK_RESET_KEY = 'inventory.reset.liveStart';
+
+/**
+ * One time, after moving to the live shop: every stock count starts at 0 and "not counted". The owner enters the real
+ * stock later; from each item's first count on, delivered orders are deducted. Old orders imported from the website
+ * never touch stock. Purchase prices are kept.
+ */
+export async function resetStockOnce(prisma: PrismaService): Promise<boolean> {
+  if (await prisma.systemSetting.findUnique({ where: { key: STOCK_RESET_KEY } })) return false;
+  if (!hostOf(env().WOO_BASE_URL)?.startsWith('omybuds.com')) return false;
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0');
+      try {
+        for (const t of ['manual_sale_lines', 'manual_sales', 'stock_adjustments', 'stock_reconciliation_logs', 'inventory_movements']) await tx.$executeRawUnsafe(`DELETE FROM \`${t}\``);
+        await tx.$executeRawUnsafe('UPDATE `inventory_items` SET `on_hand` = 0, `version` = `version` + 1');
+      } finally {
+        await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
+      }
+      await tx.systemSetting.create({ data: { key: STOCK_RESET_KEY, value: { at: new Date().toISOString() } } });
+      await tx.auditLog.create({ data: { action: 'inventory.reset', entityType: 'system', after: { reason: 'Start of live stock: all counts set to 0' } } });
+    },
+    { timeout: 60000 },
+  );
+  return true;
 }

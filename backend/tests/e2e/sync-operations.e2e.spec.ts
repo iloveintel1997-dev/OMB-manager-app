@@ -1,4 +1,5 @@
 import { auth, createHarness, Harness, signedWebhook, tick } from './harness';
+import { countedItem } from './harness';
 import { mixAndMatchLines, wooOrder } from '../fixtures/woo';
 
 /**
@@ -9,6 +10,8 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
   let h: Harness;
   beforeAll(async () => {
     h = await createHarness();
+    await countedItem(h, 501, 601);
+    await countedItem(h, 501, 602);
     // Product costs (append-only history): an old cost and a newer one.
     await h.http().post('/inventory/costs').set(auth(h.tokens.admin)).send({ wcProductId: 501, wcVariationId: 601, unitCost: '8.0000', effectiveFrom: '2026-01-01' }).expect(201);
     await h.http().post('/inventory/costs').set(auth(h.tokens.admin)).send({ wcProductId: 501, wcVariationId: 601, unitCost: '10.0000', effectiveFrom: '2026-12-01' }).expect(201);

@@ -85,3 +85,14 @@ export async function tick(h: Harness) {
 }
 
 export const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+/** A stock item the owner has already counted (stock is only deducted from counted items). */
+export async function countedItem(h: Harness, wcProductId: number, wcVariationId: number, onHand = 0) {
+  const item = await h.prisma.inventoryItem.upsert({
+    where: { wcProductId_wcVariationId: { wcProductId, wcVariationId } },
+    create: { wcProductId, wcVariationId, label: `Item ${wcProductId}/${wcVariationId}`, onHand },
+    update: { onHand },
+  });
+  await h.prisma.inventoryMovement.create({ data: { inventoryItemId: item.id, type: 'OPENING_BALANCE', quantityDelta: onHand, balanceAfter: onHand, reference: `test-count:${item.id}:${Date.now()}`, createdAt: new Date('2026-01-01') } });
+  return item;
+}

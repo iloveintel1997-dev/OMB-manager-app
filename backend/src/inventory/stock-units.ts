@@ -64,6 +64,9 @@ export async function resolveTarget(tx: Tx, wcProductId: number, wcVariationId: 
   return { itemId: item.id, wcProductId, wcVariationId, factor: 1 };
 }
 
+/** Movements that set or add to what is on the shelf: from the first of these on, sales are deducted. */
+const COUNT_TYPES: ('OPENING_BALANCE' | 'PURCHASE_RECEIPT' | 'ADJUSTMENT' | 'RECONCILIATION')[] = ['OPENING_BALANCE', 'PURCHASE_RECEIPT', 'ADJUSTMENT', 'RECONCILIATION'];
+
 /**
  * LEDGER mode stock rule for one order (Business Manager keeps quantities; the website only shows in/out of stock):
  *  - stock leaves the shelf when the driver marks the delivery DELIVERED (or WooCommerce marks it completed);
@@ -73,9 +76,10 @@ export async function resolveTarget(tx: Tx, wcProductId: number, wcVariationId: 
  */
 export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, orderId: number): Promise<void> {
   if ((await ledger.mode(tx)) !== 'LEDGER') return;
-  const o = await tx.orderCache.findUnique({ where: { id: orderId }, include: { items: true, deliveryJob: { select: { status: true } } } });
+  const o = await tx.orderCache.findUnique({ where: { id: orderId }, include: { items: true, deliveryJob: { select: { status: true, events: { where: { toStatus: 'DELIVERED' }, select: { occurredAt: true }, take: 1 } } } } });
   if (!o) return;
   const delivered = o.deliveryJob?.status === 'DELIVERED' || o.status === 'completed';
+  const deliveredAt = o.deliveryJob?.events[0]?.occurredAt ?? o.dateCompleted ?? new Date();
   const released = RELEASED_STATUSES.has(o.status);
   for (const line of o.items) {
     if (line.isBundleContainer) continue;
@@ -109,6 +113,12 @@ export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, ord
         });
       }
       continue;
+    }
+    // Stock is tracked from the owner's first count or receipt of the item: a sale that left before that (or an
+    // item never counted, e.g. old orders imported from the website) is already reflected in the count.
+    if (posted === 0 && delivered) {
+      const firstCount = await tx.inventoryMovement.findFirst({ where: { inventoryItemId: target.itemId, type: { in: COUNT_TYPES } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+      if (!firstCount || deliveredAt < firstCount.createdAt) continue;
     }
     const wanted = delivered ? -line.quantity * target.factor : 0;
     const delta = wanted - posted;

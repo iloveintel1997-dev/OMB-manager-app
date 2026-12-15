@@ -3,7 +3,7 @@ import { resetEnvCache } from '../../src/config/env';
 
 function make(existing: { topic: string; delivery_url: string; status: string }[], lastCheck?: string) {
   const created: { topic: string; secret: string; delivery_url: string }[] = [];
-  const settings: Record<string, unknown> = lastCheck ? { 'woo.webhooks.lastCheck': { at: lastCheck } } : {};
+  const settings: Record<string, unknown> = lastCheck ? { 'woo.webhooks.lastCheck': { at: lastCheck, site: process.env.WOO_BASE_URL ?? '' } } : {};
   const prisma = {
     systemSetting: {
       findUnique: async ({ where }: { where: { key: string } }) => (settings[where.key] ? { value: settings[where.key] } : null),

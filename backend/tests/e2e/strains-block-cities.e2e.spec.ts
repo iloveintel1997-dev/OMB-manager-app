@@ -43,8 +43,8 @@ describe('Strain pools, blocked customers, driver cities (e2e)', () => {
     const d = (await h.http().post('/drivers').set(auth(h.tokens.admin)).send({ name: 'City Driver', cities: ['Brampton', 'Barrie'] }).expect(201)).body;
     const after = (await h.http().get('/delivery-zones/website-cities').set(auth(h.tokens.admin)).expect(200)).body.regions;
     const find = (c: string) => after.flatMap((r: { cities: { city: string }[] }) => r.cities).find((x: { city: string }) => x.city === c);
-    expect(find('Brampton').drivers).toEqual([{ id: d.id, name: 'City Driver' }]);
-    expect(find('Barrie').drivers).toEqual([{ id: d.id, name: 'City Driver' }]);
+    expect(find('Brampton').drivers).toEqual([{ id: d.id, name: 'City Driver', isPrimary: false }]);
+    expect(find('Barrie').drivers).toEqual([{ id: d.id, name: 'City Driver', isPrimary: false }]);
     // Same city again reuses the zone.
     await h.http().patch(`/drivers/${d.id}`).set(auth(h.tokens.admin)).send({ cities: ['Brampton'] }).expect(200);
     expect(await h.prisma.deliveryZone.count({ where: { name: 'Brampton' } })).toBe(1);
@@ -80,5 +80,19 @@ describe('Strain pools, blocked customers, driver cities (e2e)', () => {
     const again = await h.prisma.deliveryJob.findFirstOrThrow({ where: { orderId: order.id }, include: { suggestedDriver: true } });
     expect(again.suggestedDriver?.name).toBe('City Driver');
     await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver }).expect(200);
+  });
+});
+
+describe('Reading delivery cities from the website page', () => {
+  it('takes regions (h3) and cities (li) from the "Where We Deliver" block only', async () => {
+    const { parseDeliveryCities } = await import('../../src/deliveries/website-cities');
+    const html = `<h2>Menu</h2><li>Shop</li><h2 class="x">Where We Deliver Across Ontario</h2><p>intro</p>
+      <h3>Greater Toronto Area</h3><ul><li><span>Toronto</span></li><li>Etobicoke</li></ul>
+      <h3>Simcoe County</h3><ul><li>Barrie</li><li>Innisfil</li><li>Barrie</li></ul><h2>Business Hours</h2><li>Flowers</li>`;
+    expect(parseDeliveryCities(html)).toEqual([
+      { region: 'Greater Toronto Area', cities: ['Toronto', 'Etobicoke'] },
+      { region: 'Simcoe County', cities: ['Barrie', 'Innisfil'] },
+    ]);
+    expect(parseDeliveryCities('<h2>About</h2>')).toBeNull();
   });
 });

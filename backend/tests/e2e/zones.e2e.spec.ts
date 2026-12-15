@@ -1,4 +1,5 @@
 import { auth, createHarness, Harness, signedWebhook, tick } from './harness';
+import { countedItem } from './harness';
 import { wooOrder } from '../fixtures/woo';
 
 /**
@@ -10,9 +11,9 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
   let downtown: number;
   beforeAll(async () => {
     h = await createHarness();
+    await countedItem(h, 501, 601, 10);
     // Notifications are logged even without FCM (status SKIPPED) so the flow can be verified.
     await h.http().post('/inventory/costs').set(auth(h.tokens.admin)).send({ wcProductId: 501, wcVariationId: 601, unitCost: '10.0000', effectiveFrom: '2026-01-01' }).expect(201);
-    await h.http().post('/inventory/adjustments').set(auth(h.tokens.admin)).set('Idempotency-Key', 'opening-501-601').send({ wcProductId: 501, wcVariationId: 601, quantityDelta: 10, reason: 'OPENING_BALANCE' }).expect(404); // item unknown before first sync
   });
   afterAll(async () => h.close());
 
@@ -121,7 +122,7 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     const s = (await h.http().get(`/deliveries/${job.id}/settlement`).set(auth(h.tokens.admin)).expect(200)).body;
     expect(s.profit).toMatchObject({ netProductRevenue: '60', cogs: '20', grossProfit: '40', deliveryRevenue: '10', driverCost: '8.00', contribution: '42.00', missingCostLines: 0 });
     expect(s.zone).toBe('Downtown');
-    expect(s.stock).toEqual([{ name: expect.any(String), quantitySold: 2, onHandNow: -2, unit: 'pcs', alert: 'OUT' }]); // only the delivered order (2) left the shelf; the other 2 orders are reserved
+    expect(s.stock).toEqual([{ name: expect.any(String), quantitySold: 2, onHandNow: 8, unit: 'pcs', alert: null }]); // only the delivered order (2) left the shelf; the other 2 orders are reserved
 
     const list = (await h.http().get('/deliveries/settlements').set(auth(h.tokens.admin)).expect(200)).body;
     expect(list.items).toHaveLength(1);

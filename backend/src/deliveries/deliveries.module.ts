@@ -12,7 +12,8 @@ import { canTransition } from './delivery-state';
 import { SynchronizationModule } from '../synchronization/synchronization.module';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { freezeSnapshotFromCache, deliverySettlement } from '../financials/delivery-settlement';
-import { refreshSuggestion, toStringArray } from './zones';
+import { refreshSuggestion } from './zones';
+import { cityZone } from './website-cities';
 import { ZonesController } from './zones.controller';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { syncOrderStock } from '../inventory/stock-units';
@@ -78,10 +79,9 @@ async function setDriverZones(tx: Prisma.TransactionClient, driverId: number, zo
 async function zonesForCities(tx: Prisma.TransactionClient, cities: string[]): Promise<number[]> {
   if (!cities.length) return [];
   const zones = await tx.deliveryZone.findMany();
-  const norm = (v: string) => v.trim().toLowerCase();
   const ids: number[] = [];
   for (const city of [...new Set(cities.map((c) => c.trim()))]) {
-    const found = zones.find((z) => norm(z.name) === norm(city)) ?? zones.find((z) => toStringArray(z.cities).length === 1 && toStringArray(z.cities).some((c) => norm(c) === norm(city)));
+    const found = cityZone(zones, city);
     if (found) {
       if (!found.isActive) await tx.deliveryZone.update({ where: { id: found.id }, data: { isActive: true } });
       ids.push(found.id);

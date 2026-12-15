@@ -39,6 +39,9 @@ export const envSchema = z.object({
   RECONCILE_PRODUCTS_HOURS: z.coerce.number().int().min(1).max(48).default(6),
   IMPORT_CUSTOMERS_HOURS: z.coerce.number().int().min(1).max(168).default(24),
 
+  /** Website page that lists the delivery cities ("Where We Deliver"), read once a day for the Zones screen. */
+  WEBSITE_DELIVERY_PAGE: z.string().default('/delivery/'),
+
   SYNC_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
   SYNC_TICK_BUDGET_MS: z.coerce.number().int().min(5000).max(100000).default(45000),
 

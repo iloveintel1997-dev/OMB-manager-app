@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { GRAM_SCALE, poolFactor, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
+import { syncWebsiteCities } from '../deliveries/website-cities';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema, wooGmt } from '../woocommerce/woo-schemas';
 import { normalizeOrder } from '../woocommerce/order-mapper';
@@ -250,6 +251,9 @@ export class SyncQueueService {
       case 'RECONCILE_ORDERS':
         await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
+      case 'SYNC_WEBSITE_CITIES':
+        await syncWebsiteCities(this.prisma);
+        return;
       case 'IMPORT_CUSTOMERS':
         await this.importCustomers(typeof p.startPage === 'number' && p.startPage > 1 ? p.startPage : 1);
         return;
@@ -449,6 +453,7 @@ export class SyncQueueService {
     await this.enqueueJob('RECONCILE_ORDERS', {}, { dedupeKey: `reconcile-orders:${e.RECONCILE_ORDERS_MINUTES}:${slotOrders}`, priority: 8 });
     await this.enqueueJob('RECONCILE_PRODUCTS', {}, { dedupeKey: `reconcile-products:${e.RECONCILE_PRODUCTS_HOURS}:${slotProducts}`, priority: 9 });
     await this.enqueueJob('IMPORT_CUSTOMERS', {}, { dedupeKey: `import-customers:${e.IMPORT_CUSTOMERS_HOURS}:${slotCustomers}`, priority: 9 });
+    await this.enqueueJob('SYNC_WEBSITE_CITIES', {}, { dedupeKey: `website-cities:${Math.floor(now.getTime() / 86_400_000)}`, priority: 9 });
     return `orders:${slotOrders}`;
   }
 }

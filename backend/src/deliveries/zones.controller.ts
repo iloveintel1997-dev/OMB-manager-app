@@ -5,7 +5,8 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-context';
 import { P } from '../common/permissions';
 import { idParam, ZodPipe } from '../common/validation';
-import { CITY_POSTCODE_PREFIXES, WEBSITE_CITIES } from './city-postcodes';
+import { CITY_POSTCODE_PREFIXES } from './city-postcodes';
+import { cityZone, syncWebsiteCities, websiteCities } from './website-cities';
 import { loadZones, matchZone, normalizePostcode, refreshSuggestion, toStringArray } from './zones';
 
 const prefixes = z.array(z.string().trim().min(1).max(7)).max(200).transform((a) => [...new Set(a.map(normalizePostcode).filter(Boolean))]);
@@ -48,23 +49,46 @@ export class ZonesController {
   }
 
   /**
-   * Delivery cities shown on the website, by region, with the zone and drivers already covering each one.
-   * Used by the Add / Edit driver screen.
+   * Delivery cities shown on the website (read from its Delivery page), by region, each with its zone, the drivers
+   * who cover it and deliveries waiting there. Used by the Zones screen and the Add / Edit driver screen.
    */
   @Get('website-cities')
   @RequirePermissions(P.DRIVERS_READ)
   async websiteCities() {
+    const src = await websiteCities(this.prisma);
     const zones = await this.prisma.deliveryZone.findMany({ include: { drivers: { include: { driver: { select: { id: true, name: true, employmentStatus: true } } } } } });
-    const norm = (v: string) => v.trim().toLowerCase();
+    const waiting = await this.prisma.deliveryJob.groupBy({ by: ['zoneId'], where: { status: 'READY' }, _count: { _all: true } });
+    const cityZoneIds = new Set<number>();
+    const regions = src.regions.map((r) => ({
+      region: r.region,
+      cities: r.cities.map((city) => {
+        const z = cityZone(zones, city);
+        if (z) cityZoneIds.add(z.id);
+        return {
+          city,
+          zoneId: z?.id ?? null,
+          drivers: (z?.drivers ?? []).filter((d) => d.driver.employmentStatus === 'ACTIVE').map((d) => ({ id: d.driver.id, name: d.driver.name, isPrimary: d.isPrimary })).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.name.localeCompare(b.name)),
+          readyDeliveries: z ? (waiting.find((w) => w.zoneId === z.id)?._count._all ?? 0) : 0,
+        };
+      }),
+    }));
     return {
-      regions: WEBSITE_CITIES.map((r) => ({
-        region: r.region,
-        cities: r.cities.map((city) => {
-          const z = zones.find((x) => norm(x.name) === norm(city)) ?? zones.find((x) => toStringArray(x.cities).length === 1 && toStringArray(x.cities).some((c) => norm(c) === norm(city)));
-          return { city, zoneId: z?.id ?? null, drivers: (z?.drivers ?? []).filter((d) => d.driver.employmentStatus === 'ACTIVE').map((d) => ({ id: d.driver.id, name: d.driver.name })) };
-        }),
-      })),
+      regions,
+      source: src.source,
+      fetchedAt: src.fetchedAt,
+      otherZoneIds: zones.filter((z) => !cityZoneIds.has(z.id)).map((z) => z.id),
+      unmatchedReadyDeliveries: waiting.find((w) => w.zoneId === null)?._count._all ?? 0,
     };
+  }
+
+  /** Re-reads the website's Delivery page now and creates a zone for any new city. */
+  @Post('website-cities/sync')
+  @RequirePermissions(P.DRIVERS_MANAGE)
+  async syncCities(@CurrentUser() u: AuthUser) {
+    const r = await syncWebsiteCities(this.prisma);
+    await this.audit.record({ actorUserId: u.id, action: 'zones.website_sync', entityType: 'delivery_zone', after: { ok: r.ok, created: r.created } });
+    await this.refreshWaiting();
+    return { ok: r.ok, created: r.created, error: r.error ?? null, cities: r.regions.reduce((a, x) => a + x.cities.length, 0) };
   }
 
   /** Preview which zone an address would fall into (for testing zone setup). */
