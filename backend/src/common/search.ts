@@ -34,3 +34,16 @@ export async function orderIdsMatching(db: Raw, term: string, limit = 2000): Pro
     ORDER BY o.date_created DESC LIMIT ${limit}`);
   return rows.map((r) => Number(r.id));
 }
+
+/**
+ * Ids of rows whose phone column contains these digits, ignoring spaces, dashes, brackets and +1
+ * ("416 555-0199" finds "+1 (416) 555-0199"). Compares in code so it works on any MySQL/MariaDB.
+ */
+export async function idsByPhoneDigits(db: Raw, table: string, column: string, digits: string, limit = 2000): Promise<number[]> {
+  const want = digits.replace(/\D/g, '');
+  if (want.length < 4) return [];
+  const rows = await db.$queryRaw<{ id: number | bigint; p: string | null }[]>(
+    Prisma.sql`SELECT id, ${Prisma.raw(column)} AS p FROM ${Prisma.raw(table)} WHERE ${Prisma.raw(column)} IS NOT NULL AND ${Prisma.raw(column)} <> ''`,
+  );
+  return rows.filter((r) => (r.p ?? '').replace(/\D/g, '').includes(want)).slice(0, limit).map((r) => Number(r.id));
+}

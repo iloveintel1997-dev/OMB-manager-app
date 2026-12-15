@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -119,8 +120,22 @@ internal fun deliveryColor(status: String): Color = when (status) {
     else -> Color(0xFF2F6FA5)
 }
 
+/** Orders tab: website orders, and orders taken by phone, text or WhatsApp, side by side. */
 @Composable
-fun OrdersScreen(api: OmbApi, onOpen: (Int) -> Unit) {
+fun OrdersScreen(api: OmbApi, me: Me, onOpen: (Int) -> Unit) {
+    var source by rememberSaveable { mutableStateOf("website") }
+    val canPhone = me.can(Perm.INVENTORY_READ)
+    Column(Modifier.fillMaxSize()) {
+        if (canPhone) androidx.compose.material3.TabRow(selectedTabIndex = if (source == "website") 0 else 1) {
+            androidx.compose.material3.Tab(selected = source == "website", onClick = { source = "website" }, text = { Text(t("Website")) }, icon = { Icon(Icons.Default.Public, null) })
+            androidx.compose.material3.Tab(selected = source == "phone", onClick = { source = "phone" }, text = { Text(t("Phone & message")) }, icon = { Icon(Icons.Default.Call, null) })
+        }
+        if (canPhone && source == "phone") ManualSalesScreen(api, me) else WebsiteOrders(api, onOpen)
+    }
+}
+
+@Composable
+private fun WebsiteOrders(api: OmbApi, onOpen: (Int) -> Unit) {
     var status by rememberSaveable { mutableStateOf<String?>("processing") }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }

@@ -39,7 +39,7 @@ describe('Strain pools, blocked customers, driver cities (e2e)', () => {
 
   it('adds a driver by website cities, one driver many areas', async () => {
     const cities = (await h.http().get('/delivery-zones/website-cities').set(auth(h.tokens.admin)).expect(200)).body.regions;
-    expect(cities.map((r: { region: string }) => r.region)).toEqual(['Greater Toronto Area', 'York Region', 'Simcoe County']);
+    expect(cities.map((r: { region: string }) => r.region)).toEqual(['Greater Toronto Area', 'York Region', 'Simcoe County']); // + Markham, West Gwillimbury, Milton added in the app
     const d = (await h.http().post('/drivers').set(auth(h.tokens.admin)).send({ name: 'City Driver', cities: ['Brampton', 'Barrie'] }).expect(201)).body;
     const after = (await h.http().get('/delivery-zones/website-cities').set(auth(h.tokens.admin)).expect(200)).body.regions;
     const find = (c: string) => after.flatMap((r: { cities: { city: string }[] }) => r.cities).find((x: { city: string }) => x.city === c);

@@ -20,6 +20,7 @@ import { seed } from './bootstrap/seed';
 import { handleWebsiteSwitch, resetStockOnce } from './bootstrap/website-switch';
 import { repairStaffLogins } from './bootstrap/staff-logins';
 import { refreshAllWaiting } from './deliveries/zones';
+import { ensureCityZones, websiteCities } from './deliveries/website-cities';
 import { ProductSyncService } from './synchronization/product-sync.service';
 
 export async function createApp(): Promise<NestExpressApplication> {
@@ -52,6 +53,8 @@ async function bootstrap() {
   }
   // Zone rules can change between versions (e.g. built-in city postal areas): re-check waiting deliveries.
   try {
+    // Every delivery city (website list + cities added in the app) has its own zone.
+    await ensureCityZones(app.get(PrismaService), (await websiteCities(app.get(PrismaService))).regions);
     await refreshAllWaiting(app.get(PrismaService) as never);
   } catch (err) {
     // eslint-disable-next-line no-console

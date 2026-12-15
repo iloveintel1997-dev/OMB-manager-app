@@ -10,6 +10,8 @@ import { InventoryLedgerService } from './inventory-ledger.service';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { GRAM_SCALE, resolveTarget } from './stock-units';
 import { loadCostLookup } from '../financials/cost-resolver';
+import { idsByPhoneDigits, idsMatching } from '../common/search';
+import { loadBlockList, phoneKey } from '../customers/blocking';
 
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
 const lineSchema = z
@@ -34,7 +36,12 @@ const createSchema = z.object({
   /** Final amount the customer pays; defaults to the sum of the lines. */
   total: money.optional(),
 });
-const listSchema = z.object({ days: z.coerce.number().int().min(1).max(366).default(30) });
+const listSchema = z.object({
+  days: z.coerce.number().int().min(1).max(366).default(30),
+  q: z.string().trim().max(80).optional(),
+  status: z.enum(['ACTIVE', 'VOIDED', 'all']).default('all'),
+});
+const lookupSchema = z.object({ phone: z.string().trim().min(7).max(40) });
 const voidSchema = z.object({ reason: z.string().min(1).max(255) });
 
 const dec = (v: Prisma.Decimal | string | number) => new Prisma.Decimal(v);
@@ -58,15 +65,60 @@ export class ManualSalesController {
   async list(@CurrentUser() u: AuthUser, @Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {
     const showMoney = hasPermission(u, P.FINANCIALS_VIEW);
     const since = new Date(Date.now() - q.days * 86400_000);
-    const rows = await this.prisma.manualSale.findMany({ where: { createdAt: { gte: since } }, include: { lines: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
-    const active = rows.filter((r) => r.status === 'ACTIVE');
+    const where: Prisma.ManualSaleWhereInput = { createdAt: { gte: since } };
+    if (q.status !== 'all') where.status = q.status;
+    if (q.q) {
+      const num = /^m?(\d+)$/i.exec(q.q.replace(/^#/, ''));
+      const ids = await idsMatching(this.prisma, 'manual_sales', ['customer_name', 'customer_phone', 'address', 'note'], q.q);
+      if (/^[\d\s()+.-]{4,}$/.test(q.q)) ids.push(...(await idsByPhoneDigits(this.prisma, 'manual_sales', 'customer_phone', q.q)));
+      where.id = { in: [...ids, ...(num ? [Number(num[1])] : [])] };
+    }
+    const rows = await this.prisma.manualSale.findMany({ where, include: { lines: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
+    // Summary always counts every non-cancelled order of the period, whatever the filter.
+    const all = q.status === 'all' && !q.q ? rows : await this.prisma.manualSale.findMany({ where: { createdAt: { gte: since }, status: 'ACTIVE' }, select: { total: true, costTotal: true, status: true } });
+    const active = all.filter((r) => r.status === 'ACTIVE');
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const blocks = await loadBlockList(this.prisma);
     return {
       summary: {
         count: active.length,
+        today: rows.filter((r) => r.status === 'ACTIVE' && r.createdAt >= startOfToday).length,
         total: showMoney ? active.reduce((a, r) => a.add(r.total), dec(0)).toFixed(2) : undefined,
         profit: showMoney && active.every((r) => r.costTotal != null) ? active.reduce((a, r) => a.add(r.total).sub(r.costTotal ?? 0), dec(0)).toFixed(2) : undefined,
       },
-      items: rows.map((r) => this.view(r, showMoney)),
+      items: rows.map((r) => ({ ...this.view(r, showMoney), customerBlocked: !!blocks.match({ customerRefId: null, customerPhone: r.customerPhone }) })),
+    };
+  }
+
+  /**
+   * Fills in a message order from the phone number: the website customer with that number (name, city, blocked)
+   * and the last message order from it (name, address).
+   */
+  @Get('customer-lookup')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async lookup(@CurrentUser() u: AuthUser, @Query(new ZodPipe(lookupSchema)) q: z.infer<typeof lookupSchema>) {
+    const key = phoneKey(q.phone);
+    if (!key) return { found: false };
+    const digits = key.slice(-7);
+    const candidates = await idsByPhoneDigits(this.prisma, 'customer_reference_records', 'phone', digits, 50);
+    const customers = candidates.length ? await this.prisma.customerReferenceRecord.findMany({ where: { id: { in: candidates } }, orderBy: { lastOrderAt: 'desc' } }) : [];
+    const customer = customers.find((c) => phoneKey(c.phone) === key) ?? null;
+    const saleIds = await idsByPhoneDigits(this.prisma, 'manual_sales', 'customer_phone', digits, 50);
+    const sales = saleIds.length ? await this.prisma.manualSale.findMany({ where: { id: { in: saleIds } }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } }) : [];
+    const mine = sales.filter((x) => phoneKey(x.customerPhone) === key);
+    const last = mine[0];
+    const showCustomer = hasPermission(u, P.CUSTOMERS_READ);
+    return {
+      found: !!(customer || last),
+      name: last?.customerName ?? customer?.displayName ?? null,
+      address: last?.address ?? null,
+      city: customer?.city ?? null,
+      customerId: showCustomer ? customer?.id ?? null : null,
+      websiteOrders: customer?.orderCount ?? 0,
+      messageOrders: mine.filter((x) => x.status === 'ACTIVE').length,
+      blocked: customer?.blockedAt ? { reason: customer.blockedReason } : (await loadBlockList(this.prisma)).match({ customerRefId: null, customerPhone: q.phone }) ? { reason: null } : null,
+      lastOrder: last ? { number: `M${last.id}`, createdAt: last.createdAt.toISOString(), lines: last.lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId, name: l.name, quantity: l.quantity, grams: l.grams?.toString() ?? null, lineTotal: l.lineTotal.toFixed(2) })) } : null,
     };
   }
 

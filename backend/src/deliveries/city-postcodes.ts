@@ -27,6 +27,7 @@ export const CITY_POSTCODE_PREFIXES: Record<string, string[]> = {
   Woodbridge: ['L4H', 'L4L'],
   'East Gwillimbury': ['L9N'],
   Bradford: ['L3Z'],
+  'West Gwillimbury': ['L3Z'],
   Innisfil: ['L9S'],
   Barrie: ['L4M', 'L4N', 'L9J'],
   Hamilton: ['L8E', 'L8G', 'L8H', 'L8J', 'L8K', 'L8L', 'L8M', 'L8N', 'L8P', 'L8R', 'L8S', 'L8T', 'L8V', 'L8W', 'L9A', 'L9B', 'L9C', 'L9G', 'L9H', 'L9K'],

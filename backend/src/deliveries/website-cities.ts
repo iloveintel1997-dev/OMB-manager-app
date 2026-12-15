@@ -46,12 +46,51 @@ export function parseDeliveryCities(html: string): CityRegion[] | null {
   return total >= 3 && total <= 200 ? regions.filter((r) => r.cities.length) : null;
 }
 
-/** The website's delivery cities as last read from the Delivery page, or the built-in copy. */
-export async function websiteCities(db: Db): Promise<{ regions: CityRegion[]; fetchedAt: string | null; source: 'website' | 'built-in' }> {
+export interface ExtraCity {
+  city: string;
+  region: string;
+}
+const EXTRA_SETTING = 'delivery.extraCities';
+/** Cities the owner delivers to that the website's Delivery page does not list (asked for on 2026-12-15). */
+const DEFAULT_EXTRA: ExtraCity[] = [
+  { city: 'Markham', region: 'York Region' },
+  { city: 'West Gwillimbury', region: 'Simcoe County' },
+  { city: 'Milton', region: 'Greater Toronto Area' },
+];
+
+/** Cities added in the app on top of the website's list. */
+export async function extraCities(db: Db): Promise<ExtraCity[]> {
+  const s = await db.systemSetting.findUnique({ where: { key: EXTRA_SETTING } });
+  const v = s?.value as { cities?: ExtraCity[] } | null;
+  return Array.isArray(v?.cities) ? v!.cities : DEFAULT_EXTRA;
+}
+
+export async function saveExtraCities(db: Db, cities: ExtraCity[]) {
+  const value = { cities } as never;
+  await db.systemSetting.upsert({ where: { key: EXTRA_SETTING }, create: { key: EXTRA_SETTING, value }, update: { value } });
+}
+
+/** Adds the extra cities into their regions (a new region is added at the end), skipping cities already listed. */
+export function mergeExtraCities(regions: CityRegion[], extra: ExtraCity[]): { regions: CityRegion[]; added: string[] } {
+  const out = regions.map((r) => ({ region: r.region, cities: [...r.cities] }));
+  const added: string[] = [];
+  for (const e of extra) {
+    if (out.some((r) => r.cities.some((c) => norm(c) === norm(e.city)))) continue;
+    let r = out.find((x) => norm(x.region) === norm(e.region));
+    if (!r) out.push((r = { region: e.region, cities: [] }));
+    r.cities.push(e.city);
+    added.push(e.city);
+  }
+  return { regions: out, added };
+}
+
+/** The delivery cities: the website's Delivery page as last read (or the built-in copy), plus cities added in the app. */
+export async function websiteCities(db: Db): Promise<{ regions: CityRegion[]; fetchedAt: string | null; source: 'website' | 'built-in'; extra: string[] }> {
   const s = await db.systemSetting.findUnique({ where: { key: SETTING } });
   const v = s?.value as { regions?: CityRegion[]; fetchedAt?: string } | null;
-  if (v?.regions?.length) return { regions: v.regions, fetchedAt: v.fetchedAt ?? null, source: 'website' };
-  return { regions: WEBSITE_CITIES, fetchedAt: null, source: 'built-in' };
+  const base = v?.regions?.length ? v.regions : WEBSITE_CITIES;
+  const merged = mergeExtraCities(base, await extraCities(db));
+  return { regions: merged.regions, fetchedAt: v?.fetchedAt ?? null, source: v?.regions?.length ? 'website' : 'built-in', extra: merged.added };
 }
 
 /** Zone that stands for a city: one named after it, else a zone listing only that city. */
@@ -98,7 +137,7 @@ export async function syncWebsiteCities(db: Db): Promise<{ ok: boolean; regions:
   }
   if (regions) await db.systemSetting.upsert({ where: { key: SETTING }, create: { key: SETTING, value: { regions, fetchedAt: new Date().toISOString() } as never }, update: { value: { regions, fetchedAt: new Date().toISOString() } as never } });
   else new Logger('WebsiteCities').warn(`Could not read delivery cities: ${error ?? 'no website'}`);
-  const list = regions ?? (await websiteCities(db)).regions;
+  const list = (await websiteCities(db)).regions;
   const { created } = await ensureCityZones(db, list);
   return { ok: !!regions, regions: list, created, error };
 }

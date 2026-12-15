@@ -295,7 +295,7 @@ data class Zone(
 @Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null, val cities: List<String> = emptyList())
 @Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null)
 @Serializable data class WebsiteCityDriver(val id: Int, val name: String, val isPrimary: Boolean = false)
-@Serializable data class WebsiteCity(val city: String, val zoneId: Int? = null, val drivers: List<WebsiteCityDriver> = emptyList(), val readyDeliveries: Int = 0)
+@Serializable data class WebsiteCity(val city: String, val extra: Boolean = false, val zoneId: Int? = null, val drivers: List<WebsiteCityDriver> = emptyList(), val readyDeliveries: Int = 0)
 @Serializable data class WebsiteRegion(val region: String, val cities: List<WebsiteCity>)
 @Serializable data class WebsiteCities(val regions: List<WebsiteRegion>, val source: String = "built-in", val fetchedAt: String? = null, val otherZoneIds: List<Int> = emptyList(), val unmatchedReadyDeliveries: Int = 0)
 @Serializable data class CitySyncResult(val ok: Boolean, val created: List<String> = emptyList(), val error: String? = null, val cities: Int = 0)
@@ -423,8 +423,9 @@ data class StockBlock(
     val cost: String? = null,
     val profit: String? = null,
     val lines: List<ManualSaleLine> = emptyList(),
+    val customerBlocked: Boolean = false,
 )
-@Serializable data class ManualSaleSummary(val count: Int = 0, val total: String? = null, val profit: String? = null)
+@Serializable data class ManualSaleSummary(val count: Int = 0, val today: Int = 0, val total: String? = null, val profit: String? = null)
 @Serializable data class ManualSaleList(val summary: ManualSaleSummary = ManualSaleSummary(), val items: List<ManualSale> = emptyList())
 @Serializable data class VoidRequest(val reason: String)
 
@@ -483,3 +484,19 @@ data class StockBlock(
 @Serializable data class WebStatusResult(val status: String, val done: Int = 0, val pending: Int = 0)
 
 @Serializable data class DriverDeleteResult(val ok: Boolean = true, val archived: Boolean = false)
+@Serializable data class ExtraCityRequest(val city: String, val region: String)
+@Serializable data class OkResult(val ok: Boolean = true)
+@Serializable data class ManualLookupLine(val wcProductId: Int, val wcVariationId: Int = 0, val name: String, val quantity: Int = 1, val grams: String? = null, val lineTotal: String)
+@Serializable data class ManualLookupOrder(val number: String, val createdAt: String, val lines: List<ManualLookupLine> = emptyList())
+@Serializable data class ManualLookupBlock(val reason: String? = null)
+@Serializable data class ManualCustomerLookup(
+    val found: Boolean = false,
+    val name: String? = null,
+    val address: String? = null,
+    val city: String? = null,
+    val customerId: Int? = null,
+    val websiteOrders: Int = 0,
+    val messageOrders: Int = 0,
+    val blocked: ManualLookupBlock? = null,
+    val lastOrder: ManualLookupOrder? = null,
+)

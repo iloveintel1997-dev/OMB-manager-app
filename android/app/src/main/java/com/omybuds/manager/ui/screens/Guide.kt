@@ -95,6 +95,7 @@ object Guides {
                 "Tap an order to open it: delivery, customer (call / map), items, totals, profit and notes.",
                 "Inside an order: Choose driver (the suggested driver is on top), Complete order, Add internal note.",
                 "\"Complete order\" closes the order here and on the website at once, so nobody needs to open WordPress.",
+                "\"Phone & message\" tab: orders taken by phone, text or WhatsApp. Type the phone number first: a returning customer's name and address fill in, and \"Repeat last order\" adds their last items. Stock is taken when you save.",
             ),
             listOf(
                 "Tìm theo số đơn, tên hoặc số điện thoại. Lọc theo trạng thái ở phía trên.",
@@ -102,6 +103,7 @@ object Guides {
                 "Chạm vào đơn để mở: giao hàng, khách (gọi / bản đồ), sản phẩm, tổng tiền, lợi nhuận và ghi chú.",
                 "Trong đơn: Chọn tài xế (tài xế gợi ý ở trên cùng), Hoàn tất đơn, Thêm ghi chú nội bộ.",
                 "\"Hoàn tất đơn\" đóng đơn trong app và trên website cùng lúc, không cần vào WordPress.",
+                "Tab \"Điện thoại & tin nhắn\": đơn nhận qua điện thoại, tin nhắn hoặc WhatsApp. Nhập số điện thoại trước: tên và địa chỉ khách quen tự điền, \"Lặp lại đơn trước\" thêm lại các món lần trước. Kho bị trừ khi bấm lưu.",
             ),
             "If the website is busy, the app retries by itself within a few minutes.",
             "Nếu website đang bận, app tự thử lại trong vài phút.",

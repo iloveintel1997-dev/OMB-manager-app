@@ -42,6 +42,8 @@ interface OmbApi {
     @PUT("delivery-zones/{id}/drivers") suspend fun setZoneDrivers(@Path("id") id: Int, @Body body: ZoneDriversRequest): ZoneList
     @GET("delivery-zones/website-cities") suspend fun websiteCities(): WebsiteCities
     @POST("delivery-zones/website-cities/sync") suspend fun syncWebsiteCities(): CitySyncResult
+    @POST("delivery-zones/website-cities/extra") suspend fun addExtraCity(@Body body: ExtraCityRequest): OkResult
+    @DELETE("delivery-zones/website-cities/extra/{city}") suspend fun removeExtraCity(@Path("city") city: String): OkResult
     @GET("delivery-zones/match") suspend fun matchZone(@Query("postcode") postcode: String?, @Query("city") city: String?): ZoneMatch
 
     @GET("deliveries/{id}/settlement") suspend fun settlement(@Path("id") id: Int): Settlement
@@ -52,7 +54,8 @@ interface OmbApi {
     @POST("driver/deliveries/{id}/status") suspend fun driverStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
 
     @GET("inventory/items") suspend fun inventory(@Query("q") q: String?, @Query("filter") filter: String, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): Page<InventoryItem>
-    @GET("manual-sales") suspend fun manualSales(@Query("days") days: Int = 30): ManualSaleList
+    @GET("manual-sales") suspend fun manualSales(@Query("days") days: Int = 30, @Query("q") q: String? = null, @Query("status") status: String? = null): ManualSaleList
+    @GET("manual-sales/customer-lookup") suspend fun manualCustomerLookup(@Query("phone") phone: String): ManualCustomerLookup
     @POST("manual-sales") suspend fun createManualSale(@Header("Idempotency-Key") key: String, @Body body: ManualSaleRequest): ManualSale
     @POST("manual-sales/{id}/void") suspend fun voidManualSale(@Path("id") id: Int, @Body body: VoidRequest): ManualSale
     @GET("inventory/products") suspend fun stockProducts(@Query("q") q: String?, @Query("filter") filter: String): StockOverview

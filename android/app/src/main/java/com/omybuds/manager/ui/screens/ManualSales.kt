@@ -1,5 +1,12 @@
 package com.omybuds.manager.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import com.omybuds.manager.data.api.ManualCustomerLookup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -95,7 +102,7 @@ private data class DraftLine(
 ) {
     val title: String get() = product.name + when {
         grams != null -> " · ${fmtNum(grams)} g"
-        variation != null -> " · ${variation.option}"
+        variation != null && variation.option.isNotBlank() -> " · ${variation.option}"
         else -> ""
     }
 }
@@ -106,7 +113,11 @@ private fun BigDecimal.plain() = setScale(2, RoundingMode.HALF_UP).toPlainString
 /** Orders that came by text message, WhatsApp or phone: stock is taken from Inventory as soon as you save. */
 @Composable
 fun ManualSalesScreen(api: OmbApi, me: Me) {
-    val loader = rememberLoader("manual") { api.manualSales(30) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf("all") }
+    var days by rememberSaveable { mutableStateOf(30) }
+    val loader = rememberLoader("manual", submitted, status, days) { api.manualSales(days, submitted.ifBlank { null }, status) }
     var editing by remember { mutableStateOf(false) }
     var voiding by remember { mutableStateOf<ManualSale?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -123,8 +134,9 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     ) {
                         Column(Modifier.padding(16.dp)) {
-                            Text(t("Message orders · last 30 days"), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                            Text(tf("Phone & message orders · last %s days", days), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.padding(top = 6.dp)) {
+                                SummaryFigure(t("Today"), data.summary.today.toString())
                                 SummaryFigure(t("Orders"), data.summary.count.toString())
                                 data.summary.total?.let { SummaryFigure(t("Sales"), Fmt.money(it)) }
                                 data.summary.profit?.let { SummaryFigure(t("Gross profit"), Fmt.money(it)) }
@@ -136,8 +148,20 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
                         }
                     }
                 }
+                item {
+                    OutlinedTextField(
+                        query, { query = it; if (it.isEmpty()) submitted = "" }, singleLine = true, placeholder = { Text(t("Search name, phone, address or M-number")) },
+                        leadingIcon = { Icon(Icons.Filled.Search, null) }, shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submitted = query.trim() }),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    )
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("all" to "All", "ACTIVE" to "Active", "VOIDED" to "Cancelled").forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(t(l)) }) }
+                        listOf(7, 30, 90).forEach { d -> FilterChip(selected = days == d, onClick = { days = d }, label = { Text(tf("%s days", d)) }) }
+                    }
+                }
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
-                if (data.items.isEmpty()) item { EmptyBox(t("No message orders yet")) }
+                if (data.items.isEmpty()) item { EmptyBox(if (submitted.isNotBlank()) t("No match") else t("No message orders yet")) }
                 items(data.items, key = { it.id }) { s -> ManualSaleCard(s, canEdit) { voiding = s } }
                 item { Spacer(Modifier.height(88.dp)) }
             }
@@ -145,7 +169,7 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
         if (canEdit) ExtendedFloatingActionButton(
             onClick = { editing = true },
             icon = { Icon(Icons.Filled.Add, null) },
-            text = { Text(t("New message order")) },
+            text = { Text(t("New phone order")) },
             containerColor = Brand, contentColor = Color.White,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
@@ -212,6 +236,16 @@ private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, onVoid: () -> Unit) 
             val who = listOfNotNull(s.customerName, s.customerPhone).joinToString(" · ")
             Text(Fmt.dateTime(s.createdAt) + if (who.isNotBlank()) " · $who" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             s.address?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (s.customerBlocked) StatusChip("cancelled", t("Blocked customer"))
+            s.customerPhone?.takeIf { it.any(Char::isDigit) }?.let { phone ->
+                val ctx = LocalContext.current
+                val digits = phone.filter(Char::isDigit).let { if (it.length == 10) "1$it" else it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))) } }) { Icon(Icons.Filled.Call, null, Modifier.width(16.dp)); Text(" " + t("Call")) }
+                    OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits"))) } }) { Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.width(16.dp)); Text(" WhatsApp") }
+                    OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone"))) } }) { Text(t("Text")) }
+                }
+            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             s.lines.forEach { l ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
@@ -236,7 +270,7 @@ private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, onVoid: () -> Unit) 
 private fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (ManualSale) -> Unit) {
     val idemKey = remember { UUID.randomUUID().toString() }
     val lines = remember { mutableStateListOf<DraftLine>() }
-    var channel by remember { mutableStateOf("Text") }
+    var channel by remember { mutableStateOf("Phone") }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
@@ -248,21 +282,57 @@ private fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manua
     val scope = rememberCoroutineScope()
     val sum = lines.fold(BigDecimal.ZERO) { a, l -> a + l.lineTotal }
     val totalOk = totalText.isBlank() || totalText.toBigDecimalOrNull() != null
+    var lookup by remember { mutableStateOf<ManualCustomerLookup?>(null) }
+    // Look the number up once it is complete (10+ digits), after a short pause in typing.
+    LaunchedEffect(phone) {
+        lookup = null
+        if (phone.count(Char::isDigit) >= 10) {
+            kotlinx.coroutines.delay(400)
+            lookup = runCatching { api.manualCustomerLookup(phone) }.getOrNull()
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, t("Close")) }
-                    Text(t("New message order"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(t("New phone order"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(t("Came by"), fontWeight = FontWeight.SemiBold)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Text", "WhatsApp", "Phone", "Other").forEach { c -> FilterChip(selected = channel == c, onClick = { channel = c }, label = { Text(t(c)) }) }
+                        listOf("Phone", "Text", "WhatsApp", "Other").forEach { c -> FilterChip(selected = channel == c, onClick = { channel = c }, label = { Text(t(c)) }) }
+                    }
+                    OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text(t("Type the number first: a returning customer's details fill in.")) })
+                    lookup?.takeIf { it.found }?.let { lk ->
+                        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = if (lk.blocked != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer)) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                if (lk.blocked != null) Text(t("Blocked customer") + (lk.blocked.reason?.let { ": $it" } ?: ""), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                                Text(tf("Returning customer: %s", lk.name ?: "?"), fontWeight = FontWeight.SemiBold)
+                                Text(tf("%s website orders · %s phone/message orders", lk.websiteOrders, lk.messageOrders), style = MaterialTheme.typography.bodySmall)
+                                lk.lastOrder?.let { lo -> Text(tf("Last: %s · %s", lo.number, lo.lines.joinToString { l -> if (l.grams == null) "${l.quantity} × ${l.name}" else l.name }), style = MaterialTheme.typography.bodySmall) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = {
+                                        if (name.isBlank()) name = lk.name ?: ""
+                                        if (address.isBlank()) address = lk.address ?: lk.city ?: ""
+                                    }) { Text(t("Use details")) }
+                                    lk.lastOrder?.let { lo ->
+                                        TextButton(onClick = {
+                                            if (name.isBlank()) name = lk.name ?: ""
+                                            if (address.isBlank()) address = lk.address ?: lk.city ?: ""
+                                            lo.lines.forEach { l ->
+                                                val total = l.lineTotal.toBigDecimalOrNull() ?: BigDecimal.ZERO
+                                                lines.add(DraftLine(StockProduct(l.wcProductId, l.name), if (l.wcVariationId != 0) StockVariation(l.wcVariationId, option = "") else null, l.grams?.toDoubleOrNull(), l.quantity, total))
+                                            }
+                                        }) { Text(t("Repeat last order")) }
+                                    }
+                                }
+                            }
+                        }
                     }
                     OutlinedTextField(name, { name = it }, label = { Text(t("Customer name (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(address, { address = it }, label = { Text(t("Address (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                     Text(t("Products"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))

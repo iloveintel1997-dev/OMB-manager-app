@@ -10,6 +10,17 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            14, "0.3.7",
+            en = listOf(
+                "Orders: the Orders tab now has two parts, Website and Phone & message. Phone orders moved here from More, with search, filters, call/WhatsApp buttons, and a returning-customer check by phone number (repeat their last order in one tap).",
+                "Zones: Markham, West Gwillimbury and Milton added. Owners can add or remove cities that the website does not list (Zones → Add city).",
+            ),
+            vi = listOf(
+                "Đơn hàng: tab Đơn hàng giờ có 2 phần, Website và Điện thoại & tin nhắn. Đơn điện thoại đã chuyển từ mục Thêm sang đây, có tìm kiếm, bộ lọc, nút gọi/WhatsApp, và tự nhận khách quen theo số điện thoại (lặp lại đơn trước chỉ 1 chạm).",
+                "Khu vực: đã thêm Markham, West Gwillimbury và Milton. Chủ shop có thể tự thêm/bỏ thành phố mà website chưa ghi (Khu vực → Thêm thành phố).",
+            ),
+        ),
+        ReleaseNotes(
             13, "0.3.6",
             en = listOf(
                 "Connected to the live shop omybuds.com.",

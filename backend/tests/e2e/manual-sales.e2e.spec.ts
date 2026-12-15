@@ -75,4 +75,22 @@ describe('Message orders (e2e)', () => {
     expect(after.body.summary.count).toBe(0);
     expect(after.body.items[0].status).toBe('VOIDED');
   });
+
+  it('searches by name, phone or number, filters by status, and fills a repeat customer from the phone', async () => {
+    const order = { ...body, customerName: 'Jordan Lee', customerPhone: '+1 (416) 555-0199', address: '12 King St W, Toronto', lines: [{ wcProductId: 950, quantity: 2 }] };
+    const r = (await h.http().post('/manual-sales').set(auth(h.tokens.admin)).set('Idempotency-Key', 'ms-adm-000010').send(order).expect(200)).body;
+    const get = async (qs: string) => (await h.http().get(`/manual-sales?${qs}`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect((await get('q=jordan')).items.map((x: { id: number }) => x.id)).toEqual([r.id]);
+    expect((await get('q=5550199')).items.map((x: { id: number }) => x.id)).toEqual([r.id]);
+    expect((await get(`q=M${r.id}`)).items.map((x: { id: number }) => x.id)).toEqual([r.id]);
+    expect((await get('status=VOIDED')).items.every((x: { status: string }) => x.status === 'VOIDED')).toBe(true);
+    expect((await get('status=ACTIVE')).items.map((x: { id: number }) => x.id)).toEqual([r.id]);
+    expect((await get('')).summary.today).toBe(1);
+
+    const look = (await h.http().get('/manual-sales/customer-lookup?phone=4165550199').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(look).toMatchObject({ found: true, name: 'Jordan Lee', address: '12 King St W, Toronto', messageOrders: 1, blocked: null });
+    expect(look.lastOrder.lines[0]).toMatchObject({ wcProductId: 950, quantity: 2 });
+    expect((await h.http().get('/manual-sales/customer-lookup?phone=6475550000').set(auth(h.tokens.admin)).expect(200)).body.found).toBe(false);
+    await h.http().get('/manual-sales/customer-lookup?phone=4165550199').set(auth(h.tokens.driver)).expect(403);
+  });
 });

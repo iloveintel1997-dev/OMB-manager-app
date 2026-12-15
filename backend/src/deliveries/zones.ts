@@ -39,12 +39,15 @@ export function matchZone(zones: ZoneDef[], address: { postcode?: string | null;
   const pc = normalizePostcode(address.postcode);
   const active = zones.filter((z) => z.isActive);
   if (pc) {
-    let best: { zone: ZoneDef; len: number } | null = null;
+    let best: { zone: ZoneDef; len: number; namesCity: boolean } | null = null;
     for (const z of active) {
       // Typed prefixes plus the built-in postal areas of any city the zone lists (e.g. Mississauga → L4T…L5W).
       for (const raw of [...z.postcodePrefixes, ...z.cities.flatMap(prefixesForCity), ...prefixesForCity(z.name)]) {
         const p = normalizePostcode(raw);
-        if (p && pc.startsWith(p) && (!best || p.length > best.len)) best = { zone: z, len: p.length };
+        // Longest prefix wins; on a tie (two towns sharing a postal area, e.g. Bradford / West Gwillimbury L3Z) the
+        // zone that names the address's city wins.
+        const namesCity = !!address.city && (normCity(z.name) === normCity(address.city) || z.cities.some((c) => normCity(c) === normCity(address.city)));
+        if (p && pc.startsWith(p) && (!best || p.length > best.len || (p.length === best.len && namesCity && !best.namesCity))) best = { zone: z, len: p.length, namesCity };
       }
     }
     if (best) return { zone: best.zone, reason: `postal code ${pc.slice(0, 3)} ${pc.slice(3)}`.trim() + ` matches ${best.zone.name}` };

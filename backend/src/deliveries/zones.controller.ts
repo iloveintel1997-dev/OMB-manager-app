@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -6,13 +6,14 @@ import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-contex
 import { P } from '../common/permissions';
 import { idParam, ZodPipe } from '../common/validation';
 import { CITY_POSTCODE_PREFIXES } from './city-postcodes';
-import { cityZone, syncWebsiteCities, websiteCities } from './website-cities';
+import { cityZone, ensureCityZones, extraCities, saveExtraCities, syncWebsiteCities, websiteCities } from './website-cities';
 import { loadZones, matchZone, normalizePostcode, refreshSuggestion, toStringArray } from './zones';
 
 const prefixes = z.array(z.string().trim().min(1).max(7)).max(200).transform((a) => [...new Set(a.map(normalizePostcode).filter(Boolean))]);
 const cities = z.array(z.string().trim().min(1).max(80)).max(50).transform((a) => [...new Set(a)]);
 const zoneCreate = z.object({ name: z.string().trim().min(1).max(80), postcodePrefixes: prefixes.default([]), cities: cities.default([]) }).refine((z) => z.postcodePrefixes.length || z.cities.length, 'Give at least one postal-code prefix or city');
 const zoneUpdate = z.object({ name: z.string().trim().min(1).max(80).optional(), postcodePrefixes: prefixes.optional(), cities: cities.optional(), isActive: z.boolean().optional() });
+const extraCity = z.object({ city: z.string().trim().min(2).max(60), region: z.string().trim().min(2).max(80) });
 const zoneDrivers = z.object({ drivers: z.array(z.object({ driverId: z.number().int().positive(), isPrimary: z.boolean().default(false) })).max(50) }).refine((b) => b.drivers.filter((d) => d.isPrimary).length <= 1, 'Only one primary driver per zone');
 
 @Controller('delivery-zones')
@@ -66,6 +67,7 @@ export class ZonesController {
         if (z) cityZoneIds.add(z.id);
         return {
           city,
+          extra: src.extra.includes(city),
           zoneId: z?.id ?? null,
           drivers: (z?.drivers ?? []).filter((d) => d.driver.employmentStatus === 'ACTIVE').map((d) => ({ id: d.driver.id, name: d.driver.name, isPrimary: d.isPrimary })).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.name.localeCompare(b.name)),
           readyDeliveries: z ? (waiting.find((w) => w.zoneId === z.id)?._count._all ?? 0) : 0,
@@ -89,6 +91,33 @@ export class ZonesController {
     await this.audit.record({ actorUserId: u.id, action: 'zones.website_sync', entityType: 'delivery_zone', after: { ok: r.ok, created: r.created } });
     await this.refreshWaiting();
     return { ok: r.ok, created: r.created, error: r.error ?? null, cities: r.regions.reduce((a, x) => a + x.cities.length, 0) };
+  }
+
+  /** Adds a delivery city that the website's Delivery page does not list; it gets its own zone at once. */
+  @Post('website-cities/extra')
+  @RequirePermissions(P.DRIVERS_MANAGE)
+  async addExtraCity(@CurrentUser() u: AuthUser, @Body(new ZodPipe(extraCity)) b: z.infer<typeof extraCity>) {
+    const list = await extraCities(this.prisma);
+    const all = (await websiteCities(this.prisma)).regions.flatMap((r) => r.cities);
+    if (all.some((c) => c.toLowerCase() === b.city.toLowerCase())) throw new BadRequestException(`${b.city} is already in the list`);
+    await saveExtraCities(this.prisma, [...list, { city: b.city, region: b.region }]);
+    await ensureCityZones(this.prisma, (await websiteCities(this.prisma)).regions);
+    await this.audit.record({ actorUserId: u.id, action: 'zones.city_add', entityType: 'delivery_zone', after: b });
+    await this.refreshWaiting();
+    return { ok: true };
+  }
+
+  /** Removes a city added in the app. Its zone stays (under "Other zones") so drivers and orders keep it. */
+  @Delete('website-cities/extra/:city')
+  @HttpCode(200)
+  @RequirePermissions(P.DRIVERS_MANAGE)
+  async removeExtraCity(@CurrentUser() u: AuthUser, @Param('city') city: string) {
+    const list = await extraCities(this.prisma);
+    const next = list.filter((e) => e.city.toLowerCase() !== city.trim().toLowerCase());
+    if (next.length === list.length) throw new NotFoundException();
+    await saveExtraCities(this.prisma, next);
+    await this.audit.record({ actorUserId: u.id, action: 'zones.city_remove', entityType: 'delivery_zone', before: { city } });
+    return { ok: true };
   }
 
   /** Preview which zone an address would fall into (for testing zone setup). */

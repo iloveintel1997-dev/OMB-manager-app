@@ -48,6 +48,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Close
+import com.omybuds.manager.data.api.ExtraCityRequest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -243,6 +246,8 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
     var testCode by remember { mutableStateOf("") }
     var testResult by remember { mutableStateOf<String?>(null) }
     var showOther by rememberSaveable { mutableStateOf(false) }
+    var addingCity by remember { mutableStateOf(false) }
+    var removingCity by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     Box(Modifier.fillMaxSize()) {
@@ -275,6 +280,7 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
                 }
                 item {
                     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                      Column {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Public, null, tint = OmbGreen)
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -296,6 +302,11 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
                                 }
                             }) { Icon(Icons.Filled.Sync, null, Modifier.size(16.dp)); Text(" " + t("Sync")) }
                         }
+                        if (canManage) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("A city you deliver to is missing from the website list?"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { addingCity = true }) { Icon(Icons.Filled.Add, null, Modifier.size(16.dp)); Text(" " + t("Add city")) }
+                        }
+                      }
                     }
                 }
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
@@ -311,7 +322,7 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
                             Column {
                                 r.cities.forEachIndexed { idx, c ->
                                     if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                                    CityRow(c, enabled = canManage && c.zoneId != null && byId[c.zoneId] != null) { byId[c.zoneId]?.let { driversFor = it } }
+                                    CityRow(c, enabled = canManage && c.zoneId != null && byId[c.zoneId] != null, onRemove = if (canManage && c.extra) ({ removingCity = c.city }) else null) { byId[c.zoneId]?.let { driversFor = it } }
                                 }
                             }
                         }
@@ -360,6 +371,22 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
             message = try { if (z == null) api.createZone(req) else api.updateZone(z.id, req); loader.reload(); t("Zone saved. Waiting deliveries were re-checked.") } catch (e: Exception) { e.userMessage() }
         }
     }
+    if (addingCity) {
+        val regions = ((loader.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.second?.regions ?: emptyList()).map { it.region }
+        AddCityDialog(regions, onDismiss = { addingCity = false }) { city, region ->
+            addingCity = false
+            scope.launch { message = try { api.addExtraCity(ExtraCityRequest(city, region)); loader.reload(); tf("%s added. Pick its drivers below.", city) } catch (e: Exception) { e.userMessage() } }
+        }
+    }
+    removingCity?.let { city ->
+        AlertDialog(
+            onDismissRequest = { removingCity = null },
+            title = { Text(tf("Remove %s?", city)) },
+            text = { Text(t("It leaves the city list. Its zone and drivers move to Other zones, so nothing is lost.")) },
+            confirmButton = { TextButton(onClick = { removingCity = null; scope.launch { message = try { api.removeExtraCity(city); loader.reload(); tf("%s removed from the list.", city) } catch (e: Exception) { e.userMessage() } } }) { Text(t("Remove")) } },
+            dismissButton = { TextButton(onClick = { removingCity = null }) { Text(t("Cancel")) } },
+        )
+    }
     driversFor?.let { z ->
         ZoneDriversDialog(api, z, onDismiss = { driversFor = null }) { links ->
             driversFor = null
@@ -370,19 +397,50 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
 
 /** One website city: who delivers there (★ = first choice) and orders waiting. Tap to choose drivers. */
 @Composable
-private fun CityRow(c: WebsiteCity, enabled: Boolean, onClick: () -> Unit) {
+private fun CityRow(c: WebsiteCity, enabled: Boolean, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(if (c.drivers.isEmpty()) OmbWarn else OmbGreen))
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(c.city, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(c.city, fontWeight = FontWeight.SemiBold)
+                if (c.extra) Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(start = 6.dp)) {
+                    Text(t("Added in app"), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+                }
+            }
             if (c.drivers.isEmpty()) Text(t("No driver yet"), style = MaterialTheme.typography.labelSmall, color = OmbWarn)
             else Text(c.drivers.joinToString { (if (it.isPrimary) "★ " else "") + it.name }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (c.readyDeliveries > 0) Surface(shape = RoundedCornerShape(50), color = OmbWarn.copy(alpha = 0.15f)) {
             Text(tf("%s waiting", c.readyDeliveries), color = OmbWarn, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
         }
+        if (onRemove != null) IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, t("Remove"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
         if (enabled) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Adds a delivery city that the website's Delivery page does not list. */
+@Composable
+private fun AddCityDialog(regions: List<String>, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+    var city by remember { mutableStateOf("") }
+    var region by remember { mutableStateOf(regions.firstOrNull() ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Add city")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(city, { city = it }, label = { Text(t("City")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(t("Region"), fontWeight = FontWeight.SemiBold)
+                regions.forEach { r ->
+                    Row(Modifier.fillMaxWidth().clickable { region = r }, verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = region == r, onClick = { region = r }); Text(t(r))
+                    }
+                }
+                Text(t("The city gets its own zone. Orders with that city or its postal codes go to the drivers you pick."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(enabled = city.trim().length >= 2 && region.isNotBlank(), onClick = { onAdd(city.trim(), region) }) { Text(t("Add")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

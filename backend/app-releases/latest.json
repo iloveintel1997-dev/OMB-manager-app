@@ -1,10 +1,10 @@
 {
-  "versionCode": 13,
-  "versionName": "0.3.6",
-  "file": "omybuds-manager-13.apk",
-  "sha256": "b03b7772aee319c416152ae1d557daf73aae4178af93352f6c764e133bf5756b",
-  "size": 5491222,
-  "notes": "Live shop omybuds.com; stock starts from today at 0; Zones follow the website's delivery cities; delete drivers.",
-  "notesVi": "K\u1ebft n\u1ed1i omybuds.com; kho t\u00ednh t\u1eeb h\u00f4m nay (b\u1eaft \u0111\u1ea7u 0); tab Khu v\u1ef1c theo th\u00e0nh ph\u1ed1 tr\u00ean website; xo\u00e1 t\u00e0i x\u1ebf.",
-  "publishedAt": "2026-12-15T11:45:35.838857+00:00"
+  "versionCode": 14,
+  "versionName": "0.3.7",
+  "file": "omybuds-manager-14.apk",
+  "sha256": "129175f777a6ce5c3399bd18e9bbbc2f12af38b7a7c96e1144f95f9c0d76e72a",
+  "size": 5523990,
+  "notes": "Phone orders inside the Orders tab (search, returning customers); Markham, West Gwillimbury, Milton added.",
+  "notesVi": "\u0110\u01a1n \u0111i\u1ec7n tho\u1ea1i n\u1eb1m trong tab \u0110\u01a1n h\u00e0ng (t\u00ecm ki\u1ebfm, nh\u1eadn kh\u00e1ch quen); th\u00eam Markham, West Gwillimbury, Milton.",
+  "publishedAt": "2026-12-15T12:20:35.518497+00:00"
 }
