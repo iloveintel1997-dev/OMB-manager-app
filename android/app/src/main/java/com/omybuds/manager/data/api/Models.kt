@@ -34,7 +34,7 @@ data class Me(
 
 @Serializable data class DriverRef(val id: Int, val name: String, val phone: String? = null)
 @Serializable data class ZoneRef(val id: Int = 0, val name: String)
-@Serializable data class DeliveryRef(val id: Int, val status: String, val driver: DriverRef? = null)
+@Serializable data class DeliveryRef(val id: Int, val status: String, val driver: DriverRef? = null, val zone: ZoneRef? = null, val suggestedDriver: DriverRef? = null)
 
 @Serializable
 data class OrderSummary(
@@ -47,6 +47,7 @@ data class OrderSummary(
     val paymentMethodTitle: String? = null,
     val dateCreated: String,
     val customerName: String? = null,
+    val deliveryAddress: kotlinx.serialization.json.JsonElement? = null,
     val deliveryJob: DeliveryRef? = null,
 )
 
@@ -329,3 +330,40 @@ data class AppRelease(
 )
 
 @Serializable data class PushTestResult(val configured: Boolean = false, val devices: Int = 0, val sent: Int = 0, val errors: List<String> = emptyList())
+
+// ── Stock by product (grams / ounces for weight products, pieces otherwise) ──
+@Serializable data class StockOverview(val summary: StockSummary, val website: WebsiteStockInfo, val products: List<StockProduct> = emptyList())
+@Serializable data class StockSummary(val products: Int = 0, val uncounted: Int = 0, val low: Int = 0, val out: Int = 0, val stockValue: String? = null)
+@Serializable data class WebsiteStockInfo(val writeEnabled: Boolean = false, val autoWebsiteStock: Boolean = false)
+@Serializable
+data class StockProduct(
+    val wcProductId: Int,
+    val name: String,
+    val imageUrl: String? = null,
+    val price: String? = null,
+    val kind: String = "PIECES",
+    val websiteStatus: String? = null,
+    val stocks: List<StockBlock> = emptyList(),
+    val variations: List<StockVariation> = emptyList(),
+)
+@Serializable
+data class StockBlock(
+    val itemId: Int,
+    val label: String,
+    val unit: String,
+    val counted: Boolean,
+    val onHand: String,
+    val reserved: String = "0",
+    val available: String,
+    val onHandOz: String? = null,
+    val lowStockThreshold: String,
+    val alert: String? = null,
+    val costPerUnit: String? = null,
+    val costPerOz: String? = null,
+    val stockValue: String? = null,
+)
+@Serializable data class StockVariation(val wcVariationId: Int, val itemId: Int? = null, val option: String, val price: String? = null, val grams: Double? = null, val websiteStatus: String? = null, val piecesLeft: Int? = null)
+@Serializable data class StockAmountRequest(val amount: Double, val unit: String, val costPerUnit: String? = null, val note: String? = null)
+@Serializable data class StockSettingsRequest(val autoWebsiteStock: Boolean)
+@Serializable data class StockSettingsResult(val autoWebsiteStock: Boolean, val writeEnabled: Boolean, val queued: Int = 0)
+@Serializable data class QueuedResult(val queued: Int = 0)

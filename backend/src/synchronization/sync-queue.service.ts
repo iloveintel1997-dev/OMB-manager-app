@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
+import { GRAM_SCALE, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema } from '../woocommerce/woo-schemas';
@@ -44,6 +46,7 @@ export class SyncQueueService {
     private readonly orders: OrderSyncService,
     private readonly products: ProductSyncService,
     private readonly notifications: NotificationsService,
+    private readonly ledger: InventoryLedgerService,
   ) {}
 
   async tick(now = new Date()): Promise<TickSummary> {
@@ -70,6 +73,14 @@ export class SyncQueueService {
       }
     }
     const reconcile = Date.now() < deadline ? await this.scheduleReconciliation(now) : null;
+    // Website in/out of stock follows the app's counts (every 5 minutes; edits in the app also trigger it at once).
+    if (Date.now() < deadline && now.getUTCMinutes() % 5 === 0) {
+      try {
+        await this.pushStockStatusDiffs();
+      } catch (err) {
+        this.log.warn(`stock status compare failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }
     const webhookSetup = Date.now() < deadline ? await this.ensureWebhooks(now) : null;
 
     await this.prisma.synchronizationLog.create({
@@ -218,6 +229,9 @@ export class SyncQueueService {
         const verify = await this.woo.getStock(Number(p.wcProductId), Number(p.wcVariationId ?? 0));
         if (verify.stock_status !== status) throw new Error(`Stock status verification failed: ${verify.stock_status}`);
         if (p.adjustmentId) await this.prisma.stockAdjustment.update({ where: { id: Number(p.adjustmentId) }, data: { wooVerifiedValue: verify.stock_status } });
+        // Keep the local catalogue copy in step so the next comparison does not push again.
+        if (Number(p.wcVariationId ?? 0)) await this.prisma.productVariationCache.updateMany({ where: { wcVariationId: Number(p.wcVariationId) }, data: { stockStatus: verify.stock_status } });
+        else await this.prisma.productCache.updateMany({ where: { wcProductId: Number(p.wcProductId) }, data: { stockStatus: verify.stock_status } });
         return;
       }
       case 'RECONCILE_ORDERS':
@@ -229,6 +243,44 @@ export class SyncQueueService {
       default:
         throw new PermanentSyncError(`Unknown job type ${type}`);
     }
+  }
+
+  /** Owner setting: let the app set the website's in stock / out of stock from its counts. */
+  async autoWebsiteStock(): Promise<boolean> {
+    const s = await this.prisma.businessSetting.findUnique({ where: { key: 'inventory.autoWebsiteStock' } });
+    return s?.value === true;
+  }
+
+  /**
+   * Compares what the website shows with the app's counts and queues a verified stock status update for each
+   * difference. Only counted items take part (an uncounted 0 means "unknown", never "sold out"). A variation
+   * that draws from a weight pool is in stock while the pool, minus stock reserved by undelivered orders,
+   * still holds at least one piece of that weight.
+   */
+  async pushStockStatusDiffs(): Promise<{ queued: number }> {
+    if (!this.woo.writeEnabled || !(await this.autoWebsiteStock()) || (await this.ledger.mode()) !== 'LEDGER') return { queued: 0 };
+    const counted = new Set((await this.prisma.inventoryMovement.groupBy({ by: ['inventoryItemId'] })).map((m) => m.inventoryItemId));
+    if (!counted.size) return { queued: 0 };
+    const items = await this.prisma.inventoryItem.findMany();
+    const reserved = await reservedByItem(this.prisma as never);
+    const [vars, prods] = await Promise.all([this.prisma.productVariationCache.findMany({ select: { wcVariationId: true, stockStatus: true } }), this.prisma.productCache.findMany({ select: { wcProductId: true, type: true, stockStatus: true } })]);
+    let queued = 0;
+    for (const it of items) {
+      if (it.unit === 'GRAM' && it.wcVariationId === 0) continue; // the pool itself is not a website product
+      const pooled = it.poolItemId != null && it.gramsPerUnit != null;
+      const source = pooled ? items.find((x) => x.id === it.poolItemId) : it;
+      if (!source || !counted.has(source.id)) continue;
+      const need = pooled ? Math.round(Number(it.gramsPerUnit) * GRAM_SCALE) : 1;
+      const free = source.onHand - (reserved.get(source.id) ?? 0);
+      const wanted = free >= need ? 'instock' : 'outofstock';
+      const current = it.wcVariationId ? vars.find((v) => v.wcVariationId === it.wcVariationId)?.stockStatus : prods.find((p) => p.wcProductId === it.wcProductId && p.type === 'simple')?.stockStatus;
+      if (!current) continue;
+      const showsInStock = current !== 'outofstock';
+      if (showsInStock === (wanted === 'instock')) continue;
+      await this.enqueueJob('PUSH_STOCK_STATUS', { wcProductId: it.wcProductId, wcVariationId: it.wcVariationId, stockStatus: wanted, auto: true }, { dedupeKey: `auto-stock:${it.id}:${wanted}:${source.version}:${reserved.get(source.id) ?? 0}`, priority: 3 });
+      queued++;
+    }
+    return { queued };
   }
 
   /**

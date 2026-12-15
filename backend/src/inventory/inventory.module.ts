@@ -12,12 +12,13 @@ import { InventoryLedgerService } from './inventory-ledger.service';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { WooClient } from '../woocommerce/woo-client';
 import { costTimesQty, fromCents } from '../common/money';
+import { StockProductsController } from './stock-products.controller';
 
 const listSchema = paginationSchema.extend({ q: z.string().max(100).optional(), filter: z.enum(['low', 'out', 'all', 'uncounted']).default('all') });
 const adjustSchema = z.object({
   wcProductId: z.number().int().positive(),
   wcVariationId: z.number().int().min(0).default(0),
-  quantityDelta: z.number().int().refine((v) => v !== 0, 'must not be zero').refine((v) => Math.abs(v) <= 10000, 'too large'),
+  quantityDelta: z.number().int().refine((v) => v !== 0, 'must not be zero').refine((v) => Math.abs(v) <= 1000000, 'too large'),
   reason: z.enum(['COUNT_CORRECTION', 'DAMAGE', 'RETURN', 'OPENING_BALANCE', 'OTHER']),
   note: z.string().max(255).optional(),
   pushStockStatusToWoo: z.boolean().default(false),
@@ -244,5 +245,5 @@ export class InventoryController {
   }
 }
 
-@Module({ imports: [SynchronizationModule], controllers: [InventoryController] })
+@Module({ imports: [SynchronizationModule], controllers: [InventoryController, StockProductsController] })
 export class InventoryModule {}

@@ -29,6 +29,7 @@ object Perm {
     const val DELIVERIES_OWN = "deliveries.own"
     const val INVENTORY_READ = "inventory.read"
     const val INVENTORY_ADJUST = "inventory.adjust"
+    const val INVENTORY_APPROVE = "inventory.approve"
     const val EXPENSES_READ = "expenses.read"
     const val SUPPLIERS_READ = "suppliers.read"
     const val REPORTS_VIEW = "reports.view"

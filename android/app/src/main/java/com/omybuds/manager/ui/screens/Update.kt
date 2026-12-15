@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,14 +49,14 @@ fun UpdateDialog(api: OmbApi, release: AppRelease, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { if (progress == null) onDismiss() },
-        title = { Text("Update available") },
+        title = { Text(t("Update available")) },
         text = {
             Column {
-                Text("Version ${release.versionName} is ready (you have ${BuildConfig.VERSION_NAME}).")
+                Text(tf("Version %s is ready (you have %s).", release.versionName, BuildConfig.VERSION_NAME))
                 if (release.notes.isNotBlank()) Text(release.notes, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
-                if (!AppUpdater.canInstall(context)) Text("Android will first ask you to allow this app to install updates. Turn it on, come back and tap Update again.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                if (!AppUpdater.canInstall(context)) Text(t("Android will first ask you to allow this app to install updates. Turn it on, come back and tap Update again."), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {
@@ -69,7 +72,7 @@ fun UpdateDialog(api: OmbApi, release: AppRelease, onDismiss: () -> Unit) {
                 }
             }) { Text(if (progress != null) "Downloading…" else "Update") }
         },
-        dismissButton = { TextButton(enabled = progress == null, onClick = onDismiss) { Text("Later") } },
+        dismissButton = { TextButton(enabled = progress == null, onClick = onDismiss) { Text(t("Later")) } },
     )
 }
 
@@ -80,13 +83,13 @@ fun CheckForUpdates(api: OmbApi) {
     var message by remember { mutableStateOf<String?>(null) }
     var release by remember { mutableStateOf<AppRelease?>(null) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("App version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
+        Text(tf("App version %s (%s)", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)
         if (AppUpdater.enabled) TextButton(onClick = {
             scope.launch {
                 message = try { AppUpdater.check(api).also { release = it }?.let { null } ?: "You have the latest version." } catch (e: Exception) { e.userMessage() }
             }
-        }) { Text("Check for updates") }
-        else Text("Test build: updates are installed by file.", style = MaterialTheme.typography.bodySmall)
+        }) { Text(t("Check for updates")) }
+        else Text(t("Test build: updates are installed by file."), style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
     release?.let { UpdateDialog(api, it) { release = null } }

@@ -1,6 +1,8 @@
 import { Prisma } from '../generated/prisma/client';
 import { fromCents, toCents } from '../common/money';
 import { money } from '../woocommerce/order-mapper';
+import { loadCostLookup } from './cost-resolver';
+import { GRAM_SCALE } from '../inventory/stock-units';
 import { calculateOrderProfit } from './profit-calculator';
 
 type Tx = Prisma.TransactionClient;
@@ -28,13 +30,11 @@ export async function freezeSnapshotFromCache(tx: Tx, orderId: number): Promise<
     attributes: {},
   }));
   const keys = lines.filter((l) => l.isStockLine).map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId }));
-  const costs = keys.length ? await tx.productCostHistory.findMany({ where: { OR: keys, effectiveFrom: { lte: o.dateCreated } }, orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] }) : [];
+  // Cost as of the hand-over (stock received after the order was placed still counts).
+  const lookup = await loadCostLookup(tx, keys, new Date(Math.max(Date.now(), o.dateCreated.getTime())));
   const r = calculateOrderProfit(
     { lines, feeTotal: toCents(o.feeTotal), shippingTotal: toCents(o.shippingTotal), taxTotal: toCents(o.taxTotal), refundTotal: toCents(o.refundTotal), orderDate: o.dateCreated },
-    (p, v) => {
-      const row = costs.find((c) => c.wcProductId === p && c.wcVariationId === v);
-      return row ? { unitCost: row.unitCost.toString(), costRowId: row.id } : null;
-    },
+    (p, v) => lookup(p, v),
   );
   await tx.orderProfitSnapshot.create({
     data: {
@@ -65,7 +65,7 @@ export async function deliverySettlement(tx: Tx, jobId: number) {
   const driverCost = toCents(comp._sum.amount ?? 0);
   const stockLines = o.items.filter((i) => !i.isBundleContainer);
   const inv = stockLines.length
-    ? await tx.inventoryItem.findMany({ where: { OR: stockLines.map((i) => ({ wcProductId: i.wcProductId, wcVariationId: i.wcVariationId })) } })
+    ? await tx.inventoryItem.findMany({ where: { OR: stockLines.map((i) => ({ wcProductId: i.wcProductId, wcVariationId: i.wcVariationId })) }, include: { pool: true } })
     : [];
   const gp = snap ? toCents(snap.grossProfit) : null;
   const shipping = snap ? toCents(snap.shippingRevenue) : toCents(o.shippingTotal);
@@ -95,11 +95,16 @@ export async function deliverySettlement(tx: Tx, jobId: number) {
         }
       : null,
     stock: stockLines.map((i) => {
-      const item = inv.find((x) => x.wcProductId === i.wcProductId && x.wcVariationId === i.wcVariationId);
+      const own = inv.find((x) => x.wcProductId === i.wcProductId && x.wcVariationId === i.wcVariationId);
+      // Weight variations draw from the product's gram pool: report what is left in the pool.
+      const item = own?.pool && own.gramsPerUnit ? own.pool : own;
+      const grams = item?.unit === 'GRAM';
       return {
         name: i.name,
         quantitySold: i.quantity,
-        onHandNow: item?.onHand ?? null,
+        onHandNow: item ? (grams ? Math.floor(item.onHand / GRAM_SCALE) : item.onHand) : null,
+        unit: grams ? 'g' : 'pcs',
+        onHandGrams: grams && item ? (item.onHand / GRAM_SCALE).toFixed(1) : undefined,
         alert: item ? (item.onHand <= 0 ? 'OUT' : item.onHand <= item.lowStockThreshold ? 'LOW' : null) : 'NOT_TRACKED',
       };
     }),

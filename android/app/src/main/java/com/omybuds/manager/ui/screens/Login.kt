@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import com.omybuds.manager.ui.components.PasswordField
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
@@ -42,9 +45,9 @@ fun LoginScreen(session: Session) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Omybuds Manager", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        Text("Staff sign in", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 24.dp))
-        OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+        Text(t("Omybuds Manager"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text(t("Staff sign in"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 24.dp))
+        OutlinedTextField(email, { email = it }, label = { Text(t("Email")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
         PasswordField(password, { password = it }, "Password", Modifier.fillMaxWidth().padding(top = 8.dp))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
         Button(
@@ -58,6 +61,6 @@ fun LoginScreen(session: Session) {
             },
             enabled = !busy && email.isNotBlank() && password.isNotBlank(),
             modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-        ) { if (busy) CircularProgressIndicator(Modifier.padding(2.dp), strokeWidth = 2.dp) else Text("Sign in") }
+        ) { if (busy) CircularProgressIndicator(Modifier.padding(2.dp), strokeWidth = 2.dp) else Text(t("Sign in")) }
     }
 }

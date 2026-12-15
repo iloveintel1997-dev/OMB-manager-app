@@ -1,0 +1,258 @@
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { AuthUser, CurrentUser, hasPermission, RequirePermissions } from '../common/auth-context';
+import { P } from '../common/permissions';
+import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
+import { InventoryLedgerService } from './inventory-ledger.service';
+import { SyncQueueService } from '../synchronization/sync-queue.service';
+import { WooClient } from '../woocommerce/woo-client';
+import { GRAM_SCALE, GRAMS_PER_OZ, reservedByItem, toBaseUnits } from './stock-units';
+
+const listSchema = z.object({ q: z.string().max(100).optional(), filter: z.enum(['all', 'uncounted', 'low', 'out']).default('all') });
+const amountSchema = z.object({
+  amount: z.number().min(0).max(100000),
+  unit: z.enum(['g', 'oz', 'unit']),
+});
+const receiveSchema = amountSchema.extend({
+  amount: z.number().positive().max(100000),
+  /** Purchase price per entered unit (per g, per oz or per piece). Optional. */
+  costPerUnit: z.string().regex(/^\d+(\.\d{1,4})?$/).optional(),
+  note: z.string().max(255).optional(),
+});
+const countSchema = amountSchema.extend({ note: z.string().max(255).optional() });
+const settingsSchema = z.object({ autoWebsiteStock: z.boolean() });
+
+type Item = Prisma.InventoryItemGetPayload<object>;
+
+const dec = (v: Prisma.Decimal | string | number) => new Prisma.Decimal(v);
+
+/** Owner-facing stock view grouped by product: grams/ounces for weight products, pieces otherwise. */
+@Controller('inventory')
+export class StockProductsController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ledger: InventoryLedgerService,
+    private readonly audit: AuditService,
+    private readonly queue: SyncQueueService,
+    private readonly woo: WooClient,
+  ) {}
+
+  @Get('products')
+  @RequirePermissions(P.INVENTORY_READ)
+  async products(@CurrentUser() u: AuthUser, @Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {
+    const showCost = hasPermission(u, P.INVENTORY_COSTS_VIEW);
+    const products = await this.prisma.productCache.findMany({
+      where: { status: { not: 'trash' }, type: { in: ['simple', 'variable'] }, ...(q.q ? { name: { contains: q.q } } : {}) },
+      include: { variations: true },
+      orderBy: { name: 'asc' },
+    });
+    const ids = products.map((p) => p.wcProductId);
+    const items = ids.length ? await this.prisma.inventoryItem.findMany({ where: { wcProductId: { in: ids } } }) : [];
+    const counted = new Set((await this.prisma.inventoryMovement.groupBy({ by: ['inventoryItemId'] })).map((m) => m.inventoryItemId));
+    const reserved = await reservedByItem(this.prisma as never);
+    const costs = showCost ? await this.currentCosts(items) : new Map<number, Prisma.Decimal>();
+
+    const block = (it: Item, label: string) => {
+      const grams = it.unit === 'GRAM';
+      const isCounted = counted.has(it.id);
+      const res = reserved.get(it.id) ?? 0;
+      const free = it.onHand - res;
+      const cost = costs.get(it.id);
+      const show = (base: number) => (grams ? (base / GRAM_SCALE).toFixed(1).replace(/\.0$/, '') : String(base));
+      return {
+        itemId: it.id,
+        label,
+        unit: grams ? 'g' : 'pcs',
+        counted: isCounted,
+        onHand: show(it.onHand),
+        reserved: show(res),
+        available: show(free),
+        onHandOz: grams ? (it.onHand / GRAM_SCALE / GRAMS_PER_OZ).toFixed(2) : undefined,
+        lowStockThreshold: show(it.lowStockThreshold),
+        alert: !isCounted ? 'UNCOUNTED' : free <= 0 ? 'OUT' : free <= it.lowStockThreshold ? 'LOW' : null,
+        costPerUnit: showCost && cost ? cost.toFixed(2) : undefined,
+        costPerOz: showCost && cost && grams ? cost.mul(GRAMS_PER_OZ).toFixed(2) : undefined,
+        stockValue: showCost && cost && it.onHand > 0 ? cost.mul(grams ? it.onHand / GRAM_SCALE : it.onHand).toFixed(2) : undefined,
+      };
+    };
+
+    const rows = products.map((p) => {
+      const mine = items.filter((i) => i.wcProductId === p.wcProductId);
+      const pool = mine.find((i) => i.wcVariationId === 0 && i.unit === 'GRAM');
+      const option = (attrs: unknown) => (Array.isArray(attrs) ? (attrs as { option?: string }[]).map((a) => a.option ?? '').join(' / ') : '');
+      const variations = p.variations
+        .slice()
+        .sort((a, b) => Number(a.price ?? 0) - Number(b.price ?? 0))
+        .map((v) => {
+          const it = mine.find((i) => i.wcVariationId === v.wcVariationId);
+          const grams = it?.gramsPerUnit ? Number(it.gramsPerUnit) : null;
+          const free = pool ? pool.onHand - (reserved.get(pool.id) ?? 0) : null;
+          return {
+            wcVariationId: v.wcVariationId,
+            itemId: it?.id ?? null,
+            option: option(v.attributes),
+            price: v.price?.toString() ?? null,
+            grams,
+            websiteStatus: v.stockStatus,
+            piecesLeft: pool && grams && counted.has(pool.id) && free != null ? Math.max(0, Math.floor(free / (grams * GRAM_SCALE))) : null,
+          };
+        });
+      const stocks = pool
+        ? [block(pool, 'All sizes')]
+        : p.type === 'simple'
+          ? mine.filter((i) => i.wcVariationId === 0).map((i) => block(i, p.name))
+          : p.variations.map((v) => mine.find((i) => i.wcVariationId === v.wcVariationId)).filter((i): i is Item => !!i).map((i) => block(i, option(p.variations.find((v) => v.wcVariationId === i.wcVariationId)?.attributes)));
+      return {
+        wcProductId: p.wcProductId,
+        name: p.name,
+        imageUrl: p.imageUrl,
+        price: p.price?.toString() ?? null,
+        kind: pool ? 'WEIGHT' : 'PIECES',
+        websiteStatus: p.stockStatus,
+        stocks,
+        variations,
+      };
+    });
+
+    const worst = (r: (typeof rows)[number]) => r.stocks.map((s) => s.alert);
+    const filtered = rows.filter((r) => {
+      if (!r.stocks.length) return false;
+      if (q.filter === 'uncounted') return worst(r).includes('UNCOUNTED');
+      if (q.filter === 'low') return worst(r).includes('LOW');
+      if (q.filter === 'out') return worst(r).includes('OUT');
+      return true;
+    });
+    const all = rows.flatMap((r) => r.stocks);
+    return {
+      summary: {
+        products: rows.filter((r) => r.stocks.length).length,
+        uncounted: rows.filter((r) => worst(r).includes('UNCOUNTED')).length,
+        low: rows.filter((r) => worst(r).includes('LOW')).length,
+        out: rows.filter((r) => worst(r).includes('OUT')).length,
+        stockValue: showCost ? all.reduce((a, s) => a.add(s.stockValue ?? 0), dec(0)).toFixed(2) : undefined,
+      },
+      website: { writeEnabled: this.woo.writeEnabled, autoWebsiteStock: await this.queue.autoWebsiteStock() },
+      products: filtered,
+    };
+  }
+
+  /** Stock arrived: add it (in g, oz or pieces) and, optionally, record what it cost. */
+  @Post('items/:id/receive')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async receive(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(receiveSchema)) b: z.infer<typeof receiveSchema>) {
+    const idem = parseIdempotencyKey(key);
+    const item = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Unknown stock item');
+    if (b.costPerUnit && !hasPermission(u, P.PRODUCT_COSTS_MANAGE)) throw new BadRequestException('You cannot set purchase prices');
+    const qty = this.base(item, b.amount, b.unit);
+    if (qty <= 0) throw new BadRequestException('Amount is too small');
+    const perBase = b.costPerUnit ? this.costPerStockUnit(item, b.costPerUnit, b.unit) : null;
+    const result = await this.prisma.$transaction(async (tx) => {
+      const m = await this.ledger.post(tx, {
+        wcProductId: item.wcProductId,
+        wcVariationId: item.wcVariationId,
+        type: 'PURCHASE_RECEIPT',
+        quantityDelta: qty,
+        reference: `rcv:${idem}`,
+        unitCost: perBase?.toFixed(4) ?? null,
+        actorUserId: u.id,
+        note: b.note ?? `Received ${b.amount} ${b.unit}`,
+      });
+      if (m.applied && perBase) {
+        await tx.productCostHistory.create({ data: { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, unitCost: perBase.toFixed(4), effectiveFrom: new Date(), note: `Stock received (${b.amount} ${b.unit})`, createdBy: u.id } });
+      }
+      await this.audit.record({ actorUserId: u.id, action: 'inventory.receive', entityType: 'inventory_item', entityId: id, after: { ...b, quantityDelta: qty, applied: m.applied } }, tx);
+      return m;
+    });
+    void this.queue.pushStockStatusDiffs().catch(() => undefined);
+    return result;
+  }
+
+  /** Stock count: set what is on the shelf now. The difference is posted to the ledger. */
+  @Post('items/:id/count')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async count(@CurrentUser() u: AuthUser, @Headers('idempotency-key') key: string | undefined, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(countSchema)) b: z.infer<typeof countSchema>) {
+    const idem = parseIdempotencyKey(key);
+    const item = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Unknown stock item');
+    const target = this.base(item, b.amount, b.unit);
+    const result = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ on_hand: number }[]>`SELECT on_hand FROM inventory_items WHERE id = ${id} FOR UPDATE`;
+      const current = Number(locked[0]?.on_hand ?? 0);
+      const firstCount = (await tx.inventoryMovement.count({ where: { inventoryItemId: id } })) === 0;
+      const delta = target - current;
+      if (delta === 0 && !firstCount) return { applied: false, inventoryItemId: id, balanceAfter: current };
+      // A first count of 0 still needs a movement, so the item counts as "counted" (0 = sold out, not unknown).
+      const m = delta === 0
+        ? await this.ledger.post(tx, { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, type: 'OPENING_BALANCE', quantityDelta: 1, reference: `count:${idem}:a`, actorUserId: u.id, note: 'Counted: 0' }).then(() =>
+            this.ledger.post(tx, { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, type: 'ADJUSTMENT', quantityDelta: -1, reference: `count:${idem}:b`, actorUserId: u.id, note: 'Counted: 0' }),
+          )
+        : await this.ledger.post(tx, { wcProductId: item.wcProductId, wcVariationId: item.wcVariationId, type: firstCount ? 'OPENING_BALANCE' : 'ADJUSTMENT', quantityDelta: delta, reference: `count:${idem}`, actorUserId: u.id, note: b.note ?? `Counted ${b.amount} ${b.unit}` });
+      await this.audit.record({ actorUserId: u.id, action: 'inventory.count', entityType: 'inventory_item', entityId: id, before: { onHand: current }, after: { onHand: target, ...b } }, tx);
+      return m;
+    });
+    void this.queue.pushStockStatusDiffs().catch(() => undefined);
+    return result;
+  }
+
+  @Post('items/:id/alert-level')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async alertLevel(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(amountSchema)) b: z.infer<typeof amountSchema>) {
+    const item = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Unknown stock item');
+    const level = this.base(item, b.amount, b.unit);
+    await this.audit.record({ actorUserId: u.id, action: 'inventory.threshold', entityType: 'inventory_item', entityId: id, after: { lowStockThreshold: level } });
+    return this.prisma.inventoryItem.update({ where: { id }, data: { lowStockThreshold: level } });
+  }
+
+  @Post('settings')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async settings(@CurrentUser() u: AuthUser, @Body(new ZodPipe(settingsSchema)) b: z.infer<typeof settingsSchema>) {
+    await this.prisma.businessSetting.upsert({ where: { key: 'inventory.autoWebsiteStock' }, create: { key: 'inventory.autoWebsiteStock', value: b.autoWebsiteStock, updatedBy: u.id }, update: { value: b.autoWebsiteStock, updatedBy: u.id } });
+    await this.audit.record({ actorUserId: u.id, action: 'inventory.settings', entityType: 'business_setting', entityId: 'inventory.autoWebsiteStock', after: b });
+    const queued = b.autoWebsiteStock ? (await this.queue.pushStockStatusDiffs()).queued : 0;
+    return { autoWebsiteStock: b.autoWebsiteStock, writeEnabled: this.woo.writeEnabled, queued };
+  }
+
+  @Post('website-sync')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  websiteSync() {
+    return this.queue.pushStockStatusDiffs();
+  }
+
+  private base(item: Item, amount: number, unit: 'g' | 'oz' | 'unit'): number {
+    try {
+      return toBaseUnits(item.unit, amount, unit);
+    } catch (e) {
+      throw new BadRequestException(e instanceof Error ? e.message : 'Wrong unit');
+    }
+  }
+
+  /** Cost rows are per piece, or per gram for a weight pool. */
+  private costPerStockUnit(item: Item, cost: string, unit: 'g' | 'oz' | 'unit'): Prisma.Decimal {
+    if (item.unit === 'UNIT') return dec(cost);
+    return unit === 'oz' ? dec(cost).div(GRAMS_PER_OZ) : dec(cost);
+  }
+
+  private async currentCosts(items: Item[]): Promise<Map<number, Prisma.Decimal>> {
+    if (!items.length) return new Map();
+    const rows = await this.prisma.productCostHistory.findMany({
+      where: { OR: items.map((i) => ({ wcProductId: i.wcProductId, wcVariationId: i.wcVariationId })), effectiveFrom: { lte: new Date() } },
+      orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }],
+    });
+    const out = new Map<number, Prisma.Decimal>();
+    for (const i of items) {
+      const r = rows.find((c) => c.wcProductId === i.wcProductId && c.wcVariationId === i.wcVariationId);
+      if (r) out.set(i.id, dec(r.unitCost));
+    }
+    return out;
+  }
+}

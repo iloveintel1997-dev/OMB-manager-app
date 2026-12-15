@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
         if (Push.configured && Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        com.omybuds.manager.ui.i18n.I18n.init(applicationContext)
         setContent { OmbTheme { OmbRoot(container) } }
     }
 }

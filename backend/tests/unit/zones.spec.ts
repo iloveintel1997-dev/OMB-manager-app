@@ -19,7 +19,7 @@ describe('delivery zones', () => {
 
   it('falls back to city (case and accent insensitive) and ignores inactive zones', () => {
     expect(matchZone(zones, { postcode: 'L4Z 1A1', city: ' MISSISSAUGA ' })?.zone.name).toBe('Mississauga');
-    expect(matchZone(zones, { postcode: 'L5B 1A1', city: 'Brampton' })).toBeNull();
+    expect(matchZone(zones, { postcode: 'K1A 0B1', city: 'Brampton' })).toBeNull();
     expect(matchZone(zones, { postcode: '', city: '' })).toBeNull();
   });
 

@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WooClient } from '../woocommerce/woo-client';
 import { WooProduct, WooVariation, wooGmt } from '../woocommerce/woo-schemas';
+import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
+import { GRAM_SCALE, GRAMS_PER_OZ, parseWeightGrams } from '../inventory/stock-units';
 
 const dec = (v: string | null | undefined) => (v && /^-?\d+(\.\d+)?$/.test(v) ? v : null);
 
@@ -11,6 +13,7 @@ export class ProductSyncService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly woo: WooClient,
+    private readonly ledger: InventoryLedgerService,
   ) {}
 
   async applyProduct(p: WooProduct, fetchVariations: boolean): Promise<void> {
@@ -38,6 +41,7 @@ export class ProductSyncService {
     if (p.type === 'variable' && fetchVariations && p.variations.length) {
       const variations = await this.woo.listVariations(p.id);
       for (const v of variations) await this.applyVariation(product.id, p, v);
+      await this.ensureWeightPool(p.id, p.name, variations.map((v) => ({ id: v.id, option: v.attributes.map((a) => a.option).join(' ') })));
     } else if (p.type === 'simple') {
       await this.ensureInventoryItem(p.id, 0, p.name);
     }
@@ -69,6 +73,49 @@ export class ProductSyncService {
       create: { wcProductId, wcVariationId, label: label.slice(0, 255) },
       update: { label: label.slice(0, 255) },
     });
+  }
+
+  /**
+   * A variable product whose every variation is a weight (1/4 oz, 1/2 oz, 1 oz, 1 g, 7 g …) gets one stock pool in
+   * grams: the owner counts the product once and each sale takes its variation's weight. Products with
+   * non-weight options (Hybrid / Indica …) keep one count per variation.
+   */
+  async ensureWeightPool(wcProductId: number, name: string, variations: { id: number; option: string }[]): Promise<boolean> {
+    const weights = variations.map((v) => ({ v, grams: parseWeightGrams(v.option) }));
+    if (!weights.length || weights.some((w) => w.grams == null || w.grams <= 0)) return false;
+    await this.prisma.$transaction(async (tx) => {
+      const pool = await tx.inventoryItem.upsert({
+        where: { wcProductId_wcVariationId: { wcProductId, wcVariationId: 0 } },
+        create: { wcProductId, wcVariationId: 0, label: name.slice(0, 255), unit: 'GRAM', lowStockThreshold: GRAMS_PER_OZ * GRAM_SCALE },
+        update: { label: name.slice(0, 255) },
+      });
+      if (pool.unit !== 'GRAM') return; // a counted pieces row already exists for variation 0: leave it alone
+      for (const w of weights) {
+        const item = await tx.inventoryItem.findUnique({ where: { wcProductId_wcVariationId: { wcProductId, wcVariationId: w.v.id } } });
+        if (!item) continue;
+        if (item.poolItemId === pool.id && Number(item.gramsPerUnit) === w.grams) continue;
+        // Stock counted on the variation before it joined the pool moves into the pool (never lost or doubled).
+        if (item.onHand !== 0) {
+          await this.ledger.post(tx, { wcProductId, wcVariationId: w.v.id, type: 'RECONCILIATION', quantityDelta: -item.onHand, reference: `pool-link:${item.id}:out`, note: 'Moved into the product weight pool' });
+          if (item.onHand > 0) {
+            await this.ledger.post(tx, { wcProductId, wcVariationId: 0, type: 'RECONCILIATION', quantityDelta: Math.round(item.onHand * w.grams! * GRAM_SCALE), reference: `pool-link:${item.id}:in`, note: `From ${item.label}` });
+          }
+        }
+        await tx.inventoryItem.update({ where: { id: item.id }, data: { poolItemId: pool.id, gramsPerUnit: w.grams!, isTracked: false } });
+      }
+    });
+    return true;
+  }
+
+  /** Builds weight pools for every cached variable product (no WooCommerce calls). Safe to run repeatedly. */
+  async rebuildWeightPools(): Promise<{ pools: number }> {
+    const products = await this.prisma.productCache.findMany({ where: { type: 'variable' }, include: { variations: true } });
+    let pools = 0;
+    for (const p of products) {
+      const vars = p.variations.map((v) => ({ id: v.wcVariationId, option: Array.isArray(v.attributes) ? (v.attributes as { option?: string }[]).map((a) => a.option ?? '').join(' ') : '' }));
+      if (await this.ensureWeightPool(p.wcProductId, p.name, vars)) pools++;
+    }
+    return { pools };
   }
 
   /** Incremental catalogue pull (modified_after checkpoint). Bounded to 5 pages per run to protect IOPS. */

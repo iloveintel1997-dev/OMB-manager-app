@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import com.omybuds.manager.ui.components.PasswordField
 import android.content.Context
 import android.content.Intent
@@ -79,9 +82,10 @@ fun MoreScreen(me: Me, api: OmbApi? = null, onOpen: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { ListItem(headlineContent = { Text(me.displayName, fontWeight = FontWeight.SemiBold) }, supportingContent = { Text(me.roles.joinToString()) }) }
         items(MORE_ENTRIES.filter { it.permission == null || me.can(it.permission) }) { e ->
-            ListItem(headlineContent = { Text(e.label) }, modifier = Modifier.clickable { onOpen(e.route) })
+            ListItem(headlineContent = { Text(t(e.label)) }, modifier = Modifier.clickable { onOpen(e.route) })
             HorizontalDivider()
         }
+        item { LanguagePicker() }
         if (api != null) item { CheckForUpdates(api) }
     }
 }
@@ -93,10 +97,10 @@ fun JsonListScreen(title: String, fields: List<Pair<String, String>>, searchable
     var submitted by rememberSaveable { mutableStateOf("") }
     val loader = rememberLoader(title, submitted) { load(submitted.ifBlank { null }) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        if (searchable) OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Search") },
+        if (searchable) OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(t("Search")) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submitted = query }), modifier = Modifier.fillMaxWidth())
         LoadView(loader) { rows ->
-            if (rows.isEmpty()) EmptyBox("No $title yet") else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            if (rows.isEmpty()) EmptyBox(tf("No %s yet", title)) else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 items(rows) { r ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
@@ -125,28 +129,28 @@ fun FinancialScreen(api: OmbApi, me: Me) {
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         LoadView(loader) { f ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                SectionTitle("Revenue")
-                KeyValue("Orders", f.orders.toString())
-                KeyValue("Product sales", Fmt.money(f.productSales))
-                KeyValue("Discounts", "−" + Fmt.money(f.discounts))
-                KeyValue("Refunds", "−" + Fmt.money(f.refunds))
-                KeyValue("Net product revenue", Fmt.money(f.netProductRevenue))
-                KeyValue("Delivery revenue", Fmt.money(f.deliveryRevenue))
-                SectionTitle("Profit")
-                KeyValue("Cost of goods", Fmt.money(f.cogs))
-                KeyValue("Gross profit", Fmt.money(f.grossProfit))
-                KeyValue("Operating expenses", Fmt.money(f.operatingExpenses))
-                KeyValue("Operating profit", Fmt.money(f.operatingProfit))
-                KeyValue("Non-operating", Fmt.money(f.nonOperatingExpenses))
-                KeyValue("Net profit", Fmt.money(f.netProfit))
-                if (f.missingCostLines > 0) Text("${f.missingCostLines} sold lines have no product cost. Add costs in Inventory for accurate profit.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                SectionTitle("Cash")
-                KeyValue("Received", Fmt.money(f.cashReceived))
-                KeyValue("Outstanding", Fmt.money(f.outstandingPayments))
-                KeyValue("Tax collected (not revenue)", Fmt.money(f.taxCollected))
+                SectionTitle(t("Revenue"))
+                KeyValue(t("Orders"), f.orders.toString())
+                KeyValue(t("Product sales"), Fmt.money(f.productSales))
+                KeyValue(t("Discounts"), "−" + Fmt.money(f.discounts))
+                KeyValue(t("Refunds"), "−" + Fmt.money(f.refunds))
+                KeyValue(t("Net product revenue"), Fmt.money(f.netProductRevenue))
+                KeyValue(t("Delivery revenue"), Fmt.money(f.deliveryRevenue))
+                SectionTitle(t("Profit"))
+                KeyValue(t("Cost of goods"), Fmt.money(f.cogs))
+                KeyValue(t("Gross profit"), Fmt.money(f.grossProfit))
+                KeyValue(t("Operating expenses"), Fmt.money(f.operatingExpenses))
+                KeyValue(t("Operating profit"), Fmt.money(f.operatingProfit))
+                KeyValue(t("Non-operating"), Fmt.money(f.nonOperatingExpenses))
+                KeyValue(t("Net profit"), Fmt.money(f.netProfit))
+                if (f.missingCostLines > 0) Text(tf("%s sold lines have no product cost. Add costs in Inventory for accurate profit.", f.missingCostLines), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                SectionTitle(t("Cash"))
+                KeyValue(t("Received"), Fmt.money(f.cashReceived))
+                KeyValue(t("Outstanding"), Fmt.money(f.outstandingPayments))
+                KeyValue(t("Tax collected (not revenue)"), Fmt.money(f.taxCollected))
                 if (f.expensesByCategory.isNotEmpty()) {
-                    SectionTitle("Expenses by category")
-                    f.expensesByCategory.forEach { (k, v) -> KeyValue(Fmt.statusLabel(k), Fmt.money(v)) }
+                    SectionTitle(t("Expenses by category"))
+                    f.expensesByCategory.forEach { (k, v) -> KeyValue(t(Fmt.statusLabel(k)), Fmt.money(v)) }
                 }
                 if (me.can(Perm.REPORTS_EXPORT)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                     listOf("csv" to "text/csv", "pdf" to "application/pdf").forEach { (ext, mime) ->
@@ -158,7 +162,7 @@ fun FinancialScreen(api: OmbApi, me: Me) {
                                     shareFile(context, body, "omybuds-financial-${preset.name.lowercase()}.$ext", mime); null
                                 } catch (e: Exception) { e.userMessage() }
                             }
-                        }) { Text("Share ${ext.uppercase()}") }
+                        }) { Text(tf("Share %s", ext.uppercase())) }
                     }
                 }
                 f.method.takeIf { it.isNotEmpty() }?.joinToString("\n")?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp)) }
@@ -187,11 +191,11 @@ fun SyncStatusScreen(api: OmbApi) {
     LoadView(loader) { s ->
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             fun sub(k: String, f: String) = ((s[k] as? JsonObject)?.let { Fmt.field(it, f) }) ?: "0"
-            KeyValue("Website connected", Fmt.field(s, "wooConfigured") ?: "—")
-            KeyValue("Writes to website enabled", Fmt.field(s, "wooWritesEnabled") ?: "—")
-            KeyValue("Last cron run", Fmt.dateTime(Fmt.field(s, "lastCronTickAt")))
-            KeyValue("Last webhook processed", Fmt.dateTime(Fmt.field(s, "lastSuccessfulEventAt")))
-            (s["webhookSetup"] as? JsonObject)?.let { KeyValue("Webhook check", Fmt.field(it, "result") ?: "—") }
+            KeyValue(t("Website connected"), Fmt.field(s, "wooConfigured") ?: "—")
+            KeyValue(t("Writes to website enabled"), Fmt.field(s, "wooWritesEnabled") ?: "—")
+            KeyValue(t("Last cron run"), Fmt.dateTime(Fmt.field(s, "lastCronTickAt")))
+            KeyValue(t("Last webhook processed"), Fmt.dateTime(Fmt.field(s, "lastSuccessfulEventAt")))
+            (s["webhookSetup"] as? JsonObject)?.let { KeyValue(t("Webhook check"), Fmt.field(it, "result") ?: "—") }
             Button(enabled = !syncing, onClick = {
                 syncing = true; result = null
                 scope.launch {
@@ -205,17 +209,17 @@ fun SyncStatusScreen(api: OmbApi) {
                 }
             }, modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) { Text(if (syncing) "Syncing…" else "Sync orders now (last 7 days)") }
             result?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
-            SectionTitle("Webhooks")
-            KeyValue("Pending", sub("webhooks", "pending")); KeyValue("Failed", sub("webhooks", "failed")); KeyValue("Dead", sub("webhooks", "dead"))
-            SectionTitle("Jobs")
-            KeyValue("Pending", sub("jobs", "pending")); KeyValue("Failed", sub("jobs", "failed")); KeyValue("Dead", sub("jobs", "dead"))
+            SectionTitle(t("Webhooks"))
+            KeyValue(t("Pending"), sub("webhooks", "pending")); KeyValue(t("Failed"), sub("webhooks", "failed")); KeyValue(t("Dead"), sub("webhooks", "dead"))
+            SectionTitle(t("Jobs"))
+            KeyValue(t("Pending"), sub("jobs", "pending")); KeyValue(t("Failed"), sub("jobs", "failed")); KeyValue(t("Dead"), sub("jobs", "dead"))
             val errors = (s["recentErrors"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-            SectionTitle("Recent sync errors")
-            if (errors.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall)
+            SectionTitle(t("Recent sync errors"))
+            if (errors.isEmpty()) Text(t("None"), style = MaterialTheme.typography.bodySmall)
             errors.take(10).forEach { e ->
                 Text("${Fmt.dateTime(Fmt.field(e, "createdAt"))}: ${Fmt.field(e, "error") ?: ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
             }
-            OutlinedButton(onClick = { loader.reload() }, modifier = Modifier.padding(top = 16.dp)) { Text("Refresh") }
+            OutlinedButton(onClick = { loader.reload() }, modifier = Modifier.padding(top = 16.dp)) { Text(t("Refresh")) }
         }
     }
 }
@@ -227,19 +231,19 @@ fun AccountScreen(session: Session, me: Me, api: OmbApi? = null) {
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        KeyValue("Email", me.email)
-        KeyValue("Roles", me.roles.joinToString())
-        if (me.mustChangePassword) Text("Please change your temporary password.", color = MaterialTheme.colorScheme.error)
-        SectionTitle("Change password")
+        KeyValue(t("Email"), me.email)
+        KeyValue(t("Roles"), me.roles.joinToString())
+        if (me.mustChangePassword) Text(t("Please change your temporary password."), color = MaterialTheme.colorScheme.error)
+        SectionTitle(t("Change password"))
         PasswordField(current, { current = it }, "Current password", Modifier.fillMaxWidth())
         PasswordField(next, { next = it }, "New password (12+ characters)", Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = current.isNotBlank() && next.length >= 12, onClick = {
             scope.launch { message = try { session.changePassword(current, next); null } catch (e: Exception) { e.userMessage() } }
-        }, modifier = Modifier.padding(top = 8.dp)) { Text("Change password") }
-        Text("All devices are signed out after a password change.", style = MaterialTheme.typography.bodySmall)
+        }, modifier = Modifier.padding(top = 8.dp)) { Text(t("Change password")) }
+        Text(t("All devices are signed out after a password change."), style = MaterialTheme.typography.bodySmall)
         if (api != null) {
-            SectionTitle("Notifications")
+            SectionTitle(t("Notifications"))
             var pushResult by remember { mutableStateOf<String?>(null) }
             OutlinedButton(onClick = {
                 scope.launch {
@@ -257,9 +261,25 @@ fun AccountScreen(session: Session, me: Me, api: OmbApi? = null) {
                         }
                     } catch (e: Exception) { e.userMessage() }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Send test notification") }
+            }, modifier = Modifier.fillMaxWidth()) { Text(t("Send test notification")) }
             pushResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
-        OutlinedButton(onClick = { scope.launch { session.logout() } }, modifier = Modifier.padding(top = 24.dp).fillMaxWidth()) { Text("Sign out") }
+        OutlinedButton(onClick = { scope.launch { session.logout() } }, modifier = Modifier.padding(top = 24.dp).fillMaxWidth()) { Text(t("Sign out")) }
     }
+}
+
+/** English / Tiếng Việt switch; the choice is kept on this phone. */
+@Composable
+fun LanguagePicker() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    ListItem(
+        headlineContent = { Text(t("Language")) },
+        supportingContent = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                androidx.compose.material3.FilterChip(selected = com.omybuds.manager.ui.i18n.I18n.lang == "en", onClick = { com.omybuds.manager.ui.i18n.I18n.set(context, "en") }, label = { Text("English") })
+                androidx.compose.material3.FilterChip(selected = com.omybuds.manager.ui.i18n.I18n.lang == "vi", onClick = { com.omybuds.manager.ui.i18n.I18n.set(context, "vi") }, label = { Text("Tiếng Việt") })
+            }
+        },
+    )
+    HorizontalDivider()
 }

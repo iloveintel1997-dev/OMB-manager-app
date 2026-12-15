@@ -15,7 +15,7 @@ function make(existing: { topic: string; delivery_url: string; status: string }[
     listWebhooks: async () => existing.map((w, i) => ({ id: i + 1, name: 'x', ...w })),
     createWebhook: async (w: { topic: string; secret: string; delivery_url: string }) => { created.push(w); return { id: 99, name: 'n', status: 'active', ...w }; },
   };
-  const svc = new SyncQueueService(prisma as never, woo as never, {} as never, {} as never, {} as never);
+  const svc = new SyncQueueService(prisma as never, woo as never, {} as never, {} as never, {} as never, {} as never);
   return { svc, created, settings };
 }
 

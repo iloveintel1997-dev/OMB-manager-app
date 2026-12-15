@@ -121,7 +121,7 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     const s = (await h.http().get(`/deliveries/${job.id}/settlement`).set(auth(h.tokens.admin)).expect(200)).body;
     expect(s.profit).toMatchObject({ netProductRevenue: '60', cogs: '20', grossProfit: '40', deliveryRevenue: '10', driverCost: '8.00', contribution: '42.00', missingCostLines: 0 });
     expect(s.zone).toBe('Downtown');
-    expect(s.stock).toEqual([{ name: expect.any(String), quantitySold: 2, onHandNow: -6, alert: 'OUT' }]); // 3 orders × 2 sold, no opening stock
+    expect(s.stock).toEqual([{ name: expect.any(String), quantitySold: 2, onHandNow: -2, unit: 'pcs', alert: 'OUT' }]); // only the delivered order (2) left the shelf; the other 2 orders are reserved
 
     const list = (await h.http().get('/deliveries/settlements').set(auth(h.tokens.admin)).expect(200)).body;
     expect(list.items).toHaveLength(1);

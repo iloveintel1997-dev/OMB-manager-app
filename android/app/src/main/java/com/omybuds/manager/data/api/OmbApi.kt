@@ -48,6 +48,12 @@ interface OmbApi {
     @POST("driver/deliveries/{id}/status") suspend fun driverStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
 
     @GET("inventory/items") suspend fun inventory(@Query("q") q: String?, @Query("filter") filter: String, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): Page<InventoryItem>
+    @GET("inventory/products") suspend fun stockProducts(@Query("q") q: String?, @Query("filter") filter: String): StockOverview
+    @POST("inventory/items/{id}/receive") suspend fun receiveStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
+    @POST("inventory/items/{id}/count") suspend fun countStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
+    @POST("inventory/items/{id}/alert-level") suspend fun stockAlertLevel(@Path("id") id: Int, @Body body: StockAmountRequest): JsonObject
+    @POST("inventory/settings") suspend fun stockSettings(@Body body: StockSettingsRequest): StockSettingsResult
+    @POST("inventory/website-sync") suspend fun stockWebsiteSync(): QueuedResult
     @POST("inventory/adjustments") suspend fun adjust(@Header("Idempotency-Key") key: String, @Body body: AdjustmentRequest): JsonObject
 
     @GET("customers") suspend fun customers(@Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage

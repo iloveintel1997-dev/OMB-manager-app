@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -73,18 +76,18 @@ fun DriverHome(repo: DeliveryRepository, onOpen: (Int) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
-            Tab(tab == 0, { tab = 0 }, text = { Text("Active") })
-            Tab(tab == 1, { tab = 1 }, text = { Text("History") })
+            Tab(tab == 0, { tab = 0 }, text = { Text(t("Active")) })
+            Tab(tab == 1, { tab = 1 }, text = { Text(t("History")) })
         }
         if (pending.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(12.dp), colors = CardDefaults.cardColors(containerColor = OmbWarn.copy(alpha = 0.15f))) {
-            Text("${pending.size} update(s) waiting for connection. They will be sent automatically.", Modifier.padding(12.dp))
+            Text(tf("%s update(s) waiting for connection. They will be sent automatically.", pending.size), Modifier.padding(12.dp))
         }
         repo.rejected.takeIf { it.isNotEmpty() }?.let { rej ->
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text("${rej.size} update(s) were refused by the server (the delivery may have been reassigned). Call the dispatcher.", Modifier.padding(12.dp))
+                Text(tf("%s update(s) were refused by the server (the delivery may have been reassigned). Call the dispatcher.", rej.size), Modifier.padding(12.dp))
             }
         }
-        error?.let { Text("$it Showing saved copy.", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+        error?.let { Text(tf("%s Showing saved copy.", it), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = refresh, enabled = !refreshing) { Text(if (refreshing) "Refreshing…" else "Refresh") }
         }
@@ -98,7 +101,7 @@ fun DriverHome(repo: DeliveryRepository, onOpen: (Int) -> Unit) {
                                 StatusChip(d.status)
                             }
                             Text(Fmt.address(d.deliveryAddress), style = MaterialTheme.typography.bodySmall)
-                            d.amountToCollect?.let { Text("Collect ${Fmt.money(it)}", color = OmbWarn, fontWeight = FontWeight.SemiBold) }
+                            d.amountToCollect?.let { Text(tf("Collect %s", Fmt.money(it)), color = OmbWarn, fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 }
@@ -114,34 +117,34 @@ fun DriverDeliveryScreen(repo: DeliveryRepository, id: Int, onDone: () -> Unit) 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     LaunchedEffect(id) { d = repo.cached(id) }
-    val delivery = d ?: run { EmptyBox("Delivery not available offline. Go back and refresh."); return }
+    val delivery = d ?: run { EmptyBox(t("Delivery not available offline. Go back and refresh.")); return }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Order #${delivery.orderNumber}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(tf("Order #%s", delivery.orderNumber), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             StatusChip(delivery.status)
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-        SectionTitle("Customer")
-        KeyValue("Name", delivery.customerFirstName ?: "—")
+        SectionTitle(t("Customer"))
+        KeyValue(t("Name"), delivery.customerFirstName ?: "—")
         val address = Fmt.address(delivery.deliveryAddress)
         Text(address, modifier = Modifier.padding(vertical = 4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }, enabled = address != "—") { Text("Navigate") }
+            }, enabled = address != "—") { Text(t("Navigate")) }
             delivery.customerPhone?.let { phone ->
-                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Call") }
+                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text(t("Call")) }
             }
         }
-        delivery.instructions?.takeIf { it.isNotBlank() }?.let { KeyValue("Instructions", it) }
-        SectionTitle("Items")
+        delivery.instructions?.takeIf { it.isNotBlank() }?.let { KeyValue(t("Instructions"), it) }
+        SectionTitle(t("Items"))
         delivery.items.forEach { KeyValue(it.name, "× ${it.quantity}") }
-        SectionTitle("Payment")
-        KeyValue("Method", delivery.paymentMethod ?: "—")
-        KeyValue("To collect", delivery.amountToCollect?.let(Fmt::money) ?: "Nothing (prepaid)")
+        SectionTitle(t("Payment"))
+        KeyValue(t("Method"), delivery.paymentMethod ?: "—")
+        KeyValue(t("To collect"), delivery.amountToCollect?.let(Fmt::money) ?: "Nothing (prepaid)")
 
-        Text("Check government photo ID (19+) before handing over. Do not deliver if the ID does not match or the person appears intoxicated.",
+        Text(t("Check government photo ID (19+) before handing over. Do not deliver if the ID does not match or the person appears intoxicated."),
             style = MaterialTheme.typography.bodySmall, color = OmbWarn, modifier = Modifier.padding(top = 16.dp))
         driverNextSteps(delivery.status).forEach { step ->
             val label = when (step) { "PICKED_UP" -> "Picked up"; "OUT_FOR_DELIVERY" -> "Start delivery"; "DELIVERED" -> "Delivered"; "FAILED" -> "Could not deliver"; else -> step }
@@ -178,18 +181,18 @@ private fun StepDialog(step: String, collect: String?, onDismiss: () -> Unit, on
             Column {
                 when (step) {
                     "DELIVERED" -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(idChecked, { idChecked = it }); Text("I checked valid photo ID (19+)") }
-                        if (collect != null) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(cashTaken, { cashTaken = it }); Text("I collected ${Fmt.money(collect)}") }
+                        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(idChecked, { idChecked = it }); Text(t("I checked valid photo ID (19+)")) }
+                        if (collect != null) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(cashTaken, { cashTaken = it }); Text(tf("I collected %s", Fmt.money(collect))) }
                     }
                     "FAILED" -> reasons.forEach { r -> TextButton(onClick = { reason = r }) { Text((if (reason == r) "● " else "○ ") + r) } }
                 }
-                OutlinedTextField(note, { note = it.take(500) }, label = { Text("Note (optional)") })
+                OutlinedTextField(note, { note = it.take(500) }, label = { Text(t("Note (optional)")) })
             }
         },
         confirmButton = {
             val ok = when (step) { "DELIVERED" -> idChecked && cashTaken; "FAILED" -> reason.isNotBlank(); else -> true }
-            TextButton(enabled = ok, onClick = { onConfirm(note.ifBlank { null }, if (step == "DELIVERED") true else null, if (step == "FAILED") reason else null) }) { Text("Confirm") }
+            TextButton(enabled = ok, onClick = { onConfirm(note.ifBlank { null }, if (step == "DELIVERED") true else null, if (step == "FAILED") reason else null) }) { Text(t("Confirm")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }

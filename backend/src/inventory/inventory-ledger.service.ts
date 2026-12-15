@@ -72,11 +72,16 @@ export class InventoryLedgerService {
     return { applied: true, inventoryItemId: item.id, balanceAfter: next };
   }
 
-  /** Net quantity already posted for a reference prefix (e.g. all movements of one order line). */
-  async postedForPrefix(tx: Tx, prefix: string): Promise<number> {
+  /** Net quantity already posted for a reference prefix (e.g. all movements of one order line), optionally on one item. */
+  async postedForPrefix(tx: Tx, prefix: string, inventoryItemId?: number): Promise<number> {
     // Raw SQL with an explicit collation: Prisma's startsWith (LIKE) failed on the hosting MySQL with
     // "Illegal mix of collations" because the bound value and the column used different collations.
-    const rows = await tx.$queryRaw<{ s: unknown }[]>`
+    const rows = inventoryItemId
+      ? await tx.$queryRaw<{ s: unknown }[]>`
+      SELECT COALESCE(SUM(quantity_delta), 0) AS s FROM inventory_movements
+      WHERE type IN ('SALE', 'SALE_REVERSAL') AND inventory_item_id = ${inventoryItemId}
+        AND LEFT(reference, ${prefix.length}) = CONVERT(${prefix} USING utf8mb4) COLLATE utf8mb4_unicode_ci`
+      : await tx.$queryRaw<{ s: unknown }[]>`
       SELECT COALESCE(SUM(quantity_delta), 0) AS s FROM inventory_movements
       WHERE type IN ('SALE', 'SALE_REVERSAL')
         AND LEFT(reference, ${prefix.length}) = CONVERT(${prefix} USING utf8mb4) COLLATE utf8mb4_unicode_ci`;

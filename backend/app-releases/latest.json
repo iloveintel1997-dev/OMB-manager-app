@@ -1,9 +1,9 @@
 {
-  "versionCode": 6,
-  "versionName": "0.2.4",
-  "file": "omybuds-manager-6.apk",
-  "sha256": "d02fc64db1eb810dd97b1eab0d06bbe03212b0b05eac8ab3a66afc9ce0fbbd7e",
-  "size": 4764574,
-  "notes": "Phone notifications (new orders, assignments). Test button in More \u2192 Account.",
-  "publishedAt": "2026-12-15T08:13:09.248469+00:00"
+  "versionCode": 7,
+  "versionName": "0.3.0",
+  "file": "omybuds-manager-7.apk",
+  "sha256": "c245d38d4a7defe0d47fc3a391a645fbf52fd0161751d03c673782597011827f",
+  "size": 5081622,
+  "notes": "New Inventory (grams/ounces, purchase price, receive and count), stock leaves when the driver delivers, website stock sync, new Orders design with driver names, Vietnamese language (More > Language).",
+  "publishedAt": "2026-12-15T09:02:16.269919+00:00"
 }

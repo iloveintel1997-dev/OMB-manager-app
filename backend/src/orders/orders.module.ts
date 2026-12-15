@@ -44,7 +44,7 @@ export class OrdersController {
     const [items, total] = await Promise.all([
       this.prisma.orderCache.findMany({
         where,
-        select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true, total: true, currency: true, paymentMethodTitle: true, dateCreated: true, customerName: true, deliveryJob: { select: { id: true, status: true, driver: { select: { id: true, name: true } } } } },
+        select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true, total: true, currency: true, paymentMethodTitle: true, dateCreated: true, customerName: true, deliveryAddress: true, deliveryJob: { select: { id: true, status: true, driver: { select: { id: true, name: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } } } } },
         orderBy: { dateCreated: 'desc' },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
@@ -71,6 +71,15 @@ export class OrdersController {
     if (!order) throw new NotFoundException();
     // Profit data only for users allowed to see financials.
     const { profitSnapshot, ...rest } = order;
+    // Older events stored "Reassigned from driver <id>": show the driver's name instead.
+    const job = rest.deliveryJob;
+    if (job?.events.some((e) => /^Reassigned from driver \d+$/.test(e.note ?? ''))) {
+      const drivers = await this.prisma.driver.findMany({ select: { id: true, name: true } });
+      for (const e of job.events) {
+        const m = /^Reassigned from driver (\d+)$/.exec(e.note ?? '');
+        if (m) e.note = `Reassigned from ${drivers.find((d) => d.id === Number(m[1]))?.name ?? 'another driver'}`;
+      }
+    }
     return { ...rest, profitSnapshot: hasPermission(u, P.FINANCIALS_VIEW) ? profitSnapshot : undefined };
   }
 

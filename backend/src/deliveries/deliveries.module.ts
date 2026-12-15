@@ -13,6 +13,8 @@ import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { freezeSnapshotFromCache, deliverySettlement } from '../financials/delivery-settlement';
 import { refreshSuggestion } from './zones';
 import { ZonesController } from './zones.controller';
+import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
+import { syncOrderStock } from '../inventory/stock-units';
 
 const STATUSES = ['READY', 'ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'RETURNED', 'CANCELLED'] as const;
 
@@ -65,6 +67,13 @@ async function setDriverZones(tx: Prisma.TransactionClient, driverId: number, zo
   if (ids.length) await tx.driverZone.createMany({ data: ids.map((zoneId) => ({ driverId, zoneId, isPrimary: false })), skipDuplicates: true });
 }
 
+/** Event note that names the drivers, e.g. "Assigned to Phung" or "Reassigned from Anna to Phung". */
+async function assignmentNote(tx: Prisma.TransactionClient, previousDriverId: number | null, newName: string) {
+  if (!previousDriverId) return `Assigned to ${newName}`.slice(0, 255);
+  const prev = await tx.driver.findUnique({ where: { id: previousDriverId }, select: { name: true } });
+  return `Reassigned from ${prev?.name ?? 'another driver'} to ${newName}`.slice(0, 255);
+}
+
 @Injectable()
 export class DeliveriesService {
   constructor(
@@ -72,6 +81,7 @@ export class DeliveriesService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly queue: SyncQueueService,
+    private readonly ledger: InventoryLedgerService,
   ) {}
 
   async assign(actor: AuthUser, jobId: number, driverId: number, reason?: string) {
@@ -87,7 +97,7 @@ export class DeliveriesService {
       await tx.driverAssignment.create({ data: { deliveryJobId: jobId, driverId, assignedBy: actor.id } });
       // Only the delivery job changes. The WooCommerce order/payment status is never touched here.
       const updated = await tx.deliveryJob.update({ where: { id: jobId }, data: { driverId, status: 'ASSIGNED', version: { increment: 1 } } });
-      await tx.deliveryEvent.create({ data: { deliveryJobId: jobId, fromStatus: job.status, toStatus: 'ASSIGNED', actorUserId: actor.id, occurredAt: new Date(), note: job.driverId ? `Reassigned from driver ${job.driverId}` : 'Assigned' } });
+      await tx.deliveryEvent.create({ data: { deliveryJobId: jobId, fromStatus: job.status, toStatus: 'ASSIGNED', actorUserId: actor.id, occurredAt: new Date(), note: await assignmentNote(tx, job.driverId, driver.name) } });
       await this.audit.record({ actorUserId: actor.id, action: job.driverId ? 'delivery.reassign' : 'delivery.assign', entityType: 'delivery_job', entityId: jobId, before: { driverId: job.driverId, status: job.status }, after: { driverId, status: 'ASSIGNED' } }, tx);
       return { job: updated, previousDriverId: job.driverId, changed: true, orderNumber: job.order.wcOrderNumber };
     });
@@ -149,6 +159,8 @@ export class DeliveriesService {
       // Optional mapping of delivery outcome to WooCommerce (off by default; requires approval).
       // Freeze revenue, cost and profit for the owner at the moment the goods are handed over.
       if (to === 'DELIVERED') await freezeSnapshotFromCache(tx, job.orderId);
+      // Stock leaves the shelf now (LEDGER mode); a failed or returned delivery deducts nothing.
+      if (to === 'DELIVERED') await syncOrderStock(tx, this.ledger, job.orderId);
 
       if (to === 'DELIVERED') {
         const setting = await tx.deliverySetting.findUnique({ where: { key: 'push_completed_on_delivered' } });

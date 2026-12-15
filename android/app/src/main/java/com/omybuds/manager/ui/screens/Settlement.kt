@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,7 +45,7 @@ fun SettlementCard(api: OmbApi, deliveryJobId: Int) {
     val loader = rememberLoader(deliveryJobId) { api.settlement(deliveryJobId) }
     Card(Modifier.fillMaxWidth().padding(top = 12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Column(Modifier.padding(12.dp)) {
-            Text("Delivery result", fontWeight = FontWeight.SemiBold, color = OmbGreen)
+            Text(t("Delivery result"), fontWeight = FontWeight.SemiBold, color = OmbGreen)
             LoadView(loader) { s -> SettlementBody(s) }
         }
     }
@@ -51,25 +54,25 @@ fun SettlementCard(api: OmbApi, deliveryJobId: Int) {
 @Composable
 private fun SettlementBody(s: Settlement) {
     Column {
-        KeyValue("Delivered", Fmt.dateTime(s.deliveredAt))
-        KeyValue("Driver", s.driver?.name ?: "—")
-        s.zone?.let { KeyValue("Zone", it) }
-        s.payment?.let { KeyValue("Payment", "${Fmt.statusLabel(it.status)} · ${Fmt.money(it.received)} of ${Fmt.money(it.expected)}") }
+        KeyValue(t("Delivered"), Fmt.dateTime(s.deliveredAt))
+        KeyValue(t("Driver"), s.driver?.name ?: "—")
+        s.zone?.let { KeyValue(t("Zone"), it) }
+        s.payment?.let { KeyValue(t("Payment"), "${t(Fmt.statusLabel(it.status))} · ${Fmt.money(it.received)} of ${Fmt.money(it.expected)}") }
         val p = s.profit
-        if (p == null) Text("Profit not available yet.") else {
+        if (p == null) Text(t("Profit not available yet.")) else {
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            KeyValue("Product revenue (after discounts)", Fmt.money(p.netProductRevenue))
-            KeyValue("Delivery fee", Fmt.money(p.deliveryRevenue))
-            KeyValue("Cost of goods", "−" + Fmt.money(p.cogs))
-            KeyValue("Driver pay", "−" + Fmt.money(p.driverCost))
-            KeyValue("Gross profit (products)", Fmt.money(p.grossProfit))
-            Text("Contribution: ${Fmt.money(p.contribution)}", fontWeight = FontWeight.Bold, color = OmbGreen, modifier = Modifier.padding(top = 4.dp))
-            Text("Contribution = gross profit + delivery fee − driver pay, before shared expenses. Tax ${Fmt.money(p.taxCollected)} is excluded.", style = MaterialTheme.typography.labelSmall)
-            if (p.missingCostLines > 0) Text("${p.missingCostLines} items have no cost recorded, so profit is overstated.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            KeyValue(t("Product revenue (after discounts)"), Fmt.money(p.netProductRevenue))
+            KeyValue(t("Delivery fee"), Fmt.money(p.deliveryRevenue))
+            KeyValue(t("Cost of goods"), "−" + Fmt.money(p.cogs))
+            KeyValue(t("Driver pay"), "−" + Fmt.money(p.driverCost))
+            KeyValue(t("Gross profit (products)"), Fmt.money(p.grossProfit))
+            Text(tf("Contribution: %s", Fmt.money(p.contribution)), fontWeight = FontWeight.Bold, color = OmbGreen, modifier = Modifier.padding(top = 4.dp))
+            Text(tf("Contribution = gross profit + delivery fee − driver pay, before shared expenses. Tax %s is excluded.", Fmt.money(p.taxCollected)), style = MaterialTheme.typography.labelSmall)
+            if (p.missingCostLines > 0) Text(tf("%s items have no cost recorded, so profit is overstated.", p.missingCostLines), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         if (s.stock.isNotEmpty()) {
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            Text("Stock after this order", fontWeight = FontWeight.Medium)
+            Text(t("Stock after this order"), fontWeight = FontWeight.Medium)
             s.stock.forEach { line ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("${line.name} (−${line.quantitySold})", modifier = Modifier.weight(1f))
@@ -92,21 +95,21 @@ fun DeliveredOrdersScreen(api: OmbApi, onOpenOrder: (Int) -> Unit) {
             val profit = page.items.mapNotNull { it.grossProfit?.toBigDecimalOrNull() }.fold(BigDecimal.ZERO, BigDecimal::add)
             val sales = page.items.mapNotNull { it.orderTotal.toBigDecimalOrNull() }.fold(BigDecimal.ZERO, BigDecimal::add)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                StatCard("Delivered", page.total.toString(), Modifier.weight(1f))
-                StatCard("Order totals", Fmt.money(sales.toPlainString()), Modifier.weight(1f))
-                StatCard("Gross profit", Fmt.money(profit.toPlainString()), Modifier.weight(1f))
+                StatCard(t("Delivered"), page.total.toString(), Modifier.weight(1f))
+                StatCard(t("Order totals"), Fmt.money(sales.toPlainString()), Modifier.weight(1f))
+                StatCard(t("Gross profit"), Fmt.money(profit.toPlainString()), Modifier.weight(1f))
             }
-            if (page.items.isEmpty()) EmptyBox("No delivered orders in this period") else
+            if (page.items.isEmpty()) EmptyBox(t("No delivered orders in this period")) else
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(page.items, key = { it.deliveryJobId }) { r ->
                         Card(Modifier.fillMaxWidth().clickable { onOpenOrder(r.orderId) }) {
                             Column(Modifier.padding(12.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("#${r.orderNumber}", fontWeight = FontWeight.SemiBold)
-                                    Text("Profit ${Fmt.money(r.grossProfit)}", color = OmbGreen, fontWeight = FontWeight.SemiBold)
+                                    Text(tf("Profit %s", Fmt.money(r.grossProfit)), color = OmbGreen, fontWeight = FontWeight.SemiBold)
                                 }
                                 Text("${Fmt.dateTime(r.deliveredAt)} · ${r.driver ?: "—"}${r.zone?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
-                                Text("Total ${Fmt.money(r.orderTotal)} · cost ${Fmt.money(r.cogs)}" + if (r.missingCostLines > 0) " · cost missing" else "", style = MaterialTheme.typography.bodySmall)
+                                Text(tf("Total %s · cost %s", Fmt.money(r.orderTotal), Fmt.money(r.cogs)) + if (r.missingCostLines > 0) " · cost missing" else "", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }

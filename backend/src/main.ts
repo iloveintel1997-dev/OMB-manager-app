@@ -18,6 +18,7 @@ import { env } from './config/env';
 import { PrismaService } from './prisma/prisma.service';
 import { seed } from './bootstrap/seed';
 import { refreshAllWaiting } from './deliveries/zones';
+import { ProductSyncService } from './synchronization/product-sync.service';
 
 export async function createApp(): Promise<NestExpressApplication> {
   const e = env();
@@ -53,6 +54,15 @@ async function bootstrap() {
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('Startup zone refresh failed', err instanceof Error ? err.message : err);
+  }
+  // Weight products (1/4 oz, 1 oz, 7 g …) share one gram pool per product: create any that are missing.
+  try {
+    const r = await app.get(ProductSyncService).rebuildWeightPools();
+    // eslint-disable-next-line no-console
+    if (r.pools) console.log(`Weight stock pools checked: ${r.pools} products`);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('Startup weight pool check failed', err instanceof Error ? err.message : err);
   }
 }
 

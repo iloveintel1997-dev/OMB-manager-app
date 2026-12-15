@@ -582,12 +582,24 @@ model InventoryItem {
   onHand           Int                 @default(0) @map("on_hand")
   lowStockThreshold Int                @default(2) @map("low_stock_threshold")
   isTracked        Boolean             @default(true) @map("is_tracked")
+  /// UNIT: onHand counts pieces. GRAM: a weight pool for a whole product, onHand in 0.1 g steps.
+  unit             StockUnit           @default(UNIT)
+  /// Variations sold by weight (1/4 oz, 7 g …) draw from their product's GRAM pool.
+  poolItemId       Int?                @map("pool_item_id")
+  gramsPerUnit     Decimal?            @map("grams_per_unit") @db.Decimal(8, 2)
+  pool             InventoryItem?      @relation("StockPool", fields: [poolItemId], references: [id], onDelete: SetNull)
+  members          InventoryItem[]     @relation("StockPool")
   version          Int                 @default(0)
   updatedAt        DateTime            @updatedAt @map("updated_at")
   movements        InventoryMovement[]
 
   @@unique([wcProductId, wcVariationId])
   @@map("inventory_items")
+}
+
+enum StockUnit {
+  UNIT
+  GRAM
 }
 
 enum MovementType {

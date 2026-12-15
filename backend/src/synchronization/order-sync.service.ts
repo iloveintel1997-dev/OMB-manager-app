@@ -7,6 +7,8 @@ import { COMMITTED_STATUSES, money, NormalizedOrder, RELEASED_STATUSES } from '.
 import { calculateOrderProfit } from '../financials/profit-calculator';
 import { NotificationsService } from '../notifications/notifications.service';
 import { refreshSuggestion } from '../deliveries/zones';
+import { syncOrderStock } from '../inventory/stock-units';
+import { loadCostLookup } from '../financials/cost-resolver';
 
 type Tx = Prisma.TransactionClient;
 
@@ -102,7 +104,7 @@ export class OrderSyncService {
 
         await this.syncDelivery(tx, order.id, n.status);
         await this.syncPaymentRecon(tx, order.id, n);
-        await this.syncInventory(tx, order.id, n);
+        await this.syncInventory(tx, order.id);
         await this.syncProfitSnapshot(tx, order.id, n, statusChanged && n.status === 'completed');
         await this.refreshCustomerStats(tx, customer.id);
 
@@ -175,52 +177,9 @@ export class OrderSyncService {
     });
   }
 
-  /**
-   * LEDGER mode: Business Manager tracks quantities (WooCommerce manage_stock is off on omybuds.com).
-   *  - committed orders deduct each stock line once (net of previous postings → no double deduction);
-   *  - quantity edits on committed orders post only the difference;
-   *  - cancelled/refunded orders do NOT restock automatically: a PENDING stock adjustment is
-   *    created for warehouse review (goods may be lost, damaged or never left the shelf).
-   * WOO_MANAGED mode: WooCommerce deducts stock itself; nothing is posted here.
-   */
-  private async syncInventory(tx: Tx, orderId: number, n: NormalizedOrder) {
-    if ((await this.ledger.mode(tx)) !== 'LEDGER') return;
-    const committed = COMMITTED_STATUSES.has(n.status);
-    const released = RELEASED_STATUSES.has(n.status);
-    for (const line of n.lines) {
-      if (!line.isStockLine) continue;
-      const prefix = `wc_order:${n.wcOrderId}:line:${line.wcLineItemId}`;
-      const posted = await this.ledger.postedForPrefix(tx, prefix); // negative = deducted
-      if (committed) {
-        const delta = -line.quantity - posted;
-        if (delta !== 0) {
-          await this.ledger.post(tx, {
-            wcProductId: line.wcProductId,
-            wcVariationId: line.wcVariationId,
-            label: line.name,
-            type: delta < 0 ? 'SALE' : 'SALE_REVERSAL',
-            quantityDelta: delta,
-            reference: `${prefix}:m${n.dateModified.getTime()}`,
-            note: `Order #${n.number} (${n.status})`,
-          });
-        }
-      } else if (released && posted < 0) {
-        await tx.stockAdjustment.upsert({
-          where: { idempotencyKey: `restock:${prefix}` },
-          create: {
-            idempotencyKey: `restock:${prefix}`,
-            wcProductId: line.wcProductId,
-            wcVariationId: line.wcVariationId,
-            quantityDelta: -posted,
-            reason: 'RETURN',
-            note: `Order #${n.number} ${n.status}: confirm items are back on the shelf before approving`,
-            status: 'PENDING',
-            requestedBy: 0,
-          },
-          update: {},
-        });
-      }
-    }
+  /** Stock rule lives in syncOrderStock: deduct on delivery, reserve before, never auto-restock. */
+  private async syncInventory(tx: Tx, orderId: number) {
+    await syncOrderStock(tx, this.ledger, orderId);
   }
 
   private async syncProfitSnapshot(tx: Tx, orderId: number, n: NormalizedOrder, becameCompleted = false) {
@@ -244,15 +203,10 @@ export class OrderSyncService {
     if (n.status !== 'completed') return;
 
     const keys = n.lines.filter((l) => l.isStockLine).map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId }));
-    const costs = keys.length
-      ? await tx.productCostHistory.findMany({ where: { OR: keys, effectiveFrom: { lte: n.dateCreated } }, orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] })
-      : [];
+    const lookup = await loadCostLookup(tx, keys, n.dateCreated);
     const result = calculateOrderProfit(
       { lines: n.lines, feeTotal: n.feeTotal, shippingTotal: n.shippingTotal, taxTotal: n.taxTotal, refundTotal: n.refundTotal, orderDate: n.dateCreated },
-      (p, v) => {
-        const row = costs.find((c) => c.wcProductId === p && c.wcVariationId === v);
-        return row ? { unitCost: row.unitCost.toString(), costRowId: row.id } : null;
-      },
+      (p, v) => lookup(p, v),
     );
     const data = {
         netProductRevenue: money(result.netProductRevenue),

@@ -227,6 +227,6 @@ export class SyncDashboardController {
 @Module({
   providers: [WooClient, InventoryLedgerService, OrderSyncService, ProductSyncService, SyncQueueService],
   controllers: [WebhooksController, CronController, SyncDashboardController],
-  exports: [WooClient, InventoryLedgerService, SyncQueueService, OrderSyncService],
+  exports: [WooClient, InventoryLedgerService, SyncQueueService, OrderSyncService, ProductSyncService],
 })
 export class SynchronizationModule {}

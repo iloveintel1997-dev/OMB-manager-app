@@ -36,7 +36,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
   });
 
   describe('order processing', () => {
-    it('cron tick creates the order cache, a delivery job and one SALE movement', async () => {
+    it('cron tick creates the order cache and a delivery job; stock is only reserved until delivery', async () => {
       const r = await tick(h);
       expect(r.webhooks.processed).toBe(1);
       const order = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 1001 }, include: { items: true, deliveryJob: true, paymentRecon: true } });
@@ -45,7 +45,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       expect(order.deliveryJob?.status).toBe('READY');
       expect(order.paymentRecon?.status).toBe('UNPAID');
       const item = await h.prisma.inventoryItem.findUniqueOrThrow({ where: { wcProductId_wcVariationId: { wcProductId: 501, wcVariationId: 601 } } });
-      expect(item.onHand).toBe(-2); // ledger: sold 2 before any opening balance was recorded
+      expect(item.onHand).toBe(0); // stock leaves the shelf only when the delivery is completed
     });
 
     it('replaying the same update or an older update never deducts stock twice', async () => {
@@ -55,17 +55,17 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       const order = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 1001 } });
       expect(order.status).toBe('processing');
       const moves = await h.prisma.inventoryMovement.findMany({ where: { reference: { startsWith: 'wc_order:1001:' } } });
-      expect(moves.reduce((a, m) => a + m.quantityDelta, 0)).toBe(-2);
+      expect(moves.reduce((a, m) => a + m.quantityDelta, 0)).toBe(0);
     });
 
     it('a quantity edit posts only the difference', async () => {
       await signedWebhook(h, 'order.updated', wooOrder({ id: 1001, modified: '2026-12-10T16:00:00', lines: [{ id: 10011, productId: 501, variationId: 601, qty: 3, subtotal: '90.00' }] })).expect(200);
       await tick(h);
       const moves = await h.prisma.inventoryMovement.findMany({ where: { reference: { startsWith: 'wc_order:1001:' } } });
-      expect(moves.reduce((a, m) => a + m.quantityDelta, 0)).toBe(-3);
+      expect(moves.reduce((a, m) => a + m.quantityDelta, 0)).toBe(0); // still only reserved
     });
 
-    it('cancellation creates a PENDING restock for review instead of restocking blindly', async () => {
+    it('cancelling an order that was never delivered changes no stock and needs no restock review', async () => {
       await signedWebhook(h, 'order.created', wooOrder({ id: 1002, modified: '2026-12-11T10:00:00', lines: [{ id: 10021, productId: 501, variationId: 601, qty: 1, subtotal: '30.00' }] })).expect(200);
       await tick(h);
       const before = (await h.prisma.inventoryItem.findFirstOrThrow({ where: { wcProductId: 501, wcVariationId: 601 } })).onHand;
@@ -73,9 +73,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       await tick(h);
       const after = (await h.prisma.inventoryItem.findFirstOrThrow({ where: { wcProductId: 501, wcVariationId: 601 } })).onHand;
       expect(after).toBe(before);
-      const adj = await h.prisma.stockAdjustment.findUniqueOrThrow({ where: { idempotencyKey: 'restock:wc_order:1002:line:10021' } });
-      expect(adj.status).toBe('PENDING');
-      expect(adj.quantityDelta).toBe(1);
+      expect(await h.prisma.stockAdjustment.findUnique({ where: { idempotencyKey: 'restock:wc_order:1002:line:10021' } })).toBeNull();
       const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 1002 } } });
       expect(job.status).toBe('CANCELLED');
     });
@@ -85,7 +83,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       await tick(h);
       expect(await h.prisma.inventoryItem.count({ where: { wcProductId: 900 } })).toBe(0);
       const child = await h.prisma.inventoryItem.findFirstOrThrow({ where: { wcProductId: 501, wcVariationId: 602 } });
-      expect(child.onHand).toBe(-1);
+      expect(child.onHand).toBe(0); // reserved until delivered
     });
 
     it('invalid payloads go to DEAD with a visible error and can be retried', async () => {
@@ -140,6 +138,9 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       expect(await h.prisma.deliveryEvent.count({ where: { deliveryJobId: jobId } })).toBe(5); // READY, ASSIGNED, PICKED_UP, OUT, DELIVERED
       const hist = await h.prisma.driverDeliveryHistory.findFirstOrThrow({ where: { deliveryJobId: jobId } });
       expect(hist.outcome).toBe('DELIVERED');
+      // Delivered: the 3 pieces leave the shelf now, exactly once (replay above did not deduct again).
+      const item = await h.prisma.inventoryItem.findFirstOrThrow({ where: { wcProductId: 501, wcVariationId: 601 } });
+      expect(item.onHand).toBe(-3);
     });
 
     it('GPS points are refused once the delivery is finished', async () => {
@@ -160,7 +161,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       expect(approved.body.status).toBe('APPLIED');
       await h.http().post(`/inventory/adjustments/${a.body.adjustment.id}/approve`).set(auth(h.tokens.manager)).expect(409);
       const item = await h.prisma.inventoryItem.findFirstOrThrow({ where: { wcProductId: 501, wcVariationId: 601 } });
-      expect(item.onHand).toBe(-3 - 1 + 20); // order 1002 was cancelled but its restock is still pending review
+      expect(item.onHand).toBe(-3 + 20); // order 1001 delivered (3); order 1002 was cancelled before delivery
       await h.http().post('/inventory/adjustments').set(auth(h.tokens.manager)).set('Idempotency-Key', 'adj-key-00002').send({ ...body, quantityDelta: -500, reason: 'DAMAGE' }).expect(400);
       const audit = await h.prisma.auditLog.count({ where: { action: { startsWith: 'inventory.adjustment' } } });
       expect(audit).toBe(2); // request + apply; the refused request never reached the ledger
@@ -175,7 +176,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       expect(w.unitCost).toBeUndefined();
       const m = (await h.http().get('/inventory/items').set(auth(h.tokens.manager)).expect(200)).body.items.find((i: { wcVariationId: number }) => i.wcVariationId === 601);
       expect(m.unitCost).toBe('10');
-      expect(m.inventoryValue).toBe('160.00');
+      expect(m.inventoryValue).toBe('170.00');
     });
 
     it('receiving a purchase order adds stock once and appends a new cost', async () => {
@@ -185,7 +186,7 @@ describe('Synchronization, delivery, inventory and financials (e2e)', () => {
       await h.http().post(`/purchase-orders/${po.body.id}/receive`).set(auth(h.tokens.warehouse)).set('Idempotency-Key', 'rcv-0000001').send({ lines: [{ itemId: line, quantity: 4 }] }).expect(200);
       await h.http().post(`/purchase-orders/${po.body.id}/receive`).set(auth(h.tokens.warehouse)).set('Idempotency-Key', 'rcv-0000001').send({ lines: [{ itemId: line, quantity: 4 }] }).expect(200);
       const item = await h.prisma.inventoryItem.findFirstOrThrow({ where: { wcProductId: 502, wcVariationId: 603 } });
-      expect(item.onHand).toBe(-1 + 4);
+      expect(item.onHand).toBe(4); // the bundle order 1003 is not delivered yet
       expect(await h.prisma.productCostHistory.count({ where: { wcProductId: 502 } })).toBe(1);
     });
 

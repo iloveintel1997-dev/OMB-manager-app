@@ -1,29 +1,52 @@
 package com.omybuds.manager.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,8 +58,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.omybuds.manager.data.api.AssignRequest
 import com.omybuds.manager.data.api.Me
@@ -51,14 +78,43 @@ import com.omybuds.manager.data.auth.can
 import com.omybuds.manager.ui.components.EmptyBox
 import com.omybuds.manager.ui.components.KeyValue
 import com.omybuds.manager.ui.components.LoadView
-import com.omybuds.manager.ui.components.SectionTitle
 import com.omybuds.manager.ui.components.StatusChip
 import com.omybuds.manager.ui.components.rememberLoader
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+import com.omybuds.manager.ui.theme.OmbAccent
+import com.omybuds.manager.ui.theme.OmbError
+import com.omybuds.manager.ui.theme.OmbGreen
+import com.omybuds.manager.ui.theme.OmbWarn
 import com.omybuds.manager.util.Fmt
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 private val ORDER_FILTERS = listOf(null to "All", "processing" to "Processing", "on-hold" to "On hold", "pending" to "Pending", "completed" to "Completed", "cancelled" to "Cancelled")
+
+/** Delivery status in plain words, translated. */
+fun deliveryLabel(status: String): String = t(
+    when (status) {
+        "READY" -> "Waiting for driver"
+        "ASSIGNED" -> "Assigned"
+        "PICKED_UP" -> "Picked up"
+        "OUT_FOR_DELIVERY" -> "Out for delivery"
+        "DELIVERED" -> "Delivered"
+        "FAILED" -> "Delivery failed"
+        "RETURNED" -> "Returned"
+        "CANCELLED" -> "Cancelled"
+        else -> Fmt.statusLabel(status)
+    },
+)
+
+fun orderStatusLabel(status: String): String = t(Fmt.statusLabel(status))
+
+private fun deliveryColor(status: String): Color = when (status) {
+    "DELIVERED" -> Color(0xFF1E8E4E)
+    "FAILED", "RETURNED", "CANCELLED" -> OmbError
+    "READY" -> OmbWarn
+    else -> Color(0xFF2F6FA5)
+}
 
 @Composable
 fun OrdersScreen(api: OmbApi, onOpen: (Int) -> Unit) {
@@ -66,21 +122,23 @@ fun OrdersScreen(api: OmbApi, onOpen: (Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     val loader = rememberLoader(status, submitted) { api.orders(submitted.ifBlank { null }, status, pageSize = 100) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
-            query, { query = it }, singleLine = true, label = { Text("Search # / name / phone") },
+            query, { query = it }, singleLine = true, placeholder = { Text(t("Search # / name / phone")) },
+            leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submitted = query }),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
         )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ORDER_FILTERS.forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(l) }) }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ORDER_FILTERS.forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(t(l)) }) }
         }
         LoadView(loader) { page ->
-            if (page.items.isEmpty()) EmptyBox("No orders") else
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text("${page.total} orders", style = MaterialTheme.typography.labelMedium) }
+            if (page.items.isEmpty()) EmptyBox(t("No orders")) else
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item { Text(tf("%s orders", page.total), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp)) }
                     items(page.items, key = { it.id }) { OrderRow(it) { onOpen(it.id) } }
+                    item { Spacer(Modifier.height(16.dp)) }
                 }
         }
     }
@@ -88,20 +146,51 @@ fun OrdersScreen(api: OmbApi, onOpen: (Int) -> Unit) {
 
 @Composable
 private fun OrderRow(o: OrderSummary, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("#${o.wcOrderNumber}", fontWeight = FontWeight.SemiBold)
-                StatusChip(o.status)
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onClick), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("#${o.wcOrderNumber}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                StatusChip(o.status, orderStatusLabel(o.status))
+                Spacer(Modifier.weight(1f))
+                Text(Fmt.money(o.total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = OmbGreen)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(o.customerName ?: "—")
-                Text(Fmt.money(o.total), fontWeight = FontWeight.Medium)
+            Text(o.customerName ?: "—", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+            val addr = Fmt.address(o.deliveryAddress)
+            if (addr != "—") Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Place, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(" $addr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(
-                "${Fmt.dateTime(o.dateCreated)} · ${o.paymentMethodTitle ?: ""}" + (o.deliveryJob?.let { " · ${Fmt.statusLabel(it.status)}${it.driver?.let { d -> " (${d.name})" } ?: ""}" } ?: ""),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("${Fmt.dateTime(o.dateCreated)} · ${o.paymentMethodTitle ?: ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            o.deliveryJob?.let { d ->
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.LocalShipping, null, Modifier.size(18.dp), tint = deliveryColor(d.status))
+                    Text(" " + deliveryLabel(d.status), color = deliveryColor(d.status), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    when {
+                        d.driver != null -> DriverPill(d.driver.name)
+                        d.suggestedDriver != null -> Text(tf("Suggested: %s", d.suggestedDriver.name), style = MaterialTheme.typography.labelMedium, color = OmbWarn)
+                        d.status == "READY" -> Text(t("No driver yet"), style = MaterialTheme.typography.labelMedium, color = OmbWarn)
+                    }
+                }
+                d.zone?.let { Text(tf("Zone: %s", it.name), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriverPill(name: String) {
+    Surface(shape = RoundedCornerShape(50), color = OmbGreen.copy(alpha = 0.1f)) {
+        Row(Modifier.padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(20.dp).clip(CircleShape).background(OmbGreen), contentAlignment = Alignment.Center) {
+                Text(name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            }
+            Text(" $name", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OmbGreen)
         }
     }
 }
@@ -113,97 +202,167 @@ fun OrderDetailScreen(api: OmbApi, me: Me, id: Int) {
 }
 
 @Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+            content()
+        }
+    }
+}
+
+@Composable
 private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var message by remember { mutableStateOf<String?>(null) }
     var showStatus by remember { mutableStateOf(false) }
     var showAssign by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var pushNote by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Order #${o.wcOrderNumber}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            StatusChip(o.status)
+    val job = o.deliveryJob
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        // Header
+        Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = OmbGreen), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tf("Order #%s", o.wcOrderNumber), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.15f)) {
+                        Text(orderStatusLabel(o.status), color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                    }
+                }
+                Text(Fmt.dateTime(o.dateCreated), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                Text(Fmt.money(o.total), color = OmbAccent, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                Text(listOfNotNull(o.paymentMethodTitle, o.paymentRecon?.let { tf("%s of %s received", Fmt.money(it.receivedAmount), Fmt.money(it.expectedAmount)) }).joinToString(" · "), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+            }
         }
-        Text(Fmt.dateTime(o.dateCreated), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        message?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 10.dp)) }
 
-        SectionTitle("Customer")
-        KeyValue("Name", o.customerName ?: "—")
-        KeyValue("Phone", o.customerPhone ?: "—")
-        Text(Fmt.address(o.deliveryAddress), modifier = Modifier.padding(top = 4.dp))
-        o.customerNote?.takeIf { it.isNotBlank() }?.let { Text("Note: $it", style = MaterialTheme.typography.bodySmall) }
-
-        SectionTitle("Items")
-        o.items.forEach { i ->
-            val indent = if (i.parentLineItemId != null) "   ↳ " else ""
-            KeyValue("$indent${i.name} × ${i.quantity}", if (i.isBundleContainer || i.parentLineItemId == null) Fmt.money(i.total) else "")
+        // Delivery first: this is what the owner acts on.
+        SectionCard(t("Delivery")) {
+            if (job == null) Text(t("No delivery job yet.")) else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(if (job.driver != null) OmbGreen else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                        if (job.driver != null) Text(job.driver.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        else Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(job.driver?.let { tf("Driver: %s", it.name) } ?: t("No driver assigned"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(deliveryLabel(job.status) + " · " + (job.zone?.name?.let { tf("Zone: %s", it) } ?: t("No zone matched")), style = MaterialTheme.typography.bodySmall, color = deliveryColor(job.status))
+                    }
+                    job.driver?.phone?.let { ph ->
+                        IconButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(ph))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Icon(Icons.Default.Call, t("Call driver")) }
+                    }
+                }
+                val suggested = job.suggestedDriver
+                if (job.driver == null && suggested != null) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = OmbAccent.copy(alpha = 0.15f), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = OmbGreen)
+                                Text(" " + tf("Suggested driver: %s", suggested.name), fontWeight = FontWeight.SemiBold)
+                            }
+                            job.suggestionReason?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            if (me.can(Perm.DELIVERIES_ASSIGN) && job.status == "READY") Button(onClick = {
+                                scope.launch { message = try { api.assign(job.id, AssignRequest(suggested.id)); reload(); tf("Assigned to %s. The driver was notified.", suggested.name) } catch (e: Exception) { e.userMessage() } }
+                            }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth()) { Text(tf("Assign to %s", suggested.name)) }
+                        }
+                    }
+                } else if (job.driver == null) job.suggestionReason?.let { Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp)) }
+                if (me.can(Perm.DELIVERIES_ASSIGN) && job.status in setOf("READY", "ASSIGNED", "FAILED")) {
+                    OutlinedButton(onClick = { showAssign = true }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth()) { Text(if (job.driver == null) t("Choose a driver") else t("Reassign driver")) }
+                }
+                KeyValue(t("ID verified"), if (job.idVerified) t("Yes") else t("No"))
+                job.failureReason?.let { KeyValue(t("Failure"), it) }
+                if (job.events.isNotEmpty()) {
+                    Text(t("Timeline"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    job.events.forEachIndexed { i, e ->
+                        Row {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(16.dp)) {
+                                Box(Modifier.padding(top = 4.dp).size(10.dp).clip(CircleShape).background(deliveryColor(e.toStatus)))
+                                if (i < job.events.lastIndex) Box(Modifier.width(2.dp).height(28.dp).background(MaterialTheme.colorScheme.surfaceVariant))
+                            }
+                            Column(Modifier.padding(start = 8.dp, bottom = 4.dp)) {
+                                Text(deliveryLabel(e.toStatus) + (e.note?.let { " · " + translateEventNote(it) } ?: ""), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text(Fmt.dateTime(e.occurredAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (job.status == "DELIVERED" && me.can(Perm.FINANCIALS_VIEW)) SettlementCard(api, job.id)
+            }
         }
-        HorizontalDivider(Modifier.padding(vertical = 6.dp))
-        KeyValue("Subtotal", Fmt.money(o.subtotal))
-        KeyValue("Discounts", "−" + Fmt.money(o.discountTotal))
-        if (Fmt.moneyValue(o.feeTotal).signum() != 0) KeyValue("Fees / points", Fmt.money(o.feeTotal))
-        KeyValue("Delivery", Fmt.money(o.shippingTotal))
-        if (Fmt.moneyValue(o.refundTotal).signum() != 0) KeyValue("Refunded", "−" + Fmt.money(o.refundTotal))
-        KeyValue("Total", Fmt.money(o.total))
-        KeyValue("Payment", o.paymentMethodTitle ?: "—")
-        o.paymentRecon?.let { KeyValue("Payment status", "${Fmt.statusLabel(it.status)} (${Fmt.money(it.receivedAmount)} of ${Fmt.money(it.expectedAmount)})") }
+
+        SectionCard(t("Customer")) {
+            Text(o.customerName ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            val addr = Fmt.address(o.deliveryAddress)
+            Text(addr, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
+            o.customerNote?.takeIf { it.isNotBlank() }?.let { Text(tf("Note: %s", it), style = MaterialTheme.typography.bodySmall, color = OmbWarn, modifier = Modifier.padding(top = 4.dp)) }
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                o.customerPhone?.let { ph ->
+                    OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(ph))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Icon(Icons.Default.Call, null, Modifier.size(18.dp)); Text(" $ph") }
+                }
+                if (addr != "—") OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(addr))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Icon(Icons.Default.Map, null, Modifier.size(18.dp)); Text(" " + t("Map")) }
+            }
+        }
+
+        SectionCard(t("Items")) {
+            o.items.forEach { i ->
+                val child = i.parentLineItemId != null
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Text("${i.quantity}×", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    }
+                    Text((if (child) "↳ " else "") + i.name, modifier = Modifier.weight(1f).padding(start = 10.dp), style = if (child) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
+                    if (i.isBundleContainer || !child) Text(Fmt.money(i.total), fontWeight = FontWeight.Medium)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            KeyValue(t("Subtotal"), Fmt.money(o.subtotal))
+            if (Fmt.moneyValue(o.discountTotal).signum() != 0) KeyValue(t("Discounts"), "−" + Fmt.money(o.discountTotal))
+            if (Fmt.moneyValue(o.feeTotal).signum() != 0) KeyValue(t("Fees / points"), Fmt.money(o.feeTotal))
+            KeyValue(t("Delivery fee"), Fmt.money(o.shippingTotal))
+            if (Fmt.moneyValue(o.refundTotal).signum() != 0) KeyValue(t("Refunded"), "−" + Fmt.money(o.refundTotal))
+            KeyValue(t("Total"), Fmt.money(o.total))
+        }
 
         o.profitSnapshot?.let { p ->
-            SectionTitle("Profit (frozen at completion)")
-            KeyValue("Net product revenue", Fmt.money(p.netProductRevenue))
-            KeyValue("Cost of goods", Fmt.money(p.cogs))
-            KeyValue("Gross profit", Fmt.money(p.grossProfit))
-            if (p.missingCostLines > 0) Text("${p.missingCostLines} lines have no cost recorded; profit is overstated.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-
-        SectionTitle("Delivery")
-        val job = o.deliveryJob
-        if (job == null) Text("No delivery job yet.") else {
-            KeyValue("Status", Fmt.statusLabel(job.status))
-            KeyValue("Driver", job.driver?.name ?: "Unassigned")
-            KeyValue("Zone", job.zone?.name ?: "No zone matched")
-            val suggested = job.suggestedDriver
-            if (job.driver == null && suggested != null) {
-                KeyValue("Suggested driver", suggested.name)
-                job.suggestionReason?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (me.can(Perm.DELIVERIES_ASSIGN) && job.status == "READY") Button(onClick = {
-                    scope.launch { message = try { api.assign(job.id, AssignRequest(suggested.id)); reload(); "Assigned to ${suggested.name}. The driver was notified." } catch (e: Exception) { e.userMessage() } }
-                }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth()) { Text("Assign to ${suggested.name}") }
-            } else if (job.driver == null) job.suggestionReason?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-            KeyValue("ID verified", if (job.idVerified) "Yes" else "No")
-            job.failureReason?.let { KeyValue("Failure", it) }
-            job.events.forEach { e -> Text("${Fmt.dateTime(e.occurredAt)} → ${Fmt.statusLabel(e.toStatus)}${e.note?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.bodySmall) }
-            if (me.can(Perm.DELIVERIES_ASSIGN) && job.status in setOf("READY", "ASSIGNED", "FAILED")) {
-                OutlinedButton(onClick = { showAssign = true }, modifier = Modifier.padding(top = 8.dp)) { Text(if (job.driver == null) "Choose another driver" else "Reassign driver") }
+            SectionCard(t("Profit (frozen at delivery)")) {
+                KeyValue(t("Net product revenue"), Fmt.money(p.netProductRevenue))
+                KeyValue(t("Cost of goods"), Fmt.money(p.cogs))
+                KeyValue(t("Gross profit"), Fmt.money(p.grossProfit))
+                if (p.missingCostLines > 0) Text(tf("%s lines have no purchase price; profit is overstated.", p.missingCostLines), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
-            if (job.status == "DELIVERED" && me.can(Perm.FINANCIALS_VIEW)) SettlementCard(api, job.id)
         }
 
         if (me.can(Perm.ORDERS_UPDATE_STATUS)) {
-            Button(onClick = { showStatus = true }, modifier = Modifier.padding(top = 16.dp).fillMaxWidth()) { Text("Change order status") }
+            Button(onClick = { showStatus = true }, modifier = Modifier.padding(top = 16.dp).fillMaxWidth()) { Text(t("Change order status")) }
         }
 
         if (me.can(Perm.ORDERS_NOTE)) {
-            SectionTitle("Notes")
-            o.notes.forEach { n -> Text("${Fmt.dateTime(n.createdAt)} · ${n.body}${if (n.wcNoteId != null) " (on website)" else ""}", style = MaterialTheme.typography.bodySmall) }
-            OutlinedTextField(note, { note = it }, label = { Text("Add internal note") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(pushNote, { pushNote = it })
-                Text("Also add as private note on the website order")
-            }
-            Button(enabled = note.isNotBlank(), onClick = {
-                scope.launch {
-                    message = try { api.addOrderNote(o.id, NoteRequest(note.trim(), pushNote)); note = ""; reload(); "Note saved." } catch (e: Exception) { e.userMessage() }
+            SectionCard(t("Notes")) {
+                o.notes.forEach { n -> Text("${Fmt.dateTime(n.createdAt)} · ${n.body}${if (n.wcNoteId != null) " (" + t("on website") + ")" else ""}", style = MaterialTheme.typography.bodySmall) }
+                OutlinedTextField(note, { note = it }, label = { Text(t("Add internal note")) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(pushNote, { pushNote = it })
+                    Text(t("Also add as private note on the website order"), style = MaterialTheme.typography.bodySmall)
                 }
-            }) { Text("Save note") }
+                Button(enabled = note.isNotBlank(), onClick = {
+                    scope.launch {
+                        message = try { api.addOrderNote(o.id, NoteRequest(note.trim(), pushNote)); note = ""; reload(); t("Note saved.") } catch (e: Exception) { e.userMessage() }
+                    }
+                }) { Text(t("Save note")) }
+            }
         }
 
         if (o.statusHistory.isNotEmpty()) {
-            SectionTitle("Status history")
-            o.statusHistory.forEach { h -> Text("${Fmt.dateTime(h.changedAt)} · ${h.fromStatus ?: "new"} → ${h.toStatus}${h.source?.let { " ($it)" } ?: ""}", style = MaterialTheme.typography.bodySmall) }
+            SectionCard(t("Status history")) {
+                o.statusHistory.forEach { h -> Text("${Fmt.dateTime(h.changedAt)} · ${h.fromStatus?.let { orderStatusLabel(it) } ?: t("new")} → ${orderStatusLabel(h.toStatus)}${h.source?.let { " (${if (it == "WOOCOMMERCE") t("website") else t("app")})" } ?: ""}", style = MaterialTheme.typography.bodySmall) }
+            }
         }
+        Spacer(Modifier.height(24.dp))
     }
 
     if (showStatus) StatusDialog(o.status, onDismiss = { showStatus = false }) { status, reason ->
@@ -211,15 +370,23 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
         scope.launch {
             message = try {
                 api.setOrderStatus(o.id, UUID.randomUUID().toString(), OrderStatusRequest(status, reason.ifBlank { null }))
-                "Status change queued. The website is updated by the sync job; refresh in a minute."
+                t("Status change queued. The website is updated by the sync job; refresh in a minute.")
             } catch (e: Exception) { e.userMessage() }
         }
     }
-    val job = o.deliveryJob
     if (showAssign && job != null) AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { showAssign = false }) { driverId ->
         showAssign = false
-        scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); reload(); "Driver assigned and notified." } catch (e: Exception) { e.userMessage() } }
+        scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); reload(); t("Driver assigned and notified.") } catch (e: Exception) { e.userMessage() } }
     }
+}
+
+/** Server notes such as "Assigned to Phung" or "Reassigned from Anna to Phung", in the app language. */
+private fun translateEventNote(note: String): String {
+    Regex("^Reassigned from (.+) to (.+)$").find(note)?.let { return tf("Reassigned from %s to %s", it.groupValues[1], it.groupValues[2]) }
+    Regex("^Reassigned from (.+)$").find(note)?.let { return tf("Reassigned from %s", it.groupValues[1]) }
+    Regex("^Assigned to (.+)$").find(note)?.let { return tf("Assigned to %s", it.groupValues[1]) }
+    Regex("^Created from WooCommerce status (.+)$").find(note)?.let { return tf("Created from website order (%s)", orderStatusLabel(it.groupValues[1])) }
+    return t(note)
 }
 
 @Composable
@@ -229,16 +396,16 @@ private fun StatusDialog(current: String, onDismiss: () -> Unit, onConfirm: (Str
     var reason by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Change status") },
+        title = { Text(t("Change status")) },
         text = {
             Column {
-                options.forEach { s -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { selected = s }) { RadioButton(selected == s, { selected = s }); Text(Fmt.statusLabel(s)) } }
-                if (selected == "cancelled") Text("Stock is not returned automatically. A restock review is created in Inventory for approval.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                OutlinedTextField(reason, { reason = it }, label = { Text("Reason") }, modifier = Modifier.fillMaxWidth())
+                options.forEach { s -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { selected = s }) { RadioButton(selected == s, { selected = s }); Text(orderStatusLabel(s)) } }
+                if (selected == "cancelled") Text(t("Stock is not returned automatically. A restock review is created in Inventory for approval."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                OutlinedTextField(reason, { reason = it }, label = { Text(t("Reason")) }, modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(selected, reason) }, enabled = selected != "cancelled" || reason.isNotBlank()) { Text("Confirm") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onConfirm(selected, reason) }, enabled = selected != "cancelled" || reason.isNotBlank()) { Text(t("Confirm")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }
 
@@ -247,22 +414,29 @@ fun AssignDialog(api: OmbApi, zone: com.omybuds.manager.data.api.ZoneRef?, sugge
     val loader = rememberLoader(Unit) { api.drivers().items.filter { it.employmentStatus == "ACTIVE" } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose driver") },
+        title = { Text(t("Choose driver")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(if (zone != null) "Delivery zone: ${zone.name}" else "This address is in no delivery zone. Add its postal code or city to a zone (Drivers → Zones) to get suggestions.",
+                Text(if (zone != null) tf("Delivery zone: %s", zone.name) else t("This address is in no delivery zone. Add its postal code or city to a zone (Drivers → Zones) to get suggestions."),
                     style = MaterialTheme.typography.bodySmall, color = if (zone != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                 LoadView(loader) { drivers ->
                     // Suggested driver first, then drivers who cover this zone, then everyone else.
                     val sorted = drivers.sortedWith(compareBy({ it.id != suggestedId }, { d -> zone == null || d.zones.none { it.id == zone.id } }, { it.activeDeliveries }, { it.name }))
-                    Column {
-                        if (drivers.isEmpty()) Text("No active drivers.")
+                    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (drivers.isEmpty()) Text(t("No active drivers."))
                         sorted.forEach { d ->
                             val inZone = zone != null && d.zones.any { it.id == zone.id }
-                            TextButton(onClick = { onPick(d.id) }) {
-                                Column {
-                                    Text((if (d.id == suggestedId) "★ " else "") + "${d.name} · ${d.activeDeliveries} active" + if (d.id == suggestedId) " · suggested" else if (inZone) " · covers this zone" else "")
-                                    Text("Zones: " + d.zones.joinToString { it.name }.ifBlank { "none" }, style = MaterialTheme.typography.bodySmall)
+                            val star = d.id == suggestedId
+                            Surface(onClick = { onPick(d.id) }, shape = RoundedCornerShape(12.dp), color = if (star) OmbAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(34.dp).clip(CircleShape).background(OmbGreen), contentAlignment = Alignment.Center) {
+                                        Text(d.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                        Text((if (star) "★ " else "") + d.name, fontWeight = FontWeight.SemiBold)
+                                        Text(tf("%s active deliveries", d.activeDeliveries) + if (star) " · " + t("suggested") else if (inZone) " · " + t("covers this zone") else "", style = MaterialTheme.typography.labelSmall)
+                                        Text(tf("Zones: %s", d.zones.joinToString { it.name }.ifBlank { t("none") }), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -271,6 +445,6 @@ fun AssignDialog(api: OmbApi, zone: com.omybuds.manager.data.api.ZoneRef?, sugge
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }

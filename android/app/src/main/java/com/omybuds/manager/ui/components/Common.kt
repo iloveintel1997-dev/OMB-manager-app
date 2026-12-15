@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.components
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,7 +81,7 @@ fun <T> LoadView(loader: Loader<T>, content: @Composable (T) -> Unit) {
 fun ErrorBox(message: String, onRetry: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(message, color = MaterialTheme.colorScheme.error)
-        Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
+        Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text(t("Retry")) }
     }
 }
 
@@ -99,7 +102,7 @@ fun StatCard(label: String, value: String, modifier: Modifier = Modifier, hint: 
 }
 
 @Composable
-fun StatusChip(status: String) {
+fun StatusChip(status: String, label: String? = null) {
     val s = status.lowercase()
     val color = when {
         s in setOf("completed", "delivered") -> OmbAccent
@@ -108,7 +111,7 @@ fun StatusChip(status: String) {
         else -> Color(0xFF4A6B5D)
     }
     Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.15f)) {
-        Text(status.replace('_', ' ').lowercase(), color = color, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+        Text(label ?: status.replace('_', ' ').lowercase(), color = color, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
 

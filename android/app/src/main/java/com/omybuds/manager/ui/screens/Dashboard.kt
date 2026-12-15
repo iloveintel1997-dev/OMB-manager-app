@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,7 +37,7 @@ import com.omybuds.manager.util.toRange
 @Composable
 fun RangeChips(selected: RangePreset, onSelect: (RangePreset) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        RangePreset.entries.forEach { p -> FilterChip(selected = p == selected, onClick = { onSelect(p) }, label = { Text(p.label) }) }
+        RangePreset.entries.forEach { p -> FilterChip(selected = p == selected, onClick = { onSelect(p) }, label = { Text(t(p.label)) }) }
     }
 }
 
@@ -53,35 +56,35 @@ private fun DashboardBody(d: Dashboard) {
     val o = d.operations
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            StatCard("Orders", o.ordersTotal.toString(), Modifier.weight(1f))
-            StatCard("Pending", o.pendingOrders.toString(), Modifier.weight(1f))
-            StatCard("Delivering", o.ordersBeingDelivered.toString(), Modifier.weight(1f))
+            StatCard(t("Orders"), o.ordersTotal.toString(), Modifier.weight(1f))
+            StatCard(t("Pending"), o.pendingOrders.toString(), Modifier.weight(1f))
+            StatCard(t("Delivering"), o.ordersBeingDelivered.toString(), Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            StatCard("Completed", o.completedOrders.toString(), Modifier.weight(1f))
-            StatCard("Cancelled", o.cancelledOrders.toString(), Modifier.weight(1f))
-            StatCard("Low / out", "${o.lowStockItems} / ${o.outOfStockItems}", Modifier.weight(1f))
+            StatCard(t("Completed"), o.completedOrders.toString(), Modifier.weight(1f))
+            StatCard(t("Cancelled"), o.cancelledOrders.toString(), Modifier.weight(1f))
+            StatCard(t("Low / out"), "${o.lowStockItems} / ${o.outOfStockItems}", Modifier.weight(1f))
         }
         val f = d.financials
         if (f != null) {
-            SectionTitle("Money")
+            SectionTitle(t("Money"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatCard("Net product revenue", Fmt.money(f.netProductRevenue), Modifier.weight(1f))
-                StatCard("Gross profit", Fmt.money(f.grossProfit), Modifier.weight(1f), hint = if (f.missingCostLines > 0) "${f.missingCostLines} lines missing cost" else null)
+                StatCard(t("Net product revenue"), Fmt.money(f.netProductRevenue), Modifier.weight(1f))
+                StatCard(t("Gross profit"), Fmt.money(f.grossProfit), Modifier.weight(1f), hint = if (f.missingCostLines > 0) "${f.missingCostLines} lines missing cost" else null)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                StatCard("Expenses", Fmt.money(f.operatingExpenses), Modifier.weight(1f))
-                StatCard("Net profit", Fmt.money(f.netProfit), Modifier.weight(1f))
+                StatCard(t("Expenses"), Fmt.money(f.operatingExpenses), Modifier.weight(1f))
+                StatCard(t("Net profit"), Fmt.money(f.netProfit), Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                StatCard("Cash received", Fmt.money(f.cashReceived), Modifier.weight(1f))
-                StatCard("Outstanding", Fmt.money(f.outstandingPayments), Modifier.weight(1f))
+                StatCard(t("Cash received"), Fmt.money(f.cashReceived), Modifier.weight(1f))
+                StatCard(t("Outstanding"), Fmt.money(f.outstandingPayments), Modifier.weight(1f))
             }
             d.inventoryValue?.let { iv ->
-                StatCard("Inventory value (at cost)", Fmt.money(iv.value), Modifier.fillMaxWidth().padding(top = 8.dp), hint = if (iv.itemsWithoutCost > 0) "${iv.itemsWithoutCost} items without cost" else null)
+                StatCard(t("Inventory value (at cost)"), Fmt.money(iv.value), Modifier.fillMaxWidth().padding(top = 8.dp), hint = if (iv.itemsWithoutCost > 0) "${iv.itemsWithoutCost} items without cost" else null)
             }
             if (f.daily.size > 1) {
-                SectionTitle("Net product revenue by day")
+                SectionTitle(t("Net product revenue by day"))
                 BarChart(
                     values = f.daily.map { Fmt.moneyValue(it.netProductRevenue).toFloat() },
                     labels = f.daily.map { it.date },
@@ -90,11 +93,11 @@ private fun DashboardBody(d: Dashboard) {
             }
         }
         if (o.driverPerformance.isNotEmpty()) {
-            SectionTitle("Drivers")
+            SectionTitle(t("Drivers"))
             o.driverPerformance.forEach { p ->
                 KeyValue(p.name, "${p.delivered} delivered · ${p.failed} failed" + (p.avgMinutes?.let { " · ~$it min" } ?: ""))
             }
         }
-        Text("Figures come from synchronized WooCommerce orders. Tax is excluded from revenue and profit.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
+        Text(t("Figures come from synchronized WooCommerce orders. Tax is excluded from revenue and profit."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
     }
 }

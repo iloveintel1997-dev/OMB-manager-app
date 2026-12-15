@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import com.omybuds.manager.ui.components.PasswordField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,10 +67,10 @@ fun DriverAdminList(api: OmbApi, canManage: Boolean) {
     val scope = rememberCoroutineScope()
     val zoneList = (zones.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
     Column(Modifier.padding(horizontal = 16.dp)) {
-        if (canManage) Button(onClick = { adding = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Add driver") }
+        if (canManage) Button(onClick = { adding = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text(t("Add driver")) }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         LoadView(drivers) { list ->
-            if (list.isEmpty()) EmptyBox("No drivers yet") else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (list.isEmpty()) EmptyBox(t("No drivers yet")) else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(list, key = { it.id }) { d ->
                     val myZones = d.zones.map { z -> z.name + if (z.isPrimary) " ★" else "" }
                     Card(Modifier.fillMaxWidth()) {
@@ -76,13 +79,13 @@ fun DriverAdminList(api: OmbApi, canManage: Boolean) {
                                 Text(d.name, fontWeight = FontWeight.SemiBold)
                                 StatusChip(d.employmentStatus)
                             }
-                            Text("Delivery zones: " + myZones.ifEmpty { listOf("none yet") }.joinToString(), style = MaterialTheme.typography.bodyMedium,
+                            Text(t("Delivery zones: ") + myZones.ifEmpty { listOf("none yet") }.joinToString(), style = MaterialTheme.typography.bodyMedium,
                                 color = if (myZones.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                            Text("${d.activeDeliveries} active · ${d.delivered} delivered · ${d.failed} failed", style = MaterialTheme.typography.bodySmall)
+                            Text(tf("%s active · %s delivered · %s failed", d.activeDeliveries, d.delivered, d.failed), style = MaterialTheme.typography.bodySmall)
                             d.phone?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                            if (d.userId == null) Text("No app login (admin assigns deliveries for them)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (d.userId == null) Text(t("No app login (admin assigns deliveries for them)"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (canManage) Row {
-                                TextButton(onClick = { zonesFor = d }) { Text("Change zones") }
+                                TextButton(onClick = { zonesFor = d }) { Text(t("Change zones")) }
                                 val next = if (d.employmentStatus == "ACTIVE") "INACTIVE" else "ACTIVE"
                                 TextButton(onClick = {
                                     scope.launch { message = try { api.updateDriver(d.id, UpdateDriverRequest(employmentStatus = next)); drivers.reload(); "${d.name} is now ${next.lowercase()}." } catch (e: Exception) { e.userMessage() } }
@@ -132,7 +135,7 @@ data class NewDriverForm(
 /** Zone checkboxes shared by the add-driver and change-zones dialogs. */
 @Composable
 private fun ZoneChecklist(zones: List<Zone>, selected: MutableMap<Int, Boolean>) {
-    if (zones.isEmpty()) Text("No delivery zones yet. Create one below (or on the Zones tab).", style = MaterialTheme.typography.bodySmall)
+    if (zones.isEmpty()) Text(t("No delivery zones yet. Create one below (or on the Zones tab)."), style = MaterialTheme.typography.bodySmall)
     zones.filter { it.isActive || selected[it.id] == true }.forEach { z ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(selected[z.id] == true, { selected[z.id] = it })
@@ -158,23 +161,23 @@ private fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Uni
     val loginOk = !withLogin || (email.contains('@') && temp.length >= 12)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add driver") },
+        title = { Text(t("Add driver")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(phone, { phone = it }, label = { Text("Phone (optional)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                Text("Delivery zones", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-                Text("Orders with an address in these zones will suggest this driver.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(name, { name = it }, label = { Text(t("Name")) }, singleLine = true)
+                OutlinedTextField(phone, { phone = it }, label = { Text(t("Phone (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                Text(t("Delivery zones"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                Text(t("Orders with an address in these zones will suggest this driver."), style = MaterialTheme.typography.bodySmall)
                 ZoneChecklist(zones, selected)
-                Text("Or add a new zone", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-                OutlinedTextField(newZoneName, { newZoneName = it }, label = { Text("Zone name (e.g. Downtown)") }, singleLine = true)
-                OutlinedTextField(newZoneArea, { newZoneArea = it }, label = { Text("Postal codes or cities, comma separated") }, supportingText = { Text("e.g. M5V, M5H or Mississauga") })
+                Text(t("Or add a new zone"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                OutlinedTextField(newZoneName, { newZoneName = it }, label = { Text(t("Zone name (e.g. Downtown)")) }, singleLine = true)
+                OutlinedTextField(newZoneArea, { newZoneArea = it }, label = { Text(t("Postal codes or cities, comma separated")) }, supportingText = { Text(t("e.g. M5V, M5H or Mississauga")) })
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     Switch(withLogin, { withLogin = it })
-                    Text("  Driver signs in to the app (optional)")
+                    Text(t("  Driver signs in to the app (optional)"))
                 }
                 if (withLogin) {
-                    OutlinedTextField(email, { email = it }, label = { Text("Email (sign-in)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    OutlinedTextField(email, { email = it }, label = { Text(t("Email (sign-in)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                     PasswordField(temp, { temp = it }, "Temporary password (12+)")
                 }
             }
@@ -186,9 +189,9 @@ private fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Uni
                 val (codes, cities) = area.partition { Regex("^[A-Za-z]\\d").containsMatchIn(it) }
                 val newZone = if (newZoneName.isBlank()) null else ZoneRequest(newZoneName.trim(), codes, cities)
                 onSave(NewDriverForm(name, phone, selected.filterValues { it }.keys.toList(), newZone, withLogin, email, temp))
-            }) { Text("Save") }
+            }) { Text(t("Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }
 
@@ -197,10 +200,10 @@ private fun DriverZonesDialog(driver: Driver, zones: List<Zone>, onDismiss: () -
     val selected = remember { mutableStateMapOf<Int, Boolean>().apply { driver.zones.forEach { put(it.id, true) } } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Zones for ${driver.name}") },
+        title = { Text(tf("Zones for %s", driver.name)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { ZoneChecklist(zones, selected) } },
-        confirmButton = { TextButton(onClick = { onSave(selected.filterValues { it }.keys.toList()) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onSave(selected.filterValues { it }.keys.toList()) }) { Text(t("Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }
 
@@ -215,15 +218,15 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
     var testCode by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     Column(Modifier.padding(horizontal = 16.dp)) {
-        if (canManage) Button(onClick = { creating = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Add zone") }
+        if (canManage) Button(onClick = { creating = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text(t("Add zone")) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(testCode, { testCode = it }, label = { Text("Test a postal code") }, singleLine = true, modifier = Modifier.weight(1f))
-            TextButton(enabled = testCode.isNotBlank(), onClick = { scope.launch { message = try { api.matchZone(testCode, null).let { (it.zone ?: "No zone") + " — " + it.reason } } catch (e: Exception) { e.userMessage() } } }) { Text("Check") }
+            OutlinedTextField(testCode, { testCode = it }, label = { Text(t("Test a postal code")) }, singleLine = true, modifier = Modifier.weight(1f))
+            TextButton(enabled = testCode.isNotBlank(), onClick = { scope.launch { message = try { api.matchZone(testCode, null).let { (it.zone ?: "No zone") + " — " + it.reason } } catch (e: Exception) { e.userMessage() } } }) { Text(t("Check")) }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         LoadView(loader) { data ->
-            if (data.unmatchedReadyDeliveries > 0) Text("${data.unmatchedReadyDeliveries} waiting deliveries match no zone.", color = MaterialTheme.colorScheme.error)
-            if (data.items.isEmpty()) EmptyBox("No zones yet. Add one with postal-code prefixes like V8W.") else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            if (data.unmatchedReadyDeliveries > 0) Text(tf("%s waiting deliveries match no zone.", data.unmatchedReadyDeliveries), color = MaterialTheme.colorScheme.error)
+            if (data.items.isEmpty()) EmptyBox(t("No zones yet. Add one with postal-code prefixes like V8W.")) else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 items(data.items, key = { it.id }) { z ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
@@ -231,13 +234,13 @@ fun ZonesScreen(api: OmbApi, canManage: Boolean) {
                                 Text(z.name, fontWeight = FontWeight.SemiBold)
                                 StatusChip(if (z.isActive) "active" else "inactive")
                             }
-                            if (z.postcodePrefixes.isNotEmpty()) Text("Postal codes: " + z.postcodePrefixes.joinToString(), style = MaterialTheme.typography.bodySmall)
-                            if (z.cities.isNotEmpty()) Text("Cities: " + z.cities.joinToString(), style = MaterialTheme.typography.bodySmall)
-                            Text("Drivers: " + z.drivers.joinToString { it.name + if (it.isPrimary) " ★" else "" }.ifEmpty { "none" }, style = MaterialTheme.typography.bodySmall)
-                            Text("${z.readyDeliveries} waiting for a driver", style = MaterialTheme.typography.bodySmall)
+                            if (z.postcodePrefixes.isNotEmpty()) Text(t("Postal codes: ") + z.postcodePrefixes.joinToString(), style = MaterialTheme.typography.bodySmall)
+                            if (z.cities.isNotEmpty()) Text(t("Cities: ") + z.cities.joinToString(), style = MaterialTheme.typography.bodySmall)
+                            Text(t("Drivers: ") + z.drivers.joinToString { it.name + if (it.isPrimary) " ★" else "" }.ifEmpty { "none" }, style = MaterialTheme.typography.bodySmall)
+                            Text(tf("%s waiting for a driver", z.readyDeliveries), style = MaterialTheme.typography.bodySmall)
                             if (canManage) Row {
-                                TextButton(onClick = { editing = z }) { Text("Edit") }
-                                TextButton(onClick = { driversFor = z }) { Text("Drivers") }
+                                TextButton(onClick = { editing = z }) { Text(t("Edit")) }
+                                TextButton(onClick = { driversFor = z }) { Text(t("Drivers")) }
                             }
                         }
                     }
@@ -271,18 +274,18 @@ private fun ZoneDialog(zone: Zone?, onDismiss: () -> Unit, onSave: (ZoneRequest)
         title = { Text(if (zone == null) "New zone" else "Edit zone") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(codes, { codes = it }, label = { Text("Postal-code prefixes, comma separated") }, supportingText = { Text("e.g. V8W, V8V. Longer prefixes win.") })
-                OutlinedTextField(cities, { cities = it }, label = { Text("Cities (used if no postal code matches)") })
-                Row(verticalAlignment = Alignment.CenterVertically) { Switch(active, { active = it }); Text("  Active") }
+                OutlinedTextField(name, { name = it }, label = { Text(t("Name")) }, singleLine = true)
+                OutlinedTextField(codes, { codes = it }, label = { Text(t("Postal-code prefixes, comma separated")) }, supportingText = { Text(t("e.g. V8W, V8V. Longer prefixes win.")) })
+                OutlinedTextField(cities, { cities = it }, label = { Text(t("Cities (used if no postal code matches)")) })
+                Row(verticalAlignment = Alignment.CenterVertically) { Switch(active, { active = it }); Text(t("  Active")) }
             }
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank() && (splitList(codes).isNotEmpty() || splitList(cities).isNotEmpty()), onClick = {
                 onSave(ZoneRequest(name.trim(), splitList(codes), splitList(cities), if (zone == null) null else active))
-            }) { Text("Save") }
+            }) { Text(t("Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }
 
@@ -293,10 +296,10 @@ private fun ZoneDriversDialog(api: OmbApi, zone: Zone, onDismiss: () -> Unit, on
     var primary by remember { mutableStateOf(zone.drivers.firstOrNull { it.isPrimary }?.id) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Drivers for ${zone.name}") },
+        title = { Text(tf("Drivers for %s", zone.name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Tick drivers who cover this zone. ★ = suggested first.", style = MaterialTheme.typography.bodySmall)
+                Text(t("Tick drivers who cover this zone. ★ = suggested first."), style = MaterialTheme.typography.bodySmall)
                 LoadView(loader) { drivers: List<Driver> ->
                     Column {
                         drivers.forEach { d ->
@@ -311,7 +314,7 @@ private fun ZoneDriversDialog(api: OmbApi, zone: Zone, onDismiss: () -> Unit, on
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(selected.filterValues { it }.keys.map { ZoneDriverLink(it, it == primary) }) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onSave(selected.filterValues { it }.keys.map { ZoneDriverLink(it, it == primary) }) }) { Text(t("Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }

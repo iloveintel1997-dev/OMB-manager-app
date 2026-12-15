@@ -61,6 +61,7 @@ import com.omybuds.manager.ui.screens.OrderDetailScreen
 import com.omybuds.manager.ui.screens.OrdersScreen
 import com.omybuds.manager.ui.screens.SyncStatusScreen
 import kotlinx.coroutines.launch
+import com.omybuds.manager.ui.i18n.t as tr
 
 data class Tab(val route: String, val label: String, val icon: ImageVector, val permission: String?)
 
@@ -94,9 +95,9 @@ fun OmbRoot(deps: AppDeps) {
 
 private fun titleFor(route: String?): String = when {
     route == null -> "Omybuds"
-    route.startsWith("order/") -> "Order"
-    route.startsWith("driver/") -> "Delivery"
-    else -> STAFF_TABS.firstOrNull { it.route == route }?.label ?: MORE_ENTRIES.firstOrNull { it.route == route }?.label ?: "Omybuds"
+    route.startsWith("order/") -> tr("Order")
+    route.startsWith("driver/") -> tr("Delivery")
+    else -> (STAFF_TABS.firstOrNull { it.route == route }?.label ?: MORE_ENTRIES.firstOrNull { it.route == route }?.label)?.let { tr(it) } ?: "Omybuds"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,8 +121,8 @@ private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable 
                     NavigationBarItem(
                         selected = route == t.route,
                         onClick = { nav.navigate(t.route) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true } },
-                        icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label) },
+                        icon = { Icon(t.icon, contentDescription = tr(t.label)) },
+                        label = { Text(tr(t.label)) },
                     )
                 }
             }
@@ -166,7 +167,7 @@ private fun DriverApp(c: AppDeps, me: Me) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
     Shell(nav, listOf(Tab("driver", "Deliveries", Icons.Filled.LocalShipping, null)), actions = {
-        TextButton(onClick = { nav.navigate("account") }) { Text("Account", color = Color.White) }
+        TextButton(onClick = { nav.navigate("account") }) { Text(tr("Account"), color = Color.White) }
     }) { mod ->
         NavHost(nav, startDestination = "driver", modifier = mod) {
             composable("driver") { DriverHome(c.deliveries) { nav.navigate("driver/$it") } }

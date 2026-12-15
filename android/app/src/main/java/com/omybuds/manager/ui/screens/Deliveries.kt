@@ -1,5 +1,8 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.i18n.t
+import com.omybuds.manager.ui.i18n.tf
+
 import com.omybuds.manager.data.api.StaffDelivery
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -52,9 +55,9 @@ fun DeliveriesScreen(api: OmbApi, me: Me, onOpenOrder: (Int) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
-            Tab(tab == 0, { tab = 0 }, text = { Text("Deliveries") })
-            Tab(tab == 1, { tab = 1 }, text = { Text("Drivers") })
-            Tab(tab == 2, { tab = 2 }, text = { Text("Zones") })
+            Tab(tab == 0, { tab = 0 }, text = { Text(t("Deliveries")) })
+            Tab(tab == 1, { tab = 1 }, text = { Text(t("Drivers")) })
+            Tab(tab == 2, { tab = 2 }, text = { Text(t("Zones")) })
         }
         when (tab) {
             0 -> DeliveryBoard(api, me)
@@ -77,7 +80,7 @@ private fun DeliveryBoard(api: OmbApi, me: Me) {
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         LoadView(loader) { page ->
-            if (page.items.isEmpty()) EmptyBox("Nothing here") else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (page.items.isEmpty()) EmptyBox(t("Nothing here")) else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(page.items, key = { it.id }) { d ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
@@ -86,13 +89,13 @@ private fun DeliveryBoard(api: OmbApi, me: Me) {
                                 StatusChip(d.status)
                             }
                             Text("${d.order.customerName ?: "—"} · ${Fmt.money(d.order.total)}")
-                            Text("Driver: ${d.driver?.name ?: "unassigned"}" + (d.zone?.let { " · zone ${it.name}" } ?: " · no zone"), style = MaterialTheme.typography.bodySmall)
+                            Text(tf("Driver: %s", d.driver?.name ?: "unassigned") + (d.zone?.let { " · zone ${it.name}" } ?: " · no zone"), style = MaterialTheme.typography.bodySmall)
                             val suggested = d.suggestedDriver
-                            if (d.driver == null && suggested != null) Text("Suggested: ${suggested.name}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            if (d.driver == null && suggested != null) Text(tf("Suggested: %s", suggested.name), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             if (me.can(Perm.DELIVERIES_ASSIGN) && d.status in setOf("READY", "ASSIGNED", "FAILED")) Row {
                                 if (d.driver == null && suggested != null) TextButton(onClick = {
                                     scope.launch { message = try { api.assign(d.id, AssignRequest(suggested.id)); loader.reload(); "Assigned to ${suggested.name}. The driver was notified." } catch (e: Exception) { e.userMessage() } }
-                                }) { Text("Assign to ${suggested.name.substringBefore(' ')}") }
+                                }) { Text(tf("Assign to %s", suggested.name.substringBefore(' '))) }
                                 TextButton(onClick = { assignFor = d }) { Text(if (d.driver == null) "Choose driver" else "Reassign") }
                             }
                         }
