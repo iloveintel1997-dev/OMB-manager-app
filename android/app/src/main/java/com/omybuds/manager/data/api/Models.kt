@@ -317,3 +317,13 @@ data class Zone(
 
 /** Generic rows for secondary admin lists (customers, expenses, suppliers, users, sync). */
 typealias JsonPage = Page<JsonObject>
+
+@Serializable
+data class AppRelease(
+    val available: Boolean = false,
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val sha256: String = "",
+    val size: Long = 0,
+    val notes: String = "",
+)

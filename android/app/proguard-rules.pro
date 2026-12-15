@@ -10,3 +10,7 @@
 -keepattributes Signature, Exceptions
 -keep,allowobfuscation,allowshrinking interface retrofit2.Call
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+# Keep names readable in crash reports and keep API models intact (serialization / Retrofit).
+-dontobfuscate
+-keep class com.omybuds.manager.data.api.** { *; }
+-keep interface com.omybuds.manager.data.api.OmbApi { *; }

@@ -64,3 +64,13 @@ See `deployment/cron/hostinger-cron.md` (every minute tick + daily housekeeping)
 ## 8. Backups & restore
 - Hostinger daily backups include the new database.
 - Restore: hPanel › Backups › Databases › select date, or `gunzip -c file.sql.gz | mysql u219576370_omybusiness`.
+
+## In-app Android updates
+
+The signed release APK and `latest.json` live in `backend/app-releases/` and ship with every backend deploy.
+Signed-in users get `GET /app/latest` and `GET /app/download`; the app checks on launch (and from More →
+Check for updates), verifies the SHA-256, then opens the Android installer (the person confirms once).
+
+To publish: `cd android && scripts/publish-release.sh --bump "What changed"`, commit `backend/app-releases`,
+push to main. Signing uses `android/keystore.properties` (untracked) and the release keystore, which is kept
+outside Git. Losing that keystore means installed apps can no longer be updated in place: keep a backup.

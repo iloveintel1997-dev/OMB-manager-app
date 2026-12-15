@@ -20,6 +20,12 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// App version (bumped by scripts/publish-release.sh); in-app updates compare versionCode.
+val versionProps = Properties().apply {
+    val f = rootProject.file("version.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.omybuds.manager"
     compileSdk {
@@ -30,8 +36,8 @@ android {
         applicationId = "com.omybuds.manager"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = versionProps.getProperty("versionCode", "1").toInt()
+        versionName = versionProps.getProperty("versionName", "0.1.0")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "API_BASE_URL", "\"${local("omb.apiBaseUrl", "https://api.omybuds.com/")}\"")

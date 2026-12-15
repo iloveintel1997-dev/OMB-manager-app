@@ -15,6 +15,7 @@ import { ExpensesModule } from './expenses/expenses.module';
 import { ReportsModule } from './reports/reports.module';
 import { FinancialsModule } from './financials/financials.module';
 import { AuthGuard, Public } from './common/auth-context';
+import { AppUpdateModule } from './app-update/app-update.module';
 
 @Controller('health')
 export class HealthController {
@@ -46,6 +47,7 @@ export class HealthController {
     ExpensesModule,
     ReportsModule,
     FinancialsModule,
+    AppUpdateModule,
   ],
   controllers: [HealthController],
   providers: [

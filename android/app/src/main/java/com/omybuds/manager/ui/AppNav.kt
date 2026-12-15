@@ -85,7 +85,10 @@ fun OmbRoot(deps: AppDeps) {
     when (val s = deps.session.state.collectAsState().value) {
         SessionState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         SessionState.SignedOut -> LoginScreen(deps.session)
-        is SessionState.SignedIn -> if (s.me.isDriverOnly) DriverApp(deps, s.me) else StaffApp(deps, s.me)
+        is SessionState.SignedIn -> {
+            if (s.me.isDriverOnly) DriverApp(deps, s.me) else StaffApp(deps, s.me)
+            com.omybuds.manager.ui.screens.AppUpdatePrompt(deps.api)
+        }
     }
 }
 
@@ -137,7 +140,7 @@ private fun StaffApp(c: AppDeps, me: Me) {
             composable("order/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { OrderDetailScreen(c.api, me, it.arguments!!.getInt("id")) }
             composable("deliveries") { DeliveriesScreen(c.api, me) { nav.navigate("order/$it") } }
             composable("inventory") { InventoryScreen(c.api, me) }
-            composable("more") { MoreScreen(me) { r -> nav.navigate(r) } }
+            composable("more") { MoreScreen(me, c.api) { r -> nav.navigate(r) } }
             composable("customers") {
                 JsonListScreen("customers", listOf("displayName" to "Name", "orderCount" to "Orders", "totalSpent" to "Total spent", "lastOrderAt" to "Last order"), searchable = true) { q -> c.api.customers(q).items }
             }

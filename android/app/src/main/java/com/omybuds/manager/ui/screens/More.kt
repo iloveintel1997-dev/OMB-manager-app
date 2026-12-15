@@ -74,13 +74,14 @@ val MORE_ENTRIES = listOf(
 )
 
 @Composable
-fun MoreScreen(me: Me, onOpen: (String) -> Unit) {
+fun MoreScreen(me: Me, api: OmbApi? = null, onOpen: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { ListItem(headlineContent = { Text(me.displayName, fontWeight = FontWeight.SemiBold) }, supportingContent = { Text(me.roles.joinToString()) }) }
         items(MORE_ENTRIES.filter { it.permission == null || me.can(it.permission) }) { e ->
             ListItem(headlineContent = { Text(e.label) }, modifier = Modifier.clickable { onOpen(e.route) })
             HorizontalDivider()
         }
+        if (api != null) item { CheckForUpdates(api) }
     }
 }
 
