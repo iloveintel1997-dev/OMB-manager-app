@@ -1,0 +1,309 @@
+package com.omybuds.manager.data.api
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+// Money values arrive as decimal strings (e.g. "12.50") and are kept as strings to avoid float errors.
+
+@Serializable data class LoginRequest(val email: String, val password: String, val deviceName: String? = null)
+@Serializable data class RefreshRequest(val refreshToken: String)
+@Serializable data class ChangePasswordRequest(val currentPassword: String, val newPassword: String)
+
+@Serializable
+data class TokenPair(
+    val accessToken: String,
+    val accessTokenExpiresIn: Long,
+    val refreshToken: String,
+    val refreshTokenExpiresAt: String,
+)
+
+@Serializable
+data class Me(
+    val id: Int,
+    val email: String,
+    val displayName: String,
+    val roles: List<String> = emptyList(),
+    val permissions: List<String> = emptyList(),
+    val driverId: Int? = null,
+    val mustChangePassword: Boolean = false,
+)
+
+@Serializable data class Page<T>(val items: List<T>, val total: Int = 0, val page: Int = 1, val pageSize: Int = 0)
+@Serializable data class Items<T>(val items: List<T>)
+
+@Serializable data class DriverRef(val id: Int, val name: String, val phone: String? = null)
+@Serializable data class ZoneRef(val id: Int = 0, val name: String)
+@Serializable data class DeliveryRef(val id: Int, val status: String, val driver: DriverRef? = null)
+
+@Serializable
+data class OrderSummary(
+    val id: Int,
+    val wcOrderId: Int,
+    val wcOrderNumber: String,
+    val status: String,
+    val total: String,
+    val currency: String = "CAD",
+    val paymentMethodTitle: String? = null,
+    val dateCreated: String,
+    val customerName: String? = null,
+    val deliveryJob: DeliveryRef? = null,
+)
+
+@Serializable
+data class OrderItem(
+    val id: Int,
+    val name: String,
+    val quantity: Int,
+    val total: String,
+    val isBundleContainer: Boolean = false,
+    val parentLineItemId: Int? = null,
+)
+
+@Serializable data class OrderNote(val id: Int, val body: String, val createdAt: String, val wcNoteId: Int? = null)
+@Serializable data class StatusHistory(val id: Int, val fromStatus: String? = null, val toStatus: String, val changedAt: String, val source: String? = null)
+@Serializable data class DeliveryEvent(val id: Int, val fromStatus: String? = null, val toStatus: String, val occurredAt: String, val note: String? = null)
+
+@Serializable
+data class DeliveryJobDetail(
+    val id: Int,
+    val status: String,
+    val version: Int = 0,
+    val idVerified: Boolean = false,
+    val failureReason: String? = null,
+    val driver: DriverRef? = null,
+    val zone: ZoneRef? = null,
+    val suggestedDriver: DriverRef? = null,
+    val suggestionReason: String? = null,
+    val deliveredAt: String? = null,
+    val events: List<DeliveryEvent> = emptyList(),
+)
+
+@Serializable
+data class PaymentRecon(val status: String, val expectedAmount: String, val receivedAmount: String = "0.00", val method: String? = null)
+
+@Serializable
+data class ProfitSnapshot(
+    val netProductRevenue: String? = null,
+    val cogs: String? = null,
+    val grossProfit: String? = null,
+    val missingCostLines: Int = 0,
+)
+
+@Serializable
+data class OrderDetail(
+    val id: Int,
+    val wcOrderNumber: String,
+    val status: String,
+    val total: String,
+    val subtotal: String = "0.00",
+    val discountTotal: String = "0.00",
+    val shippingTotal: String = "0.00",
+    val feeTotal: String = "0.00",
+    val refundTotal: String = "0.00",
+    val paymentMethodTitle: String? = null,
+    val dateCreated: String,
+    val customerName: String? = null,
+    val customerPhone: String? = null,
+    val customerEmail: String? = null,
+    val deliveryAddress: JsonElement? = null,
+    val customerNote: String? = null,
+    val items: List<OrderItem> = emptyList(),
+    val statusHistory: List<StatusHistory> = emptyList(),
+    val notes: List<OrderNote> = emptyList(),
+    val deliveryJob: DeliveryJobDetail? = null,
+    val paymentRecon: PaymentRecon? = null,
+    val profitSnapshot: ProfitSnapshot? = null,
+)
+
+@Serializable data class NoteRequest(val body: String, val pushToWoo: Boolean = false)
+@Serializable data class OrderStatusRequest(val status: String, val reason: String? = null)
+@Serializable data class JobAccepted(val jobId: Int, val status: String)
+@Serializable data class AssignRequest(val driverId: Int, val reason: String? = null)
+
+@Serializable
+data class StaffDelivery(
+    val id: Int,
+    val status: String,
+    val driver: DriverRef? = null,
+    val zone: ZoneRef? = null,
+    val suggestedDriver: DriverRef? = null,
+    val suggestionReason: String? = null,
+    val order: DeliveryOrder,
+)
+@Serializable data class DeliveryOrder(val wcOrderNumber: String, val customerName: String? = null, val total: String, val status: String, val dateCreated: String)
+
+@Serializable
+data class Driver(
+    val id: Int,
+    val name: String,
+    val phone: String? = null,
+    val employmentStatus: String = "ACTIVE",
+    val activeDeliveries: Int = 0,
+    val delivered: Int = 0,
+    val failed: Int = 0,
+)
+
+@Serializable data class DriverItem(val name: String, val quantity: Int)
+
+/** Driver-safe projection: no costs, margins or customer history. */
+@Serializable
+data class DriverDelivery(
+    val id: Int,
+    val version: Int,
+    val status: String,
+    val orderNumber: String,
+    val customerFirstName: String? = null,
+    val customerPhone: String? = null,
+    val deliveryAddress: JsonElement? = null,
+    val instructions: String? = null,
+    val items: List<DriverItem> = emptyList(),
+    val paymentMethod: String? = null,
+    val amountToCollect: String? = null,
+    val idVerified: Boolean = false,
+    val scheduledFor: String? = null,
+)
+
+@Serializable
+data class DeliveryStatusRequest(
+    val toStatus: String,
+    val operationId: String,
+    val occurredAt: String? = null,
+    val note: String? = null,
+    val idVerified: Boolean? = null,
+    val failureReason: String? = null,
+    val expectedVersion: Int? = null,
+)
+
+@Serializable
+data class InventoryItem(
+    val id: Int,
+    val wcProductId: Int,
+    val wcVariationId: Int = 0,
+    val label: String,
+    val onHand: Int,
+    val lowStockThreshold: Int,
+    val retailPrice: String? = null,
+    val wooStockStatus: String? = null,
+    val imageUrl: String? = null,
+    val alert: String? = null,
+    val unitCost: String? = null,
+)
+
+@Serializable
+data class AdjustmentRequest(
+    val wcProductId: Int,
+    val wcVariationId: Int,
+    val quantityDelta: Int,
+    val reason: String,
+    val note: String? = null,
+    val pushStockStatusToWoo: Boolean = false,
+)
+
+@Serializable data class DriverPerf(val driverId: Int, val name: String, val delivered: Int = 0, val failed: Int = 0, val avgMinutes: Int? = null)
+
+@Serializable
+data class Operations(
+    val ordersTotal: Int = 0,
+    val pendingOrders: Int = 0,
+    val completedOrders: Int = 0,
+    val cancelledOrders: Int = 0,
+    val ordersBeingDelivered: Int = 0,
+    val lowStockItems: Int = 0,
+    val outOfStockItems: Int = 0,
+    val driverPerformance: List<DriverPerf> = emptyList(),
+)
+
+@Serializable data class ReportDay(val date: String, val orders: Int, val productSales: String, val netProductRevenue: String, val grossProfit: String, val expenses: String)
+
+@Serializable
+data class FinancialSummary(
+    val orders: Int = 0,
+    val productSales: String = "0.00",
+    val discounts: String = "0.00",
+    val refunds: String = "0.00",
+    val netProductRevenue: String = "0.00",
+    val deliveryRevenue: String = "0.00",
+    val taxCollected: String = "0.00",
+    val cogs: String = "0.00",
+    val grossProfit: String = "0.00",
+    val operatingExpenses: String = "0.00",
+    val operatingProfit: String = "0.00",
+    val nonOperatingExpenses: String = "0.00",
+    val netProfit: String = "0.00",
+    val cashReceived: String = "0.00",
+    val outstandingPayments: String = "0.00",
+    val missingCostLines: Int = 0,
+    val expensesByCategory: Map<String, String> = emptyMap(),
+    val daily: List<ReportDay> = emptyList(),
+    val method: String? = null,
+)
+
+@Serializable data class InventoryValue(val value: String, val itemsWithoutCost: Int)
+@Serializable data class Dashboard(val operations: Operations, val financials: FinancialSummary? = null, val inventoryValue: InventoryValue? = null)
+
+@Serializable data class DeviceTokenRequest(val token: String)
+
+@Serializable data class ZoneDriver(val id: Int, val name: String, val isPrimary: Boolean = false, val employmentStatus: String = "ACTIVE")
+@Serializable
+data class Zone(
+    val id: Int,
+    val name: String,
+    val isActive: Boolean = true,
+    val postcodePrefixes: List<String> = emptyList(),
+    val cities: List<String> = emptyList(),
+    val drivers: List<ZoneDriver> = emptyList(),
+    val readyDeliveries: Int = 0,
+)
+@Serializable data class ZoneList(val items: List<Zone>, val unmatchedReadyDeliveries: Int = 0)
+@Serializable data class ZoneRequest(val name: String? = null, val postcodePrefixes: List<String>? = null, val cities: List<String>? = null, val isActive: Boolean? = null)
+@Serializable data class ZoneDriverLink(val driverId: Int, val isPrimary: Boolean = false)
+@Serializable data class ZoneDriversRequest(val drivers: List<ZoneDriverLink>)
+@Serializable data class ZoneMatch(val zoneId: Int? = null, val zone: String? = null, val reason: String)
+
+@Serializable data class CreateUserRequest(val email: String, val displayName: String, val phone: String? = null, val temporaryPassword: String, val roles: List<String>)
+@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null)
+@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null)
+@Serializable data class IdOnly(val id: Int)
+
+@Serializable data class SettlementProfit(
+    val netProductRevenue: String,
+    val deliveryRevenue: String,
+    val taxCollected: String,
+    val cogs: String,
+    val grossProfit: String,
+    val driverCost: String,
+    val contribution: String,
+    val missingCostLines: Int = 0,
+)
+@Serializable data class SettlementStock(val name: String, val quantitySold: Int, val onHandNow: Int? = null, val alert: String? = null)
+@Serializable data class SettlementPayment(val status: String, val expected: String, val received: String)
+@Serializable data class Settlement(
+    val deliveryJobId: Int,
+    val orderId: Int,
+    val orderNumber: String,
+    val status: String,
+    val deliveredAt: String? = null,
+    val driver: DriverRef? = null,
+    val zone: String? = null,
+    val paymentMethod: String? = null,
+    val payment: SettlementPayment? = null,
+    val orderTotal: String,
+    val profit: SettlementProfit? = null,
+    val stock: List<SettlementStock> = emptyList(),
+)
+@Serializable data class SettlementRow(
+    val deliveryJobId: Int,
+    val orderId: Int,
+    val orderNumber: String,
+    val deliveredAt: String? = null,
+    val driver: String? = null,
+    val zone: String? = null,
+    val orderTotal: String,
+    val grossProfit: String? = null,
+    val cogs: String? = null,
+    val missingCostLines: Int = 0,
+)
+
+/** Generic rows for secondary admin lists (customers, expenses, suppliers, users, sync). */
+typealias JsonPage = Page<JsonObject>

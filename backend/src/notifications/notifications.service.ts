@@ -14,6 +14,7 @@ export const NOTIFICATION_EVENTS = [
   'delivery.reassigned',
   'delivery.cancelled',
   'delivery.failed',
+  'delivery.completed',
   'inventory.low',
   'inventory.out',
   'financial.alert',

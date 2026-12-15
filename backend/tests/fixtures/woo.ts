@@ -27,6 +27,8 @@ export function wooOrder(opts: {
   email?: string;
   customerId?: number;
   tax?: string;
+  city?: string;
+  postcode?: string;
 }) {
   const lines = opts.lines ?? [{ id: opts.id * 10 + 1, productId: 501, variationId: 601, qty: 2, subtotal: '60.00' }];
   const shipping = opts.shipping ?? '10.00';
@@ -61,9 +63,9 @@ export function wooOrder(opts: {
       company: '',
       address_1: '1 Example Street',
       address_2: '',
-      city: 'Toronto',
+      city: opts.city ?? 'Toronto',
       state: 'ON',
-      postcode: 'M5V 0A1',
+      postcode: opts.postcode ?? 'M5V 0A1',
       country: 'CA',
       email: opts.email ?? 'test.customer@example.com',
       phone: '555-0100',

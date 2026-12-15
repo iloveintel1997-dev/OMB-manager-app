@@ -22,3 +22,14 @@ npm run build && npm start      # http://localhost:3000/health
 npm test                        # requires Node ≥ 24.9 and a MySQL test database
 ```
 Never commit `.env`, keystores or Firebase service accounts.
+
+## Android app
+See `documentation/android-build.md`. Quick start:
+```
+cd android
+echo "sdk.dir=$ANDROID_HOME" > local.properties
+echo "omb.apiBaseUrl=http://10.0.2.2:3000/" >> local.properties   # emulator → local backend
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+Manuals: `documentation/administrator-manual.md`, `documentation/driver-manual.md`.
+Status and gaps: `documentation/known-limitations.md`. Backups: `documentation/backup-maintenance.md`.

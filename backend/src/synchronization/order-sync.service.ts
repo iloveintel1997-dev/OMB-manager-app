@@ -6,6 +6,7 @@ import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { COMMITTED_STATUSES, money, NormalizedOrder, RELEASED_STATUSES } from '../woocommerce/order-mapper';
 import { calculateOrderProfit } from '../financials/profit-calculator';
 import { NotificationsService } from '../notifications/notifications.service';
+import { refreshSuggestion } from '../deliveries/zones';
 
 type Tx = Prisma.TransactionClient;
 
@@ -102,7 +103,7 @@ export class OrderSyncService {
         await this.syncDelivery(tx, order.id, n.status);
         await this.syncPaymentRecon(tx, order.id, n);
         await this.syncInventory(tx, order.id, n);
-        await this.syncProfitSnapshot(tx, order.id, n);
+        await this.syncProfitSnapshot(tx, order.id, n, statusChanged && n.status === 'completed');
         await this.refreshCustomerStats(tx, customer.id);
 
         return { result: existing ? ('updated' as const) : ('created' as const), orderId: order.id, statusChanged, previous: existing?.status ?? null };
@@ -111,7 +112,10 @@ export class OrderSyncService {
     );
 
     if (outcome.result === 'created') {
-      await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `New order #${n.number}`, `order.new:${n.wcOrderId}`);
+      // Lock-screen safe: order number, zone and driver first name only (no customer data or amounts).
+      const job = await this.prisma.deliveryJob.findUnique({ where: { orderId: outcome.orderId }, include: { zone: { select: { name: true } }, suggestedDriver: { select: { name: true } } } });
+      const hint = !job ? '' : job.suggestedDriver ? ` · ${job.zone?.name} · suggested: ${job.suggestedDriver.name.split(' ')[0]}` : job.zone ? ` · ${job.zone.name} · no driver in zone` : ' · zone unknown';
+      await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.new', `New order #${n.number}${hint}`, `order.new:${n.wcOrderId}`);
     } else if (outcome.result === 'updated' && outcome.statusChanged && n.status === 'cancelled') {
       await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'order.cancelled', `Order #${n.number} cancelled`, `order.cancelled:${n.wcOrderId}`);
       const job = await this.prisma.deliveryJob.findUnique({ where: { orderId: outcome.orderId }, include: { driver: true } });
@@ -151,9 +155,12 @@ export class OrderSyncService {
   private async syncDelivery(tx: Tx, orderId: number, status: string) {
     const job = await tx.deliveryJob.findUnique({ where: { orderId } });
     if (!job && (status === 'processing' || status === 'on-hold')) {
-      await tx.deliveryJob.create({ data: { orderId, status: 'READY', events: { create: { toStatus: 'READY', occurredAt: new Date(), note: `Created from WooCommerce status ${status}` } } } });
+      const created = await tx.deliveryJob.create({ data: { orderId, status: 'READY', events: { create: { toStatus: 'READY', occurredAt: new Date(), note: `Created from WooCommerce status ${status}` } } } });
+      await refreshSuggestion(tx, created.id);
       return;
     }
+    // Address may change while the job waits for a driver: keep the suggestion current.
+    if (job && job.status === 'READY' && job.driverId == null) await refreshSuggestion(tx, job.id);
     if (job && RELEASED_STATUSES.has(status) && (ACTIVE_DELIVERY as readonly string[]).includes(job.status)) {
       await tx.deliveryJob.update({ where: { id: job.id }, data: { status: 'CANCELLED', version: { increment: 1 } } });
       await tx.deliveryEvent.create({ data: { deliveryJobId: job.id, fromStatus: job.status, toStatus: 'CANCELLED', occurredAt: new Date(), note: `WooCommerce order ${status}` } });
@@ -216,9 +223,12 @@ export class OrderSyncService {
     }
   }
 
-  private async syncProfitSnapshot(tx: Tx, orderId: number, n: NormalizedOrder) {
+  private async syncProfitSnapshot(tx: Tx, orderId: number, n: NormalizedOrder, becameCompleted = false) {
     const existing = await tx.orderProfitSnapshot.findUnique({ where: { orderId } });
-    if (existing) {
+    // A snapshot taken at delivery is recomputed once when WooCommerce completes the order, in case the order was
+    // edited after delivery. From then on it is frozen like any other snapshot.
+    const provisional = existing && existing.method.endsWith('+delivered') && becameCompleted;
+    if (existing && !provisional) {
       // Costs are frozen; only refunds may change revenue after the snapshot.
       const refunds = n.refundTotal;
       const prevRefunds = Math.round(Number(existing.refunds) * 100);
@@ -244,9 +254,7 @@ export class OrderSyncService {
         return row ? { unitCost: row.unitCost.toString(), costRowId: row.id } : null;
       },
     );
-    await tx.orderProfitSnapshot.create({
-      data: {
-        orderId,
+    const data = {
         netProductRevenue: money(result.netProductRevenue),
         shippingRevenue: money(result.shippingRevenue),
         taxCollected: money(result.taxCollected),
@@ -256,7 +264,8 @@ export class OrderSyncService {
         missingCostLines: result.missingCostLines,
         costBasis: result.costBasis,
         method: result.method,
-      },
-    });
+    };
+    if (existing) await tx.orderProfitSnapshot.update({ where: { orderId }, data: { ...data, snapshotAt: new Date() } });
+    else await tx.orderProfitSnapshot.create({ data: { orderId, ...data } });
   }
 }

@@ -63,7 +63,7 @@ export class OrdersController {
         items: { orderBy: { id: 'asc' } },
         statusHistory: { orderBy: { changedAt: 'asc' } },
         notes: { orderBy: { createdAt: 'asc' } },
-        deliveryJob: { include: { driver: { select: { id: true, name: true, phone: true } }, events: { orderBy: { occurredAt: 'asc' } } } },
+        deliveryJob: { include: { driver: { select: { id: true, name: true, phone: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } }, events: { orderBy: { occurredAt: 'asc' } } } },
         paymentRecon: true,
         profitSnapshot: true,
       },

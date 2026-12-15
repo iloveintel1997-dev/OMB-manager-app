@@ -26,3 +26,8 @@ Integrity rules enforced by the schema:
 
 Migrations: `prisma migrate deploy` (forward-only, additive). Rollback = restore the pre-migration dump
 (see deployment-guide.md); destructive changes require approval and a new migration.
+
+## Delivery zones (2026-12-15)
+- `delivery_zones` (name unique, `postcode_prefixes` JSON, `cities` JSON, `is_active`)
+- `driver_zones` (driver_id + zone_id PK, `is_primary`)
+- `delivery_jobs.zone_id`, `suggested_driver_id`, `suggestion_reason`: suggestion only; `driver_id` is set by staff.

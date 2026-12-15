@@ -10,6 +10,9 @@ import { idParam, paginationSchema, ZodPipe } from '../common/validation';
 import { canTransition } from './delivery-state';
 import { SynchronizationModule } from '../synchronization/synchronization.module';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
+import { freezeSnapshotFromCache, deliverySettlement } from '../financials/delivery-settlement';
+import { refreshSuggestion } from './zones';
+import { ZonesController } from './zones.controller';
 
 const STATUSES = ['READY', 'ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'RETURNED', 'CANCELLED'] as const;
 
@@ -74,7 +77,7 @@ export class DeliveriesService {
       return { job: updated, previousDriverId: job.driverId, changed: true, orderNumber: job.order.wcOrderNumber };
     });
     if (result.changed) {
-      if (driver.userId) await this.notifications.notifyUser(driver.userId, 'delivery.assigned', 'New delivery assigned', `delivery.assigned:${jobId}:${driverId}:${result.job.version}`);
+      if (driver.userId) await this.notifications.notifyUser(driver.userId, 'delivery.assigned', result.orderNumber ? `New delivery #${result.orderNumber} assigned to you` : 'New delivery assigned to you', `delivery.assigned:${jobId}:${driverId}:${result.job.version}`);
       if (result.previousDriverId && result.previousDriverId !== driverId) {
         const prev = await this.prisma.driver.findUnique({ where: { id: result.previousDriverId } });
         if (prev?.userId) await this.notifications.notifyUser(prev.userId, 'delivery.reassigned', 'A delivery was reassigned', `delivery.reassigned:${jobId}:${result.job.version}`);
@@ -129,12 +132,16 @@ export class DeliveriesService {
       await this.audit.record({ actorUserId: actor.id, action: 'delivery.status', entityType: 'delivery_job', entityId: jobId, before: { status: job.status }, after: { status: to, operationId: input.operationId } }, tx);
 
       // Optional mapping of delivery outcome to WooCommerce (off by default; requires approval).
+      // Freeze revenue, cost and profit for the owner at the moment the goods are handed over.
+      if (to === 'DELIVERED') await freezeSnapshotFromCache(tx, job.orderId);
+
       if (to === 'DELIVERED') {
         const setting = await tx.deliverySetting.findUnique({ where: { key: 'push_completed_on_delivered' } });
         if (setting?.value === true) await this.queue.enqueueJob('PUSH_ORDER_STATUS', { wcOrderId: job.order.wcOrderId, status: 'completed', requestedBy: actor.id }, { dedupeKey: `deliver-complete:${jobId}`, tx });
       }
       return { job: updated, orderNumber: job.order.wcOrderNumber };
     });
+    if (input.toStatus === 'DELIVERED') await this.notifications.notifyRoles(['ADMINISTRATOR'], 'delivery.completed', `Order #${out.orderNumber} delivered · profit and stock updated`, `delivery.completed:${jobId}`);
     if (input.toStatus === 'FAILED') await this.notifications.notifyRoles(['ADMINISTRATOR', 'MANAGER'], 'delivery.failed', `Delivery for order #${out.orderNumber} failed`, `delivery.failed:${jobId}:${input.operationId}`);
     return { replayed: false, job: out.job };
   }
@@ -179,7 +186,7 @@ export class DeliveriesController {
   async list(@Query(new ZodPipe(paginationSchema.extend({ status: z.enum(STATUSES).optional(), driverId: z.coerce.number().int().optional() }))) q: { page: number; pageSize: number; status?: DeliveryStatus; driverId?: number }) {
     const where = { status: q.status, driverId: q.driverId };
     const [items, total] = await Promise.all([
-      this.prisma.deliveryJob.findMany({ where, include: { driver: { select: { id: true, name: true } }, order: { select: { wcOrderNumber: true, customerName: true, total: true, status: true, dateCreated: true } } }, orderBy: { id: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+      this.prisma.deliveryJob.findMany({ where, include: { driver: { select: { id: true, name: true } }, zone: { select: { id: true, name: true } }, suggestedDriver: { select: { id: true, name: true } }, order: { select: { wcOrderNumber: true, customerName: true, total: true, status: true, dateCreated: true } } }, orderBy: { id: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       this.prisma.deliveryJob.count({ where }),
     ]);
     return { items, total, page: q.page, pageSize: q.pageSize };
@@ -212,6 +219,61 @@ export class DeliveriesController {
   @HttpCode(200)
   staffStatus(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(statusUpdateSchema)) b: StatusUpdate) {
     return this.svc.updateStatus(u, id, b, false);
+  }
+
+  /** Recomputes the zone and suggested driver (e.g. after editing zones). Assigns nothing. */
+  @Post('deliveries/:id/suggestion')
+  @RequirePermissions(P.DELIVERIES_ASSIGN)
+  @HttpCode(200)
+  async suggestion(@Param('id', new ZodPipe(idParam)) id: number) {
+    const job = await this.prisma.deliveryJob.findUnique({ where: { id }, select: { id: true } });
+    if (!job) throw new NotFoundException();
+    const r = await this.prisma.$transaction((tx) => refreshSuggestion(tx, id));
+    return { zone: r.zone, suggestedDriver: r.suggestedDriver, reason: r.suggestionReason };
+  }
+
+  /** Owner view after delivery: revenue, cost, profit, driver pay and stock left for each item. */
+  @Get('deliveries/:id/settlement')
+  @RequirePermissions(P.FINANCIALS_VIEW)
+  async settlement(@Param('id', new ZodPipe(idParam)) id: number) {
+    const job = await this.prisma.deliveryJob.findUnique({ where: { id }, select: { id: true } });
+    if (!job) throw new NotFoundException();
+    return this.prisma.$transaction((tx) => deliverySettlement(tx, id));
+  }
+
+  /** Delivered orders in a period with their frozen profit, newest first. */
+  @Get('deliveries/settlements')
+  @RequirePermissions(P.FINANCIALS_VIEW)
+  async settlements(@Query(new ZodPipe(paginationSchema.extend({ from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional() }))) q: { page: number; pageSize: number; from?: string; to?: string }) {
+    const where: Prisma.DeliveryJobWhereInput = { status: 'DELIVERED', deliveredAt: { gte: q.from ? new Date(q.from) : undefined, lte: q.to ? new Date(q.to) : undefined } };
+    const [rows, total] = await Promise.all([
+      this.prisma.deliveryJob.findMany({
+        where,
+        include: { driver: { select: { id: true, name: true } }, zone: { select: { name: true } }, order: { select: { id: true, wcOrderNumber: true, total: true, profitSnapshot: { select: { grossProfit: true, cogs: true, netProductRevenue: true, missingCostLines: true } } } } },
+        orderBy: { deliveredAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+      this.prisma.deliveryJob.count({ where }),
+    ]);
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      items: rows.map((j) => ({
+        deliveryJobId: j.id,
+        orderId: j.order.id,
+        orderNumber: j.order.wcOrderNumber,
+        deliveredAt: j.deliveredAt,
+        driver: j.driver?.name ?? null,
+        zone: j.zone?.name ?? null,
+        orderTotal: j.order.total.toString(),
+        netProductRevenue: j.order.profitSnapshot?.netProductRevenue.toString() ?? null,
+        cogs: j.order.profitSnapshot?.cogs.toString() ?? null,
+        grossProfit: j.order.profitSnapshot?.grossProfit.toString() ?? null,
+        missingCostLines: j.order.profitSnapshot?.missingCostLines ?? 0,
+      })),
+    };
   }
 
   @Get('deliveries/:id/events')
@@ -342,6 +404,6 @@ export class DeliveriesController {
   }
 }
 
-@Module({ imports: [SynchronizationModule], providers: [DeliveriesService], controllers: [DeliveriesController], exports: [DeliveriesService] })
+@Module({ imports: [SynchronizationModule], providers: [DeliveriesService], controllers: [DeliveriesController, ZonesController], exports: [DeliveriesService] })
 export class DeliveriesModule {}
 

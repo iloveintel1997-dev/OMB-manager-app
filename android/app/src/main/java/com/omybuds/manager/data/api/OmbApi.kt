@@ -1,0 +1,64 @@
+package com.omybuds.manager.data.api
+
+import kotlinx.serialization.json.JsonObject
+import okhttp3.ResponseBody
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Path
+import retrofit2.http.Query
+import retrofit2.http.Streaming
+
+/** The app talks only to the Omybuds backend. No WooCommerce or database credentials live in the app. */
+interface OmbApi {
+    @POST("auth/login") suspend fun login(@Body body: LoginRequest): TokenPair
+    @POST("auth/logout") suspend fun logout(@Body body: RefreshRequest): retrofit2.Response<Unit>
+    @GET("auth/me") suspend fun me(): Me
+    @POST("auth/change-password") suspend fun changePassword(@Body body: ChangePasswordRequest): retrofit2.Response<Unit>
+
+    @GET("dashboard") suspend fun dashboard(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): Dashboard
+
+    @GET("orders") suspend fun orders(@Query("q") q: String?, @Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 30): Page<OrderSummary>
+    @GET("orders/{id}") suspend fun order(@Path("id") id: Int): OrderDetail
+    @POST("orders/{id}/notes") suspend fun addOrderNote(@Path("id") id: Int, @Body body: NoteRequest): JsonObject
+    @POST("orders/{id}/status") suspend fun setOrderStatus(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: OrderStatusRequest): JobAccepted
+
+    @GET("deliveries") suspend fun deliveries(@Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): Page<StaffDelivery>
+    @POST("deliveries/{id}/assign") suspend fun assign(@Path("id") id: Int, @Body body: AssignRequest): JsonObject
+    @POST("deliveries/{id}/status") suspend fun staffDeliveryStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
+    @GET("drivers") suspend fun drivers(): Items<Driver>
+    @POST("drivers") suspend fun createDriver(@Body body: CreateDriverRequest): IdOnly
+    @PATCH("drivers/{id}") suspend fun updateDriver(@Path("id") id: Int, @Body body: UpdateDriverRequest): IdOnly
+    @POST("users") suspend fun createUser(@Body body: CreateUserRequest): IdOnly
+
+    @GET("delivery-zones") suspend fun zones(): ZoneList
+    @POST("delivery-zones") suspend fun createZone(@Body body: ZoneRequest): IdOnly
+    @PATCH("delivery-zones/{id}") suspend fun updateZone(@Path("id") id: Int, @Body body: ZoneRequest): IdOnly
+    @PUT("delivery-zones/{id}/drivers") suspend fun setZoneDrivers(@Path("id") id: Int, @Body body: ZoneDriversRequest): ZoneList
+    @GET("delivery-zones/match") suspend fun matchZone(@Query("postcode") postcode: String?, @Query("city") city: String?): ZoneMatch
+
+    @GET("deliveries/{id}/settlement") suspend fun settlement(@Path("id") id: Int): Settlement
+    @GET("deliveries/settlements") suspend fun settlements(@Query("from") from: String?, @Query("to") to: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): Page<SettlementRow>
+
+    @GET("driver/deliveries") suspend fun myDeliveries(@Query("scope") scope: String): Items<DriverDelivery>
+    @GET("driver/deliveries/{id}") suspend fun myDelivery(@Path("id") id: Int): DriverDelivery
+    @POST("driver/deliveries/{id}/status") suspend fun driverStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
+
+    @GET("inventory/items") suspend fun inventory(@Query("q") q: String?, @Query("filter") filter: String, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): Page<InventoryItem>
+    @POST("inventory/adjustments") suspend fun adjust(@Header("Idempotency-Key") key: String, @Body body: AdjustmentRequest): JsonObject
+
+    @GET("customers") suspend fun customers(@Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage
+    @GET("expenses") suspend fun expenses(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage
+    @GET("suppliers") suspend fun suppliers(): List<JsonObject>
+    @GET("users") suspend fun users(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): JsonPage
+    @GET("sync/status") suspend fun syncStatus(): JsonObject
+
+    @GET("reports/financial") suspend fun financial(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): FinancialSummary
+    @Streaming @GET("reports/financial.csv") suspend fun financialCsv(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): ResponseBody
+    @Streaming @GET("reports/financial.pdf") suspend fun financialPdf(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): ResponseBody
+
+    @POST("notifications/device-tokens") suspend fun registerDevice(@Body body: DeviceTokenRequest): retrofit2.Response<Unit>
+}

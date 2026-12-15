@@ -43,6 +43,15 @@ GET/POST /users · PATCH /users/:id (`displayName, phone, status, roles`) · GET
 | GET | /drivers/:id/history | drivers.read |
 | GET/POST | /drivers/:id/compensation | financials.view / financials.manage |
 
+| GET/POST | /delivery-zones · PATCH /delivery-zones/:id `{name?, postcodePrefixes?, cities?, isActive?}` | drivers.read / drivers.manage |
+| PUT | /delivery-zones/:id/drivers `{drivers:[{driverId, isPrimary}]}` (max one primary) | drivers.manage |
+| GET | /delivery-zones/match?postcode&city (preview) | drivers.read |
+| POST | /deliveries/:id/suggestion (recompute zone + suggested driver; assigns nothing) | deliveries.assign |
+| GET | /deliveries/:id/settlement (revenue, COGS, gross profit, driver pay, contribution, stock left) | financials.view |
+| GET | /deliveries/settlements?from&to | financials.view |
+
+Zone matching: longest postal-code prefix wins (Canadian FSA such as `V8W`, or longer), else exact city. The suggested driver is the zone's primary driver, otherwise the active driver with the fewest active deliveries. On a new order, admins/managers get "New order #N · zone · suggested: name". On DELIVERED the order's profit is frozen (recomputed once if WooCommerce later completes an edited order) and administrators get "Order #N delivered · profit and stock updated". Push titles never contain customer data or amounts.
+
 Workflow: READY → ASSIGNED → PICKED_UP → OUT_FOR_DELIVERY → DELIVERED | FAILED → (READY | RETURNED). DELIVERED requires `idVerified=true`. FAILED requires `failureReason`.
 
 ## Inventory, costs, suppliers

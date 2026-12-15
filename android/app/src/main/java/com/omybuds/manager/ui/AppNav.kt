@@ -1,0 +1,176 @@
+package com.omybuds.manager.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.omybuds.manager.AppContainer
+import com.omybuds.manager.data.api.Me
+import com.omybuds.manager.data.api.OmbApi
+import com.omybuds.manager.data.auth.Session
+import com.omybuds.manager.data.sync.DeliveryRepository
+import com.omybuds.manager.data.auth.Perm
+import com.omybuds.manager.data.auth.SessionState
+import com.omybuds.manager.data.auth.can
+import com.omybuds.manager.data.auth.isDriverOnly
+import com.omybuds.manager.ui.screens.AccountScreen
+import com.omybuds.manager.ui.screens.DashboardScreen
+import com.omybuds.manager.ui.screens.DeliveredOrdersScreen
+import com.omybuds.manager.ui.screens.DeliveriesScreen
+import com.omybuds.manager.ui.screens.DriverDeliveryScreen
+import com.omybuds.manager.ui.screens.DriverHome
+import com.omybuds.manager.ui.screens.FinancialScreen
+import com.omybuds.manager.ui.screens.InventoryScreen
+import com.omybuds.manager.ui.screens.JsonListScreen
+import com.omybuds.manager.ui.screens.LoginScreen
+import com.omybuds.manager.ui.screens.MORE_ENTRIES
+import com.omybuds.manager.ui.screens.MoreScreen
+import com.omybuds.manager.ui.screens.OrderDetailScreen
+import com.omybuds.manager.ui.screens.OrdersScreen
+import com.omybuds.manager.ui.screens.SyncStatusScreen
+import kotlinx.coroutines.launch
+
+data class Tab(val route: String, val label: String, val icon: ImageVector, val permission: String?)
+
+val STAFF_TABS = listOf(
+    Tab("dashboard", "Dashboard", Icons.Filled.Dashboard, Perm.DASHBOARD_VIEW),
+    Tab("orders", "Orders", Icons.Filled.ReceiptLong, Perm.ORDERS_READ),
+    Tab("deliveries", "Drivers", Icons.Filled.LocalShipping, Perm.DRIVERS_READ),
+    Tab("inventory", "Inventory", Icons.Filled.Inventory2, Perm.INVENTORY_READ),
+    Tab("more", "More", Icons.Filled.Menu, null),
+)
+
+fun visibleTabs(me: Me) = STAFF_TABS.filter { it.permission == null || me.can(it.permission) }
+
+@Composable
+fun OmbRoot(container: AppContainer) = OmbRoot(AppDeps(container.api, container.session, container.deliveries))
+
+/** What the UI needs; lets tests pass fakes without the Android Keystore. */
+data class AppDeps(val api: OmbApi, val session: Session, val deliveries: DeliveryRepository)
+
+@Composable
+fun OmbRoot(deps: AppDeps) {
+    when (val s = deps.session.state.collectAsState().value) {
+        SessionState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        SessionState.SignedOut -> LoginScreen(deps.session)
+        is SessionState.SignedIn -> if (s.me.isDriverOnly) DriverApp(deps, s.me) else StaffApp(deps, s.me)
+    }
+}
+
+private fun titleFor(route: String?): String = when {
+    route == null -> "Omybuds"
+    route.startsWith("order/") -> "Order"
+    route.startsWith("driver/") -> "Delivery"
+    else -> STAFF_TABS.firstOrNull { it.route == route }?.label ?: MORE_ENTRIES.firstOrNull { it.route == route }?.label ?: "Omybuds"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable () -> Unit = {}, content: @Composable (Modifier) -> Unit) {
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    val isTop = tabs.any { it.route == route }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(titleFor(route?.substringBefore("/{")?.let { if (route.contains("{")) "$it/" else it })) },
+                navigationIcon = { if (!isTop && nav.previousBackStackEntry != null) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = { actions() },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0F3D2E), titleContentColor = Color.White, navigationIconContentColor = Color.White, actionIconContentColor = Color.White),
+            )
+        },
+        bottomBar = {
+            if (tabs.size > 1) NavigationBar {
+                tabs.forEach { t ->
+                    NavigationBarItem(
+                        selected = route == t.route,
+                        onClick = { nav.navigate(t.route) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true } },
+                        icon = { Icon(t.icon, contentDescription = t.label) },
+                        label = { Text(t.label) },
+                    )
+                }
+            }
+        },
+    ) { padding -> content(Modifier.padding(padding)) }
+}
+
+@Composable
+private fun StaffApp(c: AppDeps, me: Me) {
+    val nav = rememberNavController()
+    val tabs = visibleTabs(me)
+    Shell(nav, tabs) { mod ->
+        NavHost(nav, startDestination = tabs.first().route, modifier = mod) {
+            composable("dashboard") { DashboardScreen(c.api) }
+            composable("orders") { OrdersScreen(c.api) { nav.navigate("order/$it") } }
+            composable("order/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { OrderDetailScreen(c.api, me, it.arguments!!.getInt("id")) }
+            composable("deliveries") { DeliveriesScreen(c.api, me) { nav.navigate("order/$it") } }
+            composable("inventory") { InventoryScreen(c.api, me) }
+            composable("more") { MoreScreen(me) { r -> nav.navigate(r) } }
+            composable("customers") {
+                JsonListScreen("customers", listOf("displayName" to "Name", "orderCount" to "Orders", "totalSpent" to "Total spent", "lastOrderAt" to "Last order"), searchable = true) { q -> c.api.customers(q).items }
+            }
+            composable("financials") { FinancialScreen(c.api, me) }
+            composable("delivered") { DeliveredOrdersScreen(c.api) { nav.navigate("order/$it") } }
+            composable("expenses") {
+                JsonListScreen("expenses", listOf("description" to "", "amount" to "Amount", "category" to "Category", "expenseDate" to "Date", "paymentMethod" to "Paid by")) { c.api.expenses().items }
+            }
+            composable("suppliers") {
+                JsonListScreen("suppliers", listOf("name" to "", "contactName" to "Contact", "phone" to "Phone", "email" to "Email")) { c.api.suppliers() }
+            }
+            composable("users") {
+                JsonListScreen("users", listOf("displayName" to "", "email" to "Email", "status" to "Status", "lastLoginAt" to "Last login")) { c.api.users().items }
+            }
+            composable("sync") { SyncStatusScreen(c.api) }
+            composable("account") { AccountScreen(c.session, me) }
+        }
+    }
+}
+
+@Composable
+private fun DriverApp(c: AppDeps, me: Me) {
+    val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
+    Shell(nav, listOf(Tab("driver", "Deliveries", Icons.Filled.LocalShipping, null)), actions = {
+        TextButton(onClick = { nav.navigate("account") }) { Text("Account", color = Color.White) }
+    }) { mod ->
+        NavHost(nav, startDestination = "driver", modifier = mod) {
+            composable("driver") { DriverHome(c.deliveries) { nav.navigate("driver/$it") } }
+            composable("driver/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) {
+                DriverDeliveryScreen(c.deliveries, it.arguments!!.getInt("id")) { scope.launch { nav.popBackStack() } }
+            }
+            composable("account") { AccountScreen(c.session, me) }
+        }
+    }
+}

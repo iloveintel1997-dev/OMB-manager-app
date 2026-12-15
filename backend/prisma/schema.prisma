@@ -171,6 +171,8 @@ model Driver {
   compensation     DriverCompensation[]
   payments         DriverPayment[]
   deliveryJobs     DeliveryJob[]
+  suggestedJobs    DeliveryJob[]           @relation("SuggestedDriver")
+  zones            DriverZone[]
 
   @@index([employmentStatus])
   @@map("drivers")
@@ -402,10 +404,16 @@ model DeliveryJob {
   failureReason   String?          @map("failure_reason") @db.VarChar(255)
   deliveredAt     DateTime?        @map("delivered_at")
   version         Int              @default(0) // optimistic locking
+  /// Zone matched from the delivery address and the driver suggested for it (a suggestion only; staff assign).
+  zoneId            Int?           @map("zone_id")
+  suggestedDriverId Int?           @map("suggested_driver_id")
+  suggestionReason  String?        @map("suggestion_reason") @db.VarChar(255)
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
   order           OrderCache       @relation(fields: [orderId], references: [id], onDelete: Cascade)
   driver          Driver?          @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  zone            DeliveryZone?    @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  suggestedDriver Driver?          @relation("SuggestedDriver", fields: [suggestedDriverId], references: [id], onDelete: SetNull)
   events          DeliveryEvent[]
   assignments     DriverAssignment[]
   locations       DeliveryLocation[]
@@ -1061,4 +1069,32 @@ model FinancialSetting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("financial_settings")
+}
+
+/// Delivery area, matched from the customer's delivery address.
+/// Canadian postal codes: the first 3 characters (FSA, e.g. "V8W") identify an area; longer prefixes win.
+model DeliveryZone {
+  id               Int           @id @default(autoincrement())
+  name             String        @unique @db.VarChar(80)
+  postcodePrefixes Json          @map("postcode_prefixes") // ["V8W", "V8V"] uppercase, no spaces
+  cities           Json          // ["Victoria"] fallback when the postcode is missing or unmatched
+  isActive         Boolean       @default(true) @map("is_active")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  drivers          DriverZone[]
+  deliveryJobs     DeliveryJob[]
+
+  @@map("delivery_zones")
+}
+
+model DriverZone {
+  driverId  Int          @map("driver_id")
+  zoneId    Int          @map("zone_id")
+  isPrimary Boolean      @default(false) @map("is_primary")
+  driver    Driver       @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  zone      DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  @@id([driverId, zoneId])
+  @@index([zoneId])
+  @@map("driver_zones")
 }
