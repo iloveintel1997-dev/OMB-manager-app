@@ -1,5 +1,6 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.components.PasswordField
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -230,8 +231,8 @@ fun AccountScreen(session: Session, me: Me) {
         KeyValue("Roles", me.roles.joinToString())
         if (me.mustChangePassword) Text("Please change your temporary password.", color = MaterialTheme.colorScheme.error)
         SectionTitle("Change password")
-        OutlinedTextField(current, { current = it }, label = { Text("Current password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(next, { next = it }, label = { Text("New password (12+ characters)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        PasswordField(current, { current = it }, "Current password", Modifier.fillMaxWidth())
+        PasswordField(next, { next = it }, "New password (12+ characters)", Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = current.isNotBlank() && next.length >= 12, onClick = {
             scope.launch { message = try { session.changePassword(current, next); null } catch (e: Exception) { e.userMessage() } }

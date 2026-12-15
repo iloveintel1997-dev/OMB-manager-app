@@ -1,5 +1,6 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.components.PasswordField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -174,7 +175,7 @@ private fun AddDriverDialog(api: OmbApi, zones: List<Zone>, onDismiss: () -> Uni
                 }
                 if (withLogin) {
                     OutlinedTextField(email, { email = it }, label = { Text("Email (sign-in)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                    OutlinedTextField(temp, { temp = it }, label = { Text("Temporary password (12+)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    PasswordField(temp, { temp = it }, "Temporary password (12+)")
                 }
             }
         },

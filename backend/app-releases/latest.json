@@ -1,9 +1,9 @@
 {
-  "versionCode": 3,
-  "versionName": "0.2.1",
-  "file": "omybuds-manager-3.apk",
-  "sha256": "732e37c5cf21f98415f132ba95f54768a72d2731ee3277271b18ae9265a1413d",
-  "size": 4764574,
-  "notes": "Clearer sign-in messages (for example when an account is locked after too many wrong passwords).",
-  "publishedAt": "2026-12-15T07:22:28.644982+00:00"
+  "versionCode": 4,
+  "versionName": "0.2.2",
+  "file": "omybuds-manager-4.apk",
+  "sha256": "3b78f42bb2add7cd4d0210120560ba14a0c838fd8ea46bca6f80016726d92e3e",
+  "size": 4764570,
+  "notes": "Show/hide password button. Order sync fix.",
+  "publishedAt": "2026-12-15T07:40:05.209560+00:00"
 }
