@@ -47,7 +47,7 @@ fun LoginScreen(session: Session) {
     ) {
         Text(t("Omybuds Manager"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         Text(t("Staff sign in"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 24.dp))
-        OutlinedTextField(email, { email = it }, label = { Text(t("Email")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(email, { email = it.trim() }, label = { Text(t("Email or username")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None), modifier = Modifier.fillMaxWidth())
         PasswordField(password, { password = it }, "Password", Modifier.fillMaxWidth().padding(top = 8.dp))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
         Button(

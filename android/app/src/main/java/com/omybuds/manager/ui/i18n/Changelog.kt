@@ -10,6 +10,17 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            12, "0.3.5",
+            en = listOf(
+                "Sign in with your username or your email. The first administrator can use the username \"admin\".",
+                "More → Users: add app users with a username (email optional) and a role such as Administrator; change username or role, or disable a user.",
+            ),
+            vi = listOf(
+                "Đăng nhập bằng tên đăng nhập hoặc email. Admin đầu tiên dùng được tên đăng nhập \"admin\".",
+                "More → Users: thêm người dùng app bằng tên đăng nhập (email không bắt buộc) và vai trò như Administrator; đổi tên đăng nhập, vai trò hoặc khoá người dùng.",
+            ),
+        ),
+        ReleaseNotes(
             11, "0.3.4",
             en = listOf(
                 "Customers is now a main tab at the bottom.",

@@ -42,8 +42,10 @@ export class AuthService {
     private readonly audit: AuditService,
   ) {}
 
+  /** Signs in with an email or a username. */
   async login(email: string, password: string, client: ClientInfo): Promise<TokenPair> {
-    const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const id = email.trim().toLowerCase();
+    const user = id.includes('@') ? await this.prisma.user.findUnique({ where: { email: id } }) : await this.prisma.user.findUnique({ where: { username: id } });
     // Constant-ish work even when the user does not exist.
     if (!user) {
       await hashPassword(password);

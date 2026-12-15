@@ -70,6 +70,8 @@ interface OmbApi {
     @GET("expenses") suspend fun expenses(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): JsonPage
     @GET("suppliers") suspend fun suppliers(): List<JsonObject>
     @GET("users") suspend fun users(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): JsonPage
+    @GET("users") suspend fun staffUsers(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): StaffUserPage
+    @PATCH("users/{id}") suspend fun updateUser(@Path("id") id: Int, @Body body: UpdateUserRequest): StaffUser
     @GET("sync/status") suspend fun syncStatus(): JsonObject
     @POST("notifications/test") suspend fun testPush(): PushTestResult
     @GET("app/latest") suspend fun appLatest(): AppRelease

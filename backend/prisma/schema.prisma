@@ -23,6 +23,8 @@ enum UserStatus {
 model User {
   id                 Int         @id @default(autoincrement())
   email              String      @unique @db.VarChar(191)
+  /// Optional sign-in name (lowercase), usable instead of the email.
+  username           String?     @unique @db.VarChar(60)
   displayName        String      @map("display_name") @db.VarChar(120)
   phone              String?     @db.VarChar(40)
   passwordHash       String      @map("password_hash") @db.VarChar(255)

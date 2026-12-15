@@ -288,7 +288,10 @@ data class Zone(
 @Serializable data class ZoneDriversRequest(val drivers: List<ZoneDriverLink>)
 @Serializable data class ZoneMatch(val zoneId: Int? = null, val zone: String? = null, val reason: String)
 
-@Serializable data class CreateUserRequest(val email: String, val displayName: String, val phone: String? = null, val temporaryPassword: String, val roles: List<String>)
+@Serializable data class CreateUserRequest(val email: String?, val displayName: String, val phone: String? = null, val temporaryPassword: String, val roles: List<String>, val username: String? = null)
+@Serializable data class UpdateUserRequest(val displayName: String? = null, val username: String? = null, val status: String? = null, val roles: List<String>? = null)
+@Serializable data class StaffUser(val id: Int, val email: String, val username: String? = null, val displayName: String, val phone: String? = null, val status: String, val lastLoginAt: String? = null, val roles: List<String> = emptyList())
+@Serializable data class StaffUserPage(val items: List<StaffUser>, val total: Int = 0)
 @Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null, val cities: List<String> = emptyList())
 @Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null)
 @Serializable data class WebsiteCityDriver(val id: Int, val name: String)

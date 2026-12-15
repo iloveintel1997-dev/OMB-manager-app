@@ -293,8 +293,16 @@ object Guides {
             "users", "Users", "Người dùng",
             "Everyone who can sign in to the app, their status and last login.",
             "Tất cả người có thể đăng nhập app, trạng thái và lần đăng nhập gần nhất.",
-            listOf("Each user's role decides what they can see. Drivers only see their deliveries."),
-            listOf("Vai trò của mỗi người quyết định họ thấy gì. Tài xế chỉ thấy chuyến giao của mình."),
+            listOf(
+                "Add user: name, username to sign in (email optional), role, and a temporary password you type and tell them in person.",
+                "Tap a user to change their username or role, or disable them.",
+                "Each user's role decides what they can see. Administrator = full access. Drivers only see their deliveries.",
+            ),
+            listOf(
+                "Thêm người dùng: tên, tên đăng nhập (email không bắt buộc), vai trò, và mật khẩu tạm do bạn tự nhập rồi báo trực tiếp cho họ.",
+                "Chạm vào một người để đổi tên đăng nhập, vai trò, hoặc khoá tài khoản.",
+                "Vai trò quyết định họ thấy gì. Administrator = toàn quyền. Tài xế chỉ thấy chuyến giao của mình.",
+            ),
         ),
         GuidePage(
             "sync", "Website sync status", "Trạng thái đồng bộ website",

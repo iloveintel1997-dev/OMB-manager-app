@@ -159,7 +159,7 @@ private fun StaffApp(c: AppDeps, me: Me) {
                 JsonListScreen("suppliers", listOf("name" to "", "contactName" to "Contact", "phone" to "Phone", "email" to "Email")) { c.api.suppliers() }
             }
             composable("users") {
-                JsonListScreen("users", listOf("displayName" to "", "email" to "Email", "status" to "Status", "lastLoginAt" to "Last login")) { c.api.users().items }
+                com.omybuds.manager.ui.screens.UsersScreen(c.api, me)
             }
             composable("sync") { SyncStatusScreen(c.api) }
             composable("manual") { com.omybuds.manager.ui.screens.ManualSalesScreen(c.api, me) }

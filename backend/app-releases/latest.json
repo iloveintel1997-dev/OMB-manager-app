@@ -1,10 +1,10 @@
 {
-  "versionCode": 11,
-  "versionName": "0.3.4",
-  "file": "omybuds-manager-11.apk",
-  "sha256": "fa7212fa9e55cc5e354eba681fcf98244441e3490cf638d8d13e38856b764771",
-  "size": 5425686,
-  "notes": "Customers is a main tab; block spam customers; Hybrid/Indica/Sativa counted once per product; pick website cities when adding a driver.",
-  "notesVi": "Kh\u00e1ch h\u00e0ng th\u00e0nh tab ch\u00ednh; ch\u1eb7n kh\u00e1ch spam \u0111\u01a1n; Hybrid/Indica/Sativa g\u1ed9p th\u00e0nh 1 s\u1ed1 \u0111\u1ebfm m\u1ed7i s\u1ea3n ph\u1ea9m; th\u00eam t\u00e0i x\u1ebf b\u1eb1ng c\u00e1ch ch\u1ecdn th\u00e0nh ph\u1ed1 c\u1ee7a website.",
-  "publishedAt": "2026-12-15T10:53:55.901536+00:00"
+  "versionCode": 12,
+  "versionName": "0.3.5",
+  "file": "omybuds-manager-12.apk",
+  "sha256": "420b575f283ebc023f20c85951ec1a28c8c77013ae48ad1cc013c1ea6e9d80c8",
+  "size": 5458454,
+  "notes": "Sign in with username or email (first admin: \"admin\"); More \u2192 Users: add users and set roles.",
+  "notesVi": "\u0110\u0103ng nh\u1eadp b\u1eb1ng t\u00ean \u0111\u0103ng nh\u1eadp ho\u1eb7c email (admin d\u00f9ng \"admin\"); More \u2192 Users: th\u00eam ng\u01b0\u1eddi d\u00f9ng v\u00e0 ch\u1ecdn quy\u1ec1n.",
+  "publishedAt": "2026-12-15T11:20:00.303594+00:00"
 }

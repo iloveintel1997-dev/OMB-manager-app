@@ -8,7 +8,8 @@ import { ZodPipe } from '../common/validation';
 import { env } from '../config/env';
 
 const loginSchema = z.object({
-  email: z.email().max(191),
+  /** Email or username. */
+  email: z.string().trim().min(1).max(191),
   password: z.string().min(1).max(200),
   deviceName: z.string().max(120).optional(),
 });
@@ -50,7 +51,7 @@ export class AuthController {
   @Get('me')
   async me(@CurrentUser() user: AuthUser) {
     const { user: u, roles, permissions, driverId } = await this.auth.loadAuthorization(user.id);
-    return { id: u.id, email: u.email, displayName: u.displayName, roles, permissions, driverId, mustChangePassword: u.mustChangePassword };
+    return { id: u.id, email: u.email, username: u.username, displayName: u.displayName, roles, permissions, driverId, mustChangePassword: u.mustChangePassword };
   }
 
   @Post('change-password')

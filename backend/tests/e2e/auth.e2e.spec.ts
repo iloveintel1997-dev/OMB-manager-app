@@ -47,7 +47,7 @@ describe('Authentication & authorization (e2e)', () => {
   });
 
   it('validates input', async () => {
-    await h.http().post('/auth/login').send({ email: 'not-an-email', password: 'x' }).expect(400);
+    await h.http().post('/auth/login').send({ email: '', password: 'x' }).expect(400);
     await h.http().post('/expenses').set(auth(h.tokens.manager)).send({ amount: '-5' }).expect(400);
   });
 

@@ -60,6 +60,14 @@ export async function seed(prisma: PrismaClient) {
     }
   }
   await resetPasswordFromEnv(prisma);
+  // The owner signs in with "admin" as well as the email: give the first administrator that username once.
+  if (!(await prisma.user.findUnique({ where: { username: 'admin' } }))) {
+    const first = await prisma.user.findFirst({ where: { username: null, status: 'ACTIVE', roles: { some: { role: { code: 'ADMINISTRATOR' } } } }, orderBy: { id: 'asc' } });
+    if (first) {
+      await prisma.user.update({ where: { id: first.id }, data: { username: 'admin' } });
+      console.log('The first administrator can now also sign in with the username "admin"');
+    }
+  }
 }
 
 /**
