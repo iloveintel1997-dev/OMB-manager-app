@@ -55,6 +55,7 @@ interface OmbApi {
     @GET("suppliers") suspend fun suppliers(): List<JsonObject>
     @GET("users") suspend fun users(@Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 100): JsonPage
     @GET("sync/status") suspend fun syncStatus(): JsonObject
+    @POST("sync/reconcile/orders") suspend fun resyncOrders(@Body body: ResyncRequest): ResyncResult
 
     @GET("reports/financial") suspend fun financial(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): FinancialSummary
     @Streaming @GET("reports/financial.csv") suspend fun financialCsv(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): ResponseBody

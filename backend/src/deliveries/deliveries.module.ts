@@ -38,6 +38,8 @@ const driverCreateSchema = z.object({
   email: z.email().max(191).optional(),
   userId: z.number().int().positive().optional(),
   assignedArea: z.string().max(120).optional(),
+  /** Delivery zones this driver covers. */
+  zoneIds: z.array(z.number().int().positive()).max(50).default([]),
   vehicle: z.object({ description: z.string().min(1).max(120), plate: z.string().max(20).optional() }).optional(),
 });
 const driverUpdateSchema = z.object({
@@ -47,8 +49,21 @@ const driverUpdateSchema = z.object({
   employmentStatus: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'TERMINATED']).optional(),
   assignedArea: z.string().max(120).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  /** Replaces the zones this driver covers. */
+  zoneIds: z.array(z.number().int().positive()).max(50).optional(),
 });
 const compensationSchema = z.object({ type: z.enum(['PER_DELIVERY', 'HOURLY', 'FLAT', 'BONUS', 'DEDUCTION']), amount: z.string().regex(/^\d+(\.\d{1,2})?$/), periodDate: z.iso.date(), deliveryJobId: z.number().int().positive().optional(), note: z.string().max(255).optional() });
+
+/**
+ * Replaces the zones a driver covers. A zone the driver keeps keeps its "primary driver" flag
+ * (set per zone on the Zones screen); newly added zones start as non-primary.
+ */
+async function setDriverZones(tx: Prisma.TransactionClient, driverId: number, zoneIds: number[]) {
+  const ids = [...new Set(zoneIds)];
+  if (ids.length && (await tx.deliveryZone.count({ where: { id: { in: ids } } })) !== ids.length) throw new BadRequestException('Unknown delivery zone');
+  await tx.driverZone.deleteMany({ where: { driverId, zoneId: { notIn: ids } } });
+  if (ids.length) await tx.driverZone.createMany({ data: ids.map((zoneId) => ({ driverId, zoneId, isPrimary: false })), skipDuplicates: true });
+}
 
 @Injectable()
 export class DeliveriesService {
@@ -323,12 +338,13 @@ export class DeliveriesController {
   @Get('drivers')
   @RequirePermissions(P.DRIVERS_READ)
   async drivers() {
-    const drivers = await this.prisma.driver.findMany({ include: { profile: true, vehicles: { where: { isActive: true } } }, orderBy: { name: 'asc' } });
+    const drivers = await this.prisma.driver.findMany({ include: { profile: true, vehicles: { where: { isActive: true } }, zones: { include: { zone: { select: { id: true, name: true } } } } }, orderBy: { name: 'asc' } });
     const active = await this.prisma.deliveryJob.groupBy({ by: ['driverId'], where: { status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } }, _count: { _all: true } });
     const done = await this.prisma.driverDeliveryHistory.groupBy({ by: ['driverId', 'outcome'], _count: { _all: true } });
     return {
-      items: drivers.map((d) => ({
+      items: drivers.map(({ zones, ...d }) => ({
         ...d,
+        zones: zones.map((z) => ({ id: z.zone.id, name: z.zone.name, isPrimary: z.isPrimary })).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.name.localeCompare(b.name)),
         activeDeliveries: active.find((a) => a.driverId === d.id)?._count._all ?? 0,
         delivered: done.find((x) => x.driverId === d.id && x.outcome === 'DELIVERED')?._count._all ?? 0,
         failed: done.find((x) => x.driverId === d.id && x.outcome === 'FAILED')?._count._all ?? 0,
@@ -339,7 +355,7 @@ export class DeliveriesController {
   @Post('drivers')
   @RequirePermissions(P.DRIVERS_MANAGE)
   async createDriver(@CurrentUser() u: AuthUser, @Body(new ZodPipe(driverCreateSchema)) b: z.infer<typeof driverCreateSchema>) {
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       if (b.userId) {
         const roles = await tx.userRole.findMany({ where: { userId: b.userId }, include: { role: true } });
         if (!roles.some((r) => r.role.code === 'DRIVER')) throw new BadRequestException('Linked user must have the DRIVER role');
@@ -355,9 +371,18 @@ export class DeliveriesController {
         },
         include: { profile: true, vehicles: true },
       });
-      await this.audit.record({ actorUserId: u.id, action: 'driver.create', entityType: 'driver', entityId: d.id, after: { name: d.name, userId: d.userId } }, tx);
+      await setDriverZones(tx, d.id, b.zoneIds);
+      await this.audit.record({ actorUserId: u.id, action: 'driver.create', entityType: 'driver', entityId: d.id, after: { name: d.name, userId: d.userId, zoneIds: b.zoneIds } }, tx);
       return d;
     });
+    if (b.zoneIds.length) await this.refreshWaitingSuggestions();
+    return created;
+  }
+
+  /** Re-suggest drivers for deliveries still waiting for assignment after a driver's zones change. */
+  private async refreshWaitingSuggestions() {
+    const jobs = await this.prisma.deliveryJob.findMany({ where: { status: 'READY', driverId: null }, select: { id: true }, take: 200 });
+    for (const j of jobs) await this.prisma.$transaction((tx) => refreshSuggestion(tx, j.id));
   }
 
   @Patch('drivers/:id')
@@ -365,7 +390,7 @@ export class DeliveriesController {
   async updateDriver(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(driverUpdateSchema)) b: z.infer<typeof driverUpdateSchema>) {
     const before = await this.prisma.driver.findUnique({ where: { id }, include: { profile: true } });
     if (!before) throw new NotFoundException();
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const d = await tx.driver.update({
         where: { id },
         data: {
@@ -377,9 +402,12 @@ export class DeliveriesController {
         },
         include: { profile: true },
       });
-      await this.audit.record({ actorUserId: u.id, action: 'driver.update', entityType: 'driver', entityId: id, before, after: d }, tx);
+      if (b.zoneIds) await setDriverZones(tx, id, b.zoneIds);
+      await this.audit.record({ actorUserId: u.id, action: 'driver.update', entityType: 'driver', entityId: id, before, after: { ...d, zoneIds: b.zoneIds } }, tx);
       return d;
     });
+    if (b.zoneIds) await this.refreshWaitingSuggestions();
+    return updated;
   }
 
   @Get('drivers/:id/history')

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   ForbiddenException,
   Get,
@@ -12,6 +13,7 @@ import {
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
+import { z } from 'zod';
 import { SkipThrottle } from '@nestjs/throttler';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
@@ -133,6 +135,8 @@ export class CronController {
   }
 }
 
+const resyncSchema = z.object({ days: z.number().int().min(1).max(30).default(7) });
+
 @Controller('sync')
 export class SyncDashboardController {
   constructor(
@@ -204,12 +208,19 @@ export class SyncDashboardController {
     return { queued: true };
   }
 
+  /**
+   * "Sync orders now": re-reads orders changed in the last N days (default 7) right away and
+   * returns what happened, including any order that could not be saved.
+   */
   @Post('reconcile/orders')
   @RequirePermissions(P.SYNC_MANAGE)
-  @HttpCode(202)
-  async reconcileOrders(@CurrentUser() user: AuthUser) {
-    const job = await this.queue.enqueueJob('RECONCILE_ORDERS', {}, { createdBy: user.id, priority: 3 });
-    return { jobId: job.id };
+  @HttpCode(200)
+  async reconcileOrders(@CurrentUser() user: AuthUser, @Body(new ZodPipe(resyncSchema)) b: z.infer<typeof resyncSchema>) {
+    const startedAt = new Date();
+    const r = await this.queue.reconcileOrders({ sinceDays: b.days });
+    await this.audit.record({ actorUserId: user.id, action: 'sync.orders.resync', entityType: 'synchronization', after: { days: b.days, ...r } });
+    const errors = r.failed ? await this.prisma.synchronizationFailure.findMany({ where: { createdAt: { gte: startedAt } }, orderBy: { id: 'desc' }, take: 10, select: { error: true, createdAt: true } }) : [];
+    return { ...r, days: b.days, errors };
   }
 }
 

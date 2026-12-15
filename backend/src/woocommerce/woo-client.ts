@@ -54,13 +54,14 @@ export class WooClient {
   }
 
   async getOrder(id: number): Promise<WooOrder> {
-    return wooOrderSchema.parse(await this.request('GET', `orders/${id}`));
+    return parseWooOrder(await this.request('GET', `orders/${id}`));
   }
 
-  async listOrdersModifiedAfter(after: Date, page: number, perPage: number): Promise<WooOrder[]> {
+  /** Raw rows: the caller parses each one with parseWooOrder, so one odd order cannot fail the whole page. */
+  async listOrdersModifiedAfter(after: Date, page: number, perPage: number): Promise<unknown[]> {
     const qs = new URLSearchParams({ modified_after: after.toISOString(), dates_are_gmt: 'true', orderby: 'modified', order: 'asc', per_page: String(perPage), page: String(page), status: 'any' });
-    const rows = (await this.request('GET', `orders?${qs}`)) as unknown[];
-    return rows.map((r) => wooOrderSchema.parse(r));
+    const rows = await this.request('GET', `orders?${qs}`);
+    return Array.isArray(rows) ? rows : [];
   }
 
   async getProduct(id: number): Promise<WooProduct> {
@@ -83,7 +84,7 @@ export class WooClient {
   }
 
   async updateOrderStatus(id: number, status: string): Promise<WooOrder> {
-    return wooOrderSchema.parse(await this.request('PUT', `orders/${id}`, { status }));
+    return parseWooOrder(await this.request('PUT', `orders/${id}`, { status }));
   }
 
   async addOrderNote(id: number, note: string, customerNote = false): Promise<{ id: number }> {
@@ -144,3 +145,13 @@ export class WooClient {
     }
   }
 }
+
+/** Parses a WooCommerce order; on unexpected data the error names the order and the fields, readable in the app. */
+export function parseWooOrder(raw: unknown): WooOrder {
+  const r = wooOrderSchema.safeParse(raw);
+  if (r.success) return r.data;
+  const fields = r.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(order)'}: ${i.message}`).join('; ');
+  throw new WooOrderDataError(`WooCommerce order ${String((raw as { id?: unknown } | null)?.id ?? '?')} has unexpected data (${fields})`);
+}
+
+export class WooOrderDataError extends Error {}

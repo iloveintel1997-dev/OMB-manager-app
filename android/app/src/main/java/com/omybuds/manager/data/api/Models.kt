@@ -138,11 +138,15 @@ data class Driver(
     val id: Int,
     val name: String,
     val phone: String? = null,
+    val userId: Int? = null,
+    val zones: List<DriverZoneRef> = emptyList(),
     val employmentStatus: String = "ACTIVE",
     val activeDeliveries: Int = 0,
     val delivered: Int = 0,
     val failed: Int = 0,
 )
+
+@Serializable data class DriverZoneRef(val id: Int, val name: String, val isPrimary: Boolean = false)
 
 @Serializable data class DriverItem(val name: String, val quantity: Int)
 
@@ -265,9 +269,12 @@ data class Zone(
 @Serializable data class ZoneMatch(val zoneId: Int? = null, val zone: String? = null, val reason: String)
 
 @Serializable data class CreateUserRequest(val email: String, val displayName: String, val phone: String? = null, val temporaryPassword: String, val roles: List<String>)
-@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null)
-@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null)
+@Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList())
+@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null)
 @Serializable data class IdOnly(val id: Int)
+@Serializable data class ResyncRequest(val days: Int = 7)
+@Serializable data class ResyncError(val error: String, val createdAt: String? = null)
+@Serializable data class ResyncResult(val pulled: Int = 0, val failed: Int = 0, val days: Int = 7, val errors: List<ResyncError> = emptyList())
 
 @Serializable data class SettlementProfit(
     val netProductRevenue: String,

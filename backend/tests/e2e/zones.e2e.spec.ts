@@ -59,6 +59,24 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     expect(detail.deliveryJob.zone.name).toBe('Downtown');
   });
 
+  it('admin adds a driver with only a name and zones (no email or app login); waiting orders get them suggested', async () => {
+    const zones = (await h.http().get('/delivery-zones').set(auth(h.tokens.admin)).expect(200)).body.items;
+    const miss = zones.find((z: { name: string }) => z.name === 'Mississauga').id;
+    await h.http().post('/drivers').set(auth(h.tokens.admin)).send({ name: 'Bad Zone', zoneIds: [999999] }).expect(400);
+    const d = (await h.http().post('/drivers').set(auth(h.tokens.admin)).send({ name: 'Minh West', zoneIds: [miss] }).expect(201)).body;
+    expect(d.userId).toBeNull();
+    const j2 = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 3002 } } });
+    expect(j2.suggestedDriverId).toBe(d.id);
+    const listed = (await h.http().get('/drivers').set(auth(h.tokens.admin)).expect(200)).body.items.find((x: { id: number }) => x.id === d.id);
+    expect(listed.zones).toEqual([{ id: miss, name: 'Mississauga', isPrimary: false }]);
+    // Changing zones replaces them; an empty list removes the driver from every zone.
+    await h.http().patch(`/drivers/${d.id}`).set(auth(h.tokens.admin)).send({ zoneIds: [downtown, miss] }).expect(200);
+    expect(await h.prisma.driverZone.count({ where: { driverId: d.id } })).toBe(2);
+    await h.http().patch(`/drivers/${d.id}`).set(auth(h.tokens.admin)).send({ zoneIds: [] }).expect(200);
+    expect(await h.prisma.driverZone.count({ where: { driverId: d.id } })).toBe(0);
+    expect((await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 3002 } } })).suggestedDriverId).toBeNull();
+  });
+
   it('changing zone drivers re-suggests waiting deliveries', async () => {
     const mis = (await h.http().get('/delivery-zones').set(auth(h.tokens.admin)).expect(200)).body.items.find((z: { name: string }) => z.name === 'Mississauga');
     await h.http().put(`/delivery-zones/${mis.id}/drivers`).set(auth(h.tokens.admin)).send({ drivers: [{ driverId: h.driverIds.driver }] }).expect(200);

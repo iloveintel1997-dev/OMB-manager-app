@@ -55,6 +55,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import com.omybuds.manager.data.api.ResyncRequest
+import kotlinx.serialization.json.JsonArray
 import okhttp3.ResponseBody
 import java.io.File
 
@@ -177,6 +179,9 @@ private suspend fun shareFile(context: Context, body: ResponseBody, name: String
 @Composable
 fun SyncStatusScreen(api: OmbApi) {
     val loader = rememberLoader(Unit) { api.syncStatus() }
+    var syncing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     LoadView(loader) { s ->
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             fun sub(k: String, f: String) = ((s[k] as? JsonObject)?.let { Fmt.field(it, f) }) ?: "0"
@@ -184,10 +189,30 @@ fun SyncStatusScreen(api: OmbApi) {
             KeyValue("Writes to website enabled", Fmt.field(s, "wooWritesEnabled") ?: "—")
             KeyValue("Last cron run", Fmt.dateTime(Fmt.field(s, "lastCronTickAt")))
             KeyValue("Last webhook processed", Fmt.dateTime(Fmt.field(s, "lastSuccessfulEventAt")))
+            (s["webhookSetup"] as? JsonObject)?.let { KeyValue("Webhook check", Fmt.field(it, "result") ?: "—") }
+            Button(enabled = !syncing, onClick = {
+                syncing = true; result = null
+                scope.launch {
+                    result = try {
+                        val r = api.resyncOrders(ResyncRequest(7))
+                        "Read ${r.pulled + r.failed} orders changed in the last ${r.days} days: ${r.pulled} saved, ${r.failed} failed." +
+                            r.errors.joinToString("") { "\n• ${it.error}" }
+                    } catch (e: Exception) { e.userMessage() }
+                    syncing = false
+                    loader.reload()
+                }
+            }, modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) { Text(if (syncing) "Syncing…" else "Sync orders now (last 7 days)") }
+            result?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
             SectionTitle("Webhooks")
             KeyValue("Pending", sub("webhooks", "pending")); KeyValue("Failed", sub("webhooks", "failed")); KeyValue("Dead", sub("webhooks", "dead"))
             SectionTitle("Jobs")
             KeyValue("Pending", sub("jobs", "pending")); KeyValue("Failed", sub("jobs", "failed")); KeyValue("Dead", sub("jobs", "dead"))
+            val errors = (s["recentErrors"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            SectionTitle("Recent sync errors")
+            if (errors.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall)
+            errors.take(10).forEach { e ->
+                Text("${Fmt.dateTime(Fmt.field(e, "createdAt"))}: ${Fmt.field(e, "error") ?: ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
+            }
             OutlinedButton(onClick = { loader.reload() }, modifier = Modifier.padding(top = 16.dp)) { Text("Refresh") }
         }
     }

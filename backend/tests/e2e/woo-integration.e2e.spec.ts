@@ -101,13 +101,23 @@ describe('WooCommerce REST integration (fake store)', () => {
   });
 
   it('reconciliation pulls orders missed by webhooks and syncs products', async () => {
-    await h.http().post('/sync/reconcile/orders').set(auth(h.tokens.admin)).expect(202);
+    await h.prisma.synchronizationJob.deleteMany({ where: { type: { in: ['RECONCILE_ORDERS', 'RECONCILE_PRODUCTS'] } } }); // let this tick schedule fresh ones
     await h.prisma.synchronizationCheckpoint.upsert({ where: { name: 'orders.modified_after' }, create: { name: 'orders.modified_after', value: '2026-12-13T00:00:00.000Z' }, update: { value: '2026-12-13T00:00:00.000Z' } });
-    await tick(h);
+    await tick(h); // schedules the reconcile jobs
+    await tick(h); // runs them
     expect(await h.prisma.orderCache.findUnique({ where: { wcOrderId: 2002 } })).not.toBeNull();
     expect(await h.prisma.productVariationCache.findUnique({ where: { wcVariationId: 601 } })).not.toBeNull();
     const cp = await h.prisma.synchronizationCheckpoint.findUniqueOrThrow({ where: { name: 'orders.modified_after' } });
     expect(cp.value >= '2026-12-13T11:00:00').toBe(true);
+  });
+
+  it('"sync orders now" re-reads recent orders at once and skips (and reports) an order that cannot be saved', async () => {
+    orders.set(2003, { ...wooOrder({ id: 2003, status: 'processing', modified: '2026-12-13T11:30:00' }), line_items: 'broken' } as never);
+    const r = await h.http().post('/sync/reconcile/orders').set(auth(h.tokens.admin)).send({ days: 30 }).expect(200);
+    expect(r.body.failed).toBe(1);
+    expect(r.body.pulled).toBeGreaterThanOrEqual(1);
+    expect(r.body.errors[0].error).toContain('Order 2003');
+    orders.delete(2003);
   });
 
   it('approved adjustment pushes stock status and verifies it on the store', async () => {

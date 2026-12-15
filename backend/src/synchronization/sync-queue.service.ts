@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { env } from '../config/env';
-import { WooApiError, WooClient } from '../woocommerce/woo-client';
+import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema } from '../woocommerce/woo-schemas';
 import { normalizeOrder } from '../woocommerce/order-mapper';
 import { OrderSyncService } from './order-sync.service';
@@ -124,7 +124,7 @@ export class SyncQueueService {
       await this.prisma.webhookEvent.update({ where: { id }, data: { status, processedAt: new Date(), lockedUntil: null, lastError: null } });
       return true;
     } catch (err) {
-      const permanent = err instanceof PermanentSyncError || (err instanceof WooApiError && !err.retryable);
+      const permanent = err instanceof PermanentSyncError || err instanceof WooOrderDataError || (err instanceof WooApiError && !err.retryable);
       const dead = permanent || ev.attempts >= MAX_WEBHOOK_ATTEMPTS;
       const message = (err as Error).message.slice(0, 1000);
       await this.prisma.webhookEvent.update({
@@ -184,7 +184,7 @@ export class SyncQueueService {
       await this.prisma.synchronizationJob.update({ where: { id }, data: { status: 'DONE', finishedAt: new Date(), lockedUntil: null, lastError: null } });
       return true;
     } catch (err) {
-      const permanent = err instanceof PermanentSyncError || (err instanceof WooApiError && !err.retryable);
+      const permanent = err instanceof PermanentSyncError || err instanceof WooOrderDataError || (err instanceof WooApiError && !err.retryable);
       const dead = permanent || job.attempts >= job.maxAttempts;
       const message = (err as Error).message.slice(0, 1000);
       await this.prisma.synchronizationJob.update({ where: { id }, data: { status: dead ? 'DEAD' : 'FAILED', lastError: message, lockedUntil: null, nextAttemptAt: new Date(Date.now() + backoffMs(job.attempts)) } });
@@ -221,7 +221,7 @@ export class SyncQueueService {
         return;
       }
       case 'RECONCILE_ORDERS':
-        await this.reconcileOrders();
+        await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
       case 'RECONCILE_PRODUCTS':
         await this.products.reconcile();
@@ -231,27 +231,49 @@ export class SyncQueueService {
     }
   }
 
-  /** Incremental pull of orders modified since the checkpoint (catches missed or disabled webhooks). */
-  async reconcileOrders(): Promise<{ pulled: number }> {
-    if (!this.woo.configured) return { pulled: 0 };
-    const cp = await this.prisma.synchronizationCheckpoint.findUnique({ where: { name: 'orders.modified_after' } });
-    const since = cp ? new Date(cp.value) : new Date(Date.now() - 3 * 86400_000);
+  /**
+   * Incremental pull of orders modified since the checkpoint (catches missed or disabled webhooks).
+   * One order that fails to save is recorded and skipped, so it cannot block every later order; the
+   * checkpoint then stops just before that order, so the next run tries it again.
+   * `sinceDays` (manual "sync orders now") re-reads a fixed window instead and keeps the checkpoint.
+   */
+  async reconcileOrders(opts: { sinceDays?: number } = {}): Promise<{ pulled: number; failed: number }> {
+    if (!this.woo.configured) return { pulled: 0, failed: 0 };
+    const manual = typeof opts.sinceDays === 'number' && opts.sinceDays > 0;
+    const cp = manual ? null : await this.prisma.synchronizationCheckpoint.findUnique({ where: { name: 'orders.modified_after' } });
+    const since = manual ? new Date(Date.now() - opts.sinceDays! * 86400_000) : cp ? new Date(cp.value) : new Date(Date.now() - 3 * 86400_000);
     let page = 1;
     let pulled = 0;
+    let failed = 0;
     let maxModified = since;
+    let firstFailedModified: Date | null = null;
     for (;;) {
       const rows = await this.woo.listOrdersModifiedAfter(since, page, 50);
       for (const o of rows) {
-        const n = normalizeOrder(o);
-        await this.orders.apply(n);
-        if (n.dateModified > maxModified) maxModified = n.dateModified;
-        pulled++;
+        try {
+          const n = normalizeOrder(parseWooOrder(o));
+          await this.orders.apply(n);
+          if (n.dateModified > maxModified) maxModified = n.dateModified;
+          pulled++;
+        } catch (err) {
+          failed++;
+          const id = (o as { id?: unknown }).id;
+          const message = `Order ${String(id)}: ${(err as Error).message}`.slice(0, 1000);
+          this.log.warn(`reconcile skipped ${message}`);
+          await this.prisma.synchronizationFailure.create({ data: { error: message, attempt: 1 } });
+          const modified = new Date(`${String((o as { date_modified_gmt?: unknown }).date_modified_gmt ?? '').replace(/Z?$/, 'Z')}`);
+          if (!Number.isNaN(modified.getTime()) && (!firstFailedModified || modified < firstFailedModified)) firstFailedModified = modified;
+        }
       }
       if (rows.length < 50 || page >= 10) break;
       page++;
     }
-    await this.prisma.synchronizationCheckpoint.upsert({ where: { name: 'orders.modified_after' }, create: { name: 'orders.modified_after', value: maxModified.toISOString() }, update: { value: maxModified.toISOString() } });
-    return { pulled };
+    if (!manual) {
+      let next = maxModified;
+      if (firstFailedModified) next = new Date(Math.max(since.getTime(), Math.min(maxModified.getTime(), firstFailedModified.getTime() - 1000)));
+      await this.prisma.synchronizationCheckpoint.upsert({ where: { name: 'orders.modified_after' }, create: { name: 'orders.modified_after', value: next.toISOString() }, update: { value: next.toISOString() } });
+    }
+    return { pulled, failed };
   }
 
   /** Every 10 minutes enqueue an incremental order reconcile; products every 6 hours. */
