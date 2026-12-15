@@ -24,13 +24,17 @@ export type AppReleaseManifest = z.infer<typeof manifestSchema>;
 /** backend/app-releases, found from the compiled file (dist/app-update) or the working folder. */
 export function releasesDir(): string {
   if (process.env.APP_RELEASES_DIR) return resolve(process.env.APP_RELEASES_DIR);
-  const candidates = [join(__dirname, '..', '..', 'app-releases'), join(__dirname, '..', '..', '..', 'app-releases'), join(process.cwd(), 'app-releases')];
+  const candidates = [join(__dirname, '..', 'app-releases'), join(__dirname, '..', '..', 'app-releases'), join(__dirname, '..', '..', '..', 'app-releases'), join(process.cwd(), 'app-releases')];
   return candidates.find((c) => existsSync(join(c, 'latest.json'))) ?? candidates[0];
 }
 
 function readManifest(): AppReleaseManifest | null {
   const path = join(releasesDir(), 'latest.json');
-  if (!existsSync(path)) return null;
+  if (!existsSync(path)) {
+    // eslint-disable-next-line no-console
+    console.warn(`In-app update: no release manifest at ${path}`);
+    return null;
+  }
   const parsed = manifestSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
   return parsed.success ? parsed.data : null;
 }
