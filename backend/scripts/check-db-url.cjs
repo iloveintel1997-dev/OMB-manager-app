@@ -4,7 +4,10 @@ const fail = (msg) => { console.error(`DATABASE_URL check failed: ${msg}`); proc
 if (!raw) fail('not set');
 if (/^\s|\s$/.test(raw)) fail('has leading or trailing spaces');
 if (/^["']|["']$/.test(raw)) fail('is wrapped in quotes; remove the quotes');
-if (!raw.startsWith('mysql://')) fail(`must start with "mysql://" (it starts with "${raw.slice(0, 6).replace(/[^a-z:/]/gi, '?')}…")`);
+if (!raw.startsWith('mysql://')) {
+  const m = /^([a-z][a-z0-9+.-]*):\/\//i.exec(raw);
+  fail(m ? `must start with "mysql://" (scheme found: "${m[1]}")` : 'must start with "mysql://" (no scheme found: the value is not a connection URL, maybe only the password was pasted)');
+}
 const rest = raw.slice('mysql://'.length);
 const at = rest.lastIndexOf('@');
 if (at < 0) fail('missing "user:password@" part');
