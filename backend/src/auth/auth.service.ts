@@ -34,6 +34,20 @@ export interface ClientInfo {
   deviceName?: string | null;
 }
 
+/** Support log for refused sign-ins (no passwords, emails masked). Shown in hPanel runtime logs. */
+function authLog(line: string) {
+  // eslint-disable-next-line no-console
+  console.warn(`[auth] ${line}`);
+}
+function refreshRefused(reason: string) {
+  authLog(`session refresh refused: ${reason}`);
+  return new UnauthorizedException(reason);
+}
+function maskId(id: string) {
+  const [name, domain] = id.split('@');
+  return domain ? `${name.slice(0, 2)}***@${domain}` : `${id.slice(0, 2)}***`;
+}
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -49,9 +63,13 @@ export class AuthService {
     // Constant-ish work even when the user does not exist.
     if (!user) {
       await hashPassword(password);
+      authLog(`sign-in refused: no account "${maskId(id)}"`);
       throw new UnauthorizedException('Invalid credentials');
     }
-    if (user.status !== 'ACTIVE') throw new UnauthorizedException('Invalid credentials');
+    if (user.status !== 'ACTIVE') {
+      authLog(`sign-in refused: account #${user.id} is disabled`);
+      throw new UnauthorizedException('Invalid credentials');
+    }
     if (user.lockedUntil && user.lockedUntil > new Date()) {
       throw new ForbiddenException('Account temporarily locked. Try again later.');
     }
@@ -65,6 +83,7 @@ export class AuthService {
           lockedUntil: failed >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null,
         },
       });
+      authLog(`sign-in refused: wrong password for account #${user.id} (attempt ${failed})`);
       await this.audit.record({ actorUserId: user.id, action: 'auth.login_failed', entityType: 'user', entityId: user.id, ipAddress: client.ip });
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -83,7 +102,7 @@ export class AuthService {
   async refresh(refreshToken: string, client: ClientInfo): Promise<TokenPair> {
     const tokenHash = sha256Hex(refreshToken);
     const session = await this.prisma.userSession.findUnique({ where: { refreshTokenHash: tokenHash } });
-    if (!session) throw new UnauthorizedException('Invalid refresh token');
+    if (!session) throw refreshRefused('Invalid refresh token');
 
     if (session.usedAt || session.revokedAt) {
       await this.prisma.userSession.updateMany({
@@ -91,19 +110,19 @@ export class AuthService {
         data: { revokedAt: new Date(), revokedReason: 'reuse_detected' },
       });
       await this.audit.record({ actorUserId: session.userId, action: 'auth.refresh_reuse_detected', entityType: 'user_session', entityId: session.familyId, ipAddress: client.ip });
-      throw new UnauthorizedException('Refresh token already used');
+      throw refreshRefused('Refresh token already used');
     }
-    if (session.expiresAt < new Date()) throw new UnauthorizedException('Refresh token expired');
+    if (session.expiresAt < new Date()) throw refreshRefused('Refresh token expired');
 
     // Atomic claim: only one concurrent refresh can mark this row as used.
     const claimed = await this.prisma.userSession.updateMany({
       where: { id: session.id, usedAt: null, revokedAt: null },
       data: { usedAt: new Date() },
     });
-    if (claimed.count !== 1) throw new UnauthorizedException('Refresh token already used');
+    if (claimed.count !== 1) throw refreshRefused('Refresh token already used');
 
     const user = await this.prisma.user.findUnique({ where: { id: session.userId } });
-    if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Account disabled');
+    if (!user || user.status !== 'ACTIVE') throw refreshRefused('Account disabled');
     return this.issueTokens(user.id, session.familyId, client);
   }
 
