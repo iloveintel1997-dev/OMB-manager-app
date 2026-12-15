@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            15, "0.3.8",
+            en = listOf(
+                "Driver bags: give stock to a driver (Drivers → Shift & bag → Give stock). It moves from the store to their bag; orders sent to them show as reserved in the bag, and when delivered they come out of the bag automatically. Take stock back or count a bag any time.",
+                "End of shift: each driver card shows this shift's completed orders, cash to hand in and EMT. \"End shift and settle cash\" records the cash handed in (short / over shown) and can bring the rest of the bag back.",
+                "Phone orders: choose the driver and how the customer pays (cash / EMT); they count in the driver's shift and come out of their bag.",
+                "Inventory shows how much is in the store and how much drivers carry.",
+            ),
+            vi = listOf(
+                "Túi hàng tài xế: giao hàng cho tài xế (Tài xế → Ca & túi hàng → Giao hàng cho tài xế). Hàng chuyển từ cửa hàng sang túi tài xế; đơn đã giao cho họ hiện là đang giữ trong túi, khi giao xong tự trừ khỏi túi. Có thể lấy lại hoặc đếm lại túi bất cứ lúc nào.",
+                "Cuối ca: mỗi thẻ tài xế hiện số đơn hoàn tất trong ca, tiền mặt phải nộp và EMT. \"Kết thúc ca và chốt tiền\" ghi số tiền mặt đã nộp (hiện thiếu/dư) và có thể lấy lại phần hàng còn lại.",
+                "Đơn điện thoại: chọn tài xế và cách khách trả (tiền mặt / EMT); đơn được tính vào ca và trừ vào túi hàng của tài xế.",
+                "Kho hàng hiện số đang ở cửa hàng và số tài xế đang giữ.",
+            ),
+        ),
+        ReleaseNotes(
             14, "0.3.7",
             en = listOf(
                 "Orders: the Orders tab now has two parts, Website and Phone & message. Phone orders moved here from More, with search, filters, call/WhatsApp buttons, and a returning-customer check by phone number (repeat their last order in one tap).",

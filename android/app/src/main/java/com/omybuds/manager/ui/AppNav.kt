@@ -177,7 +177,7 @@ private fun DriverApp(c: AppDeps, me: Me) {
         TextButton(onClick = { nav.navigate("account") }) { Text(tr("Account"), color = Color.White) }
     }) { mod ->
         NavHost(nav, startDestination = "driver", modifier = mod) {
-            composable("driver") { DriverHome(c.deliveries) { nav.navigate("driver/$it") } }
+            composable("driver") { DriverHome(c.deliveries, c.api) { nav.navigate("driver/$it") } }
             composable("driver/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) {
                 DriverDeliveryScreen(c.deliveries, it.arguments!!.getInt("id")) { scope.launch { nav.popBackStack() } }
             }

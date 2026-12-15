@@ -32,6 +32,13 @@ interface OmbApi {
     @POST("deliveries/{id}/status") suspend fun staffDeliveryStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
     @GET("drivers") suspend fun drivers(): Items<Driver>
     @POST("drivers") suspend fun createDriver(@Body body: CreateDriverRequest): IdOnly
+    @GET("drivers/shifts") suspend fun driverShifts(): DriverShiftRows
+    @GET("drivers/{id}/shift") suspend fun driverShift(@Path("id") id: Int): DriverShiftDetail
+    @POST("drivers/{id}/shift/close") suspend fun closeDriverShift(@Path("id") id: Int, @Body body: CloseShiftRequest): ClosedShift
+    @POST("drivers/{id}/bag/load") suspend fun loadBag(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: BagLoadRequest): DriverBag
+    @POST("drivers/{id}/bag/return") suspend fun returnBag(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: BagReturnRequest): DriverBag
+    @POST("drivers/{id}/bag/count") suspend fun countBag(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: BagCountRequest): DriverBag
+    @GET("driver/shift") suspend fun myShift(): MyShift
     @DELETE("drivers/{id}") suspend fun deleteDriver(@Path("id") id: Int): DriverDeleteResult
     @PATCH("drivers/{id}") suspend fun updateDriver(@Path("id") id: Int, @Body body: UpdateDriverRequest): IdOnly
     @POST("users") suspend fun createUser(@Body body: CreateUserRequest): IdOnly

@@ -11,6 +11,7 @@ import { InventoryLedgerService } from './inventory-ledger.service';
 import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { WooClient } from '../woocommerce/woo-client';
 import { GRAM_SCALE, GRAMS_PER_OZ, reservedByItem, toBaseUnits } from './stock-units';
+import { inBagsByItem } from './driver-stock';
 
 const listSchema = z.object({ q: z.string().max(100).optional(), filter: z.enum(['all', 'uncounted', 'low', 'out']).default('all') });
 const amountSchema = z.object({
@@ -60,6 +61,7 @@ export class StockProductsController {
     const items = ids.length ? await this.prisma.inventoryItem.findMany({ where: { wcProductId: { in: ids } } }) : [];
     const counted = new Set((await this.prisma.inventoryMovement.groupBy({ by: ['inventoryItemId'] })).map((m) => m.inventoryItemId));
     const reserved = await reservedByItem(this.prisma as never);
+    const bags = await inBagsByItem(this.prisma);
     const costs = showCost ? await this.currentCosts(items) : new Map<number, Prisma.Decimal>();
 
     const block = (it: Item, label: string) => {
@@ -77,6 +79,9 @@ export class StockProductsController {
         onHand: show(it.onHand),
         reserved: show(res),
         available: show(free),
+        /** Part of on-hand that drivers carry, and what is left in the store. */
+        withDrivers: show(bags.get(it.id) ?? 0),
+        inStore: show(it.onHand - (bags.get(it.id) ?? 0)),
         onHandOz: grams ? (it.onHand / GRAM_SCALE / GRAMS_PER_OZ).toFixed(2) : undefined,
         lowStockThreshold: show(it.lowStockThreshold),
         alert: !isCounted ? 'UNCOUNTED' : free <= 0 ? 'OUT' : free <= it.lowStockThreshold ? 'LOW' : null,

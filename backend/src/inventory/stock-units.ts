@@ -1,6 +1,7 @@
 import { Prisma } from '../generated/prisma/client';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { RELEASED_STATUSES } from '../woocommerce/order-mapper';
+import { syncDriverBagLine } from './driver-stock';
 
 type Tx = Prisma.TransactionClient;
 
@@ -65,7 +66,7 @@ export async function resolveTarget(tx: Tx, wcProductId: number, wcVariationId: 
 }
 
 /** Movements that set or add to what is on the shelf: from the first of these on, sales are deducted. */
-const COUNT_TYPES: ('OPENING_BALANCE' | 'PURCHASE_RECEIPT' | 'ADJUSTMENT' | 'RECONCILIATION')[] = ['OPENING_BALANCE', 'PURCHASE_RECEIPT', 'ADJUSTMENT', 'RECONCILIATION'];
+export const COUNT_TYPES: ('OPENING_BALANCE' | 'PURCHASE_RECEIPT' | 'ADJUSTMENT' | 'RECONCILIATION')[] = ['OPENING_BALANCE', 'PURCHASE_RECEIPT', 'ADJUSTMENT', 'RECONCILIATION'];
 
 /**
  * LEDGER mode stock rule for one order (Business Manager keeps quantities; the website only shows in/out of stock):
@@ -76,7 +77,7 @@ const COUNT_TYPES: ('OPENING_BALANCE' | 'PURCHASE_RECEIPT' | 'ADJUSTMENT' | 'REC
  */
 export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, orderId: number): Promise<void> {
   if ((await ledger.mode(tx)) !== 'LEDGER') return;
-  const o = await tx.orderCache.findUnique({ where: { id: orderId }, include: { items: true, deliveryJob: { select: { status: true, events: { where: { toStatus: 'DELIVERED' }, select: { occurredAt: true }, take: 1 } } } } });
+  const o = await tx.orderCache.findUnique({ where: { id: orderId }, include: { items: true, deliveryJob: { select: { status: true, driverId: true, events: { where: { toStatus: 'DELIVERED' }, select: { occurredAt: true }, take: 1 } } } } });
   if (!o) return;
   const delivered = o.deliveryJob?.status === 'DELIVERED' || o.status === 'completed';
   const deliveredAt = o.deliveryJob?.events[0]?.occurredAt ?? o.dateCompleted ?? new Date();
@@ -95,6 +96,10 @@ export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, ord
     }
     const prefix = `wc_order:${o.wcOrderId}:line:${line.wcLineItemId}`;
     const posted = await ledger.postedForPrefix(tx, `${prefix}:`, target.itemId); // negative = deducted
+    // The delivering driver's bag (if they carry this product) follows the same delivered / not delivered state.
+    if (!released) {
+      await syncDriverBagLine(tx, { ref: `drv:${prefix}`, itemId: target.itemId, driverId: o.deliveryJob?.driverId ?? null, quantity: delivered ? line.quantity * target.factor : 0, deliveredAt, orderLabel: `Order #${o.wcOrderNumber}` });
+    }
     if (released) {
       if (posted < 0) {
         await tx.stockAdjustment.upsert({

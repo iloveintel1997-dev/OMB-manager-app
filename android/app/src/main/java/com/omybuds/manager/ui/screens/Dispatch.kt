@@ -119,6 +119,8 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
     val drivers = rememberLoader(Unit) { api.drivers().items }
     val zones = rememberLoader(Unit) { runCatching { api.zones().items }.getOrDefault(emptyList()) }
     val waiting = rememberLoader(drivers.version) { runCatching { api.deliveries("READY", pageSize = 100).items }.getOrDefault(emptyList()) }
+    val shifts = rememberLoader(drivers.version) { runCatching { api.driverShifts().items }.getOrDefault(emptyList()) }
+    var shiftOf by remember { mutableStateOf<Driver?>(null) }
     var filter by rememberSaveable { mutableStateOf("active") }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Driver?>(null) }
@@ -165,6 +167,8 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
                         onSms = { d.phone?.let { sms(context, it) } },
                         onAssign = { assigningTo = d },
                         onEdit = { editing = d },
+                        shift = (shifts.state as? Load.Ok)?.value?.find { it.driverId == d.id },
+                        onShift = { shiftOf = d },
                         onOpenOrder = onOpenOrder,
                         onSendJob = { j -> if (!openWhatsApp(context, d.whatsapp ?: d.phone, jobBrief(j.orderNumber, j.address, j.zone))) message = t("Add a phone or WhatsApp number for this driver first.") },
                     )
@@ -192,6 +196,7 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
             } catch (e: Exception) { e.userMessage() }
         }
     }
+    shiftOf?.let { d -> DriverShiftDialog(api, d.id, d.name, canManage = canManage, canStock = canManage, onDismiss = { shiftOf = null; shifts.reload() }) }
     editing?.let { d ->
         EditDriverDialog(api, d, zoneList, onDismiss = { editing = null }, onDelete = {
             editing = null
@@ -230,6 +235,7 @@ private fun DriverCard(
     d: Driver, canManage: Boolean, canAssign: Boolean, waitingFor: Int,
     onWhatsApp: () -> Unit, onCall: () -> Unit, onSms: () -> Unit, onAssign: () -> Unit, onEdit: () -> Unit,
     onOpenOrder: (Int) -> Unit, onSendJob: (DriverJob) -> Unit,
+    shift: com.omybuds.manager.data.api.DriverShiftRow? = null, onShift: () -> Unit = {},
 ) {
     val active = d.employmentStatus == "ACTIVE"
     val stateColor = when { !active -> Color.Gray; d.activeDeliveries > 0 -> Color(0xFF2F6FA5); else -> Color(0xFF1E8E4E) }
@@ -267,6 +273,20 @@ private fun DriverCard(
                 Num(d.deliveredLast24h.toString(), t("Last 24 h"))
                 Num(d.delivered.toString(), t("Delivered"))
                 Num(d.failed.toString(), t("Failed"), if (d.failed > 0) OmbError else null)
+            }
+
+            // This shift: orders done and money to settle; opens the shift & bag screen.
+            Surface(onClick = onShift, shape = RoundedCornerShape(12.dp), color = OmbGreen.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tf("This shift: %s orders", shift?.delivered ?: 0), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            tf("Cash %s · EMT %s", Fmt.money(shift?.cash ?: "0"), Fmt.money(shift?.emt ?: "0")) + if ((shift?.bagItems ?: 0) > 0) " · " + tf("%s products in bag", shift!!.bagItems) else "",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(t("Shift & bag"), color = OmbGreen, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             // Zones

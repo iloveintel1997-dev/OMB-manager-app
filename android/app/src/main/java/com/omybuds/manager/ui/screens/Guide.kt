@@ -134,6 +134,7 @@ object Guides {
             listOf(
                 "Drivers: each driver with WhatsApp, Call and SMS buttons, the orders they carry now, their zones and today's numbers. Filter: active, free, busy, all.",
                 "\"Give an order\": pick a waiting order (orders in the driver's zones come first) and optionally send it to them on WhatsApp.",
+                "\"Shift & bag\" on a driver card: orders completed this shift, cash to hand in and EMT. Give stock to the driver (it leaves the store count); their deliveries come out of their bag automatically. \"End shift and settle cash\" records the cash handed in and can take the rest of the bag back.",
                 "Tap the pencil to edit name, phone, WhatsApp, zones, or set a driver inactive. \"Add driver\" needs only a name and zone(s).",
                 "Deliveries: every delivery by status (waiting, assigned, on the way, failed, delivered) with address, zone and driver. \"Give to\" assigns the suggested driver in one tap.",
                 "Zones: the cities on the website's Delivery page, by region, with who delivers there (★ = first choice) and orders waiting. Tap a city to choose its drivers. \"Sync\" re-reads the website. New orders in a city suggest that city's driver automatically.",
@@ -141,6 +142,7 @@ object Guides {
             listOf(
                 "Tài xế: mỗi người có nút WhatsApp, Gọi, SMS, các đơn đang chở, khu vực và số liệu hôm nay. Lọc: đang làm, rảnh, bận, tất cả.",
                 "\"Giao đơn\": chọn một đơn đang chờ (đơn trong khu vực của tài xế hiện trước) và có thể gửi cho họ qua WhatsApp.",
+                "\"Ca & túi hàng\" trên thẻ tài xế: số đơn hoàn tất trong ca, tiền mặt phải nộp và EMT. Giao hàng cho tài xế (số hàng rời kho cửa hàng); đơn họ giao tự trừ vào túi của họ. \"Kết thúc ca và chốt tiền\" ghi số tiền mặt đã nộp và có thể lấy lại phần hàng còn lại.",
                 "Bấm biểu tượng bút để sửa tên, số điện thoại, WhatsApp, khu vực, hoặc cho tài xế nghỉ. \"Thêm tài xế\" chỉ cần tên và khu vực.",
                 "Giao hàng: mọi chuyến giao theo trạng thái (chờ, đã giao việc, đang đi, thất bại, đã giao) kèm địa chỉ, khu vực và tài xế. \"Giao cho\" giao đơn cho tài xế gợi ý chỉ một chạm.",
                 "Khu vực: các thành phố trên trang Delivery của website, theo vùng, kèm tài xế phụ trách (★ = ưu tiên) và đơn đang chờ. Chạm vào thành phố để chọn tài xế. \"Đồng bộ\" đọc lại website. Đơn mới trong thành phố sẽ tự gợi ý tài xế của thành phố đó.",

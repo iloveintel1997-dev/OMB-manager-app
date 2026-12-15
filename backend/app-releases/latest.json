@@ -1,10 +1,10 @@
 {
-  "versionCode": 14,
-  "versionName": "0.3.7",
-  "file": "omybuds-manager-14.apk",
-  "sha256": "129175f777a6ce5c3399bd18e9bbbc2f12af38b7a7c96e1144f95f9c0d76e72a",
-  "size": 5523990,
-  "notes": "Phone orders inside the Orders tab (search, returning customers); Markham, West Gwillimbury, Milton added.",
-  "notesVi": "\u0110\u01a1n \u0111i\u1ec7n tho\u1ea1i n\u1eb1m trong tab \u0110\u01a1n h\u00e0ng (t\u00ecm ki\u1ebfm, nh\u1eadn kh\u00e1ch quen); th\u00eam Markham, West Gwillimbury, Milton.",
-  "publishedAt": "2026-12-15T12:20:35.518497+00:00"
+  "versionCode": 15,
+  "versionName": "0.3.8",
+  "file": "omybuds-manager-15.apk",
+  "sha256": "3a57ffdeffc17a83964dbd52b06771fc9978b075c5b6e1cf0c75cb1033a40231",
+  "size": 5655062,
+  "notes": "Driver bags (stock per driver, deducted on delivery); end-of-shift report with cash and EMT.",
+  "notesVi": "T\u00fai h\u00e0ng ri\u00eang cho t\u1eebng t\u00e0i x\u1ebf, t\u1ef1 tr\u1eeb khi giao; b\u00e1o c\u00e1o cu\u1ed1i ca (s\u1ed1 \u0111\u01a1n, ti\u1ec1n m\u1eb7t, EMT) v\u00e0 ch\u1ed1t ca.",
+  "publishedAt": "2026-12-15T16:46:30.099641+00:00"
 }

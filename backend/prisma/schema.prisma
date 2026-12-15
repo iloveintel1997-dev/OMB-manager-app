@@ -1148,9 +1148,13 @@ model ManualSale {
   voidedBy       Int?             @map("voided_by")
   voidedAt       DateTime?        @map("voided_at")
   voidReason     String?          @map("void_reason") @db.VarChar(255)
+  /// Driver who takes it to the customer (stock comes out of their bag) and how the customer pays: CASH, EMT, OTHER.
+  driverId       Int?             @map("driver_id")
+  paymentMethod  String?          @map("payment_method") @db.VarChar(20)
   lines          ManualSaleLine[]
 
   @@index([createdAt])
+  @@index([driverId, createdAt])
   @@map("manual_sales")
 }
 
@@ -1172,4 +1176,51 @@ model ManualSaleLine {
 
   @@index([saleId])
   @@map("manual_sale_lines")
+}
+
+enum DriverStockType {
+  LOAD
+  RETURN
+  SALE
+  SALE_REVERSAL
+  COUNT_FIX
+}
+
+/// Stock a driver carries ("bag"). Part of the shop's total stock (InventoryItem.onHand): loading or returning
+/// moves stock between the store and a driver without changing the total. Sales deduct from both.
+model DriverStockMovement {
+  id              Int             @id @default(autoincrement())
+  driverId        Int             @map("driver_id")
+  inventoryItemId Int             @map("inventory_item_id")
+  type            DriverStockType
+  quantityDelta   Int             @map("quantity_delta")
+  reference       String          @unique @db.VarChar(160)
+  actorUserId     Int?            @map("actor_user_id")
+  note            String?         @db.VarChar(255)
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@index([driverId, inventoryItemId])
+  @@index([driverId, createdAt])
+  @@map("driver_stock_movements")
+}
+
+/// A closed driver shift: what the driver delivered and the money to hand in, frozen when the owner closes it.
+model DriverShift {
+  id             Int      @id @default(autoincrement())
+  driverId       Int      @map("driver_id")
+  startedAt      DateTime @map("started_at")
+  closedAt       DateTime @map("closed_at")
+  closedBy       Int      @map("closed_by")
+  deliveredCount Int      @map("delivered_count")
+  failedCount    Int      @map("failed_count")
+  cashExpected   Decimal  @map("cash_expected") @db.Decimal(12, 2)
+  emtExpected    Decimal  @map("emt_expected") @db.Decimal(12, 2)
+  otherExpected  Decimal  @map("other_expected") @db.Decimal(12, 2)
+  cashReceived   Decimal? @map("cash_received") @db.Decimal(12, 2)
+  stockReturned  Boolean  @default(false) @map("stock_returned")
+  note           String?  @db.VarChar(255)
+  summary        Json?
+
+  @@index([driverId, closedAt])
+  @@map("driver_shifts")
 }

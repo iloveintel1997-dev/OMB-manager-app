@@ -123,6 +123,7 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val canEdit = me.can(Perm.INVENTORY_APPROVE)
+    val driverNames = rememberLoader("ms-names") { runCatching { api.drivers().items.associate { it.id to it.name } }.getOrDefault(emptyMap()) }
 
     Box(Modifier.fillMaxSize()) {
         LoadView(loader) { data ->
@@ -162,7 +163,7 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
                 }
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
                 if (data.items.isEmpty()) item { EmptyBox(if (submitted.isNotBlank()) t("No match") else t("No message orders yet")) }
-                items(data.items, key = { it.id }) { s -> ManualSaleCard(s, canEdit) { voiding = s } }
+                items(data.items, key = { it.id }) { s -> ManualSaleCard(s, canEdit, (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.get(s.driverId)) { voiding = s } }
                 item { Spacer(Modifier.height(88.dp)) }
             }
         }
@@ -219,7 +220,7 @@ private fun SummaryFigure(label: String, value: String) {
 }
 
 @Composable
-private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, onVoid: () -> Unit) {
+private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, onVoid: () -> Unit) {
     val voided = s.status == "VOIDED"
     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column(Modifier.padding(14.dp)) {
@@ -236,6 +237,8 @@ private fun ManualSaleCard(s: ManualSale, canEdit: Boolean, onVoid: () -> Unit) 
             val who = listOfNotNull(s.customerName, s.customerPhone).joinToString(" · ")
             Text(Fmt.dateTime(s.createdAt) + if (who.isNotBlank()) " · $who" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             s.address?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val extra = listOfNotNull(s.paymentMethod?.let { payLabel(it) }, driverName?.let { tf("Driver: %s", it) }).joinToString(" · ")
+            if (extra.isNotBlank()) Text(extra, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             if (s.customerBlocked) StatusChip("cancelled", t("Blocked customer"))
             s.customerPhone?.takeIf { it.any(Char::isDigit) }?.let { phone ->
                 val ctx = LocalContext.current
@@ -283,6 +286,9 @@ private fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manua
     val sum = lines.fold(BigDecimal.ZERO) { a, l -> a + l.lineTotal }
     val totalOk = totalText.isBlank() || totalText.toBigDecimalOrNull() != null
     var lookup by remember { mutableStateOf<ManualCustomerLookup?>(null) }
+    var driverId by remember { mutableStateOf<Int?>(null) }
+    var pay by remember { mutableStateOf("CASH") }
+    val drivers = rememberLoader("ms-drivers") { runCatching { api.drivers().items.filter { it.employmentStatus == "ACTIVE" } }.getOrDefault(emptyList()) }
     // Look the number up once it is complete (10+ digits), after a short pause in typing.
     LaunchedEffect(phone) {
         lookup = null
@@ -359,6 +365,19 @@ private fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manua
                         isError = !totalOk, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
+                    Text(t("Customer pays by"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("CASH" to "Cash", "EMT" to "EMT", "OTHER" to "Other").forEach { (v, l) -> FilterChip(selected = pay == v, onClick = { pay = v }, label = { Text(t(l)) }) }
+                    }
+                    val driverList = (drivers.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
+                    if (driverList.isNotEmpty()) {
+                        Text(t("Driver (optional)"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = driverId == null, onClick = { driverId = null }, label = { Text(t("No driver")) })
+                            driverList.forEach { d -> FilterChip(selected = driverId == d.id, onClick = { driverId = d.id }, label = { Text(d.name) }) }
+                        }
+                        if (driverId != null) Text(t("Counts in the driver's shift. Products they carry come out of their bag."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     OutlinedTextField(note, { note = it }, label = { Text(t("Note (optional)")) }, modifier = Modifier.fillMaxWidth())
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Spacer(Modifier.height(8.dp))
@@ -379,6 +398,8 @@ private fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manua
                                         note = note.trim().ifBlank { null },
                                         lines = lines.map { ManualSaleLineRequest(it.product.wcProductId, it.variation?.wcVariationId ?: 0, it.quantity, it.grams, it.lineTotal.plain()) },
                                         total = totalText.trim().ifBlank { null }?.toBigDecimalOrNull()?.plain(),
+                                        driverId = driverId,
+                                        paymentMethod = pay,
                                     ),
                                 )
                                 onSaved(saved)

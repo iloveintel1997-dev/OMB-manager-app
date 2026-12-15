@@ -63,7 +63,7 @@ fun driverNextSteps(status: String): List<String> = when (status) {
 }
 
 @Composable
-fun DriverHome(repo: DeliveryRepository, onOpen: (Int) -> Unit) {
+fun DriverHome(repo: DeliveryRepository, api: com.omybuds.manager.data.api.OmbApi? = null, onOpen: (Int) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val scope = if (tab == 0) "active" else "history"
     val items by repo.observe(scope).collectAsState(initial = emptyList())
@@ -79,6 +79,7 @@ fun DriverHome(repo: DeliveryRepository, onOpen: (Int) -> Unit) {
             Tab(tab == 0, { tab = 0 }, text = { Text(t("Active")) })
             Tab(tab == 1, { tab = 1 }, text = { Text(t("History")) })
         }
+        api?.let { MyShiftCard(it) }
         if (pending.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(12.dp), colors = CardDefaults.cardColors(containerColor = OmbWarn.copy(alpha = 0.15f))) {
             Text(tf("%s update(s) waiting for connection. They will be sent automatically.", pending.size), Modifier.padding(12.dp))
         }

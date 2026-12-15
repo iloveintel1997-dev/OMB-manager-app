@@ -35,6 +35,9 @@ const createSchema = z.object({
   lines: z.array(lineSchema).min(1).max(50),
   /** Final amount the customer pays; defaults to the sum of the lines. */
   total: money.optional(),
+  /** Driver who delivers it: the goods come out of their bag when they carry the product. */
+  driverId: z.number().int().positive().optional(),
+  paymentMethod: z.enum(['CASH', 'EMT', 'OTHER']).optional(),
 });
 const listSchema = z.object({
   days: z.coerce.number().int().min(1).max(366).default(30),
@@ -173,6 +176,7 @@ export class ManualSalesController {
       const created = await tx.manualSale.create({
         data: {
           idempotencyKey: idem,
+          driverId: b.driverId ?? null, paymentMethod: b.paymentMethod ?? null,
           channel: b.channel, customerName: b.customerName, customerPhone: b.customerPhone, address: b.address, note: b.note,
           total: b.total ? dec(b.total) : linesTotal,
           costTotal: costKnown ? prepared.reduce((a, l) => a.add(l.grams ? l.unitCost! : l.unitCost!.mul(l.quantity)), dec(0)).toDecimalPlaces(2) : null,
@@ -197,6 +201,15 @@ export class ManualSalesController {
           actorUserId: u.id,
           note: `Message order M${created.id}${b.customerName ? ` (${b.customerName})` : ''}`,
         });
+      }
+      if (b.driverId) {
+        for (const [i, line] of created.lines.entries()) {
+          const itemId = (await tx.inventoryItem.findUnique({ where: { wcProductId_wcVariationId: prepared[i].target }, select: { id: true } }))?.id;
+          if (!itemId) continue;
+          const carries = await tx.driverStockMovement.findFirst({ where: { driverId: b.driverId, inventoryItemId: itemId, type: 'LOAD' }, select: { id: true } });
+          if (!carries) continue;
+          await tx.driverStockMovement.create({ data: { driverId: b.driverId, inventoryItemId: itemId, type: 'SALE', quantityDelta: line.stockDelta, reference: `drv:manual:${created.id}:line:${line.id}`, actorUserId: u.id, note: `Phone order M${created.id}` } });
+        }
       }
       await this.audit.record({ actorUserId: u.id, action: 'manual_sale.create', entityType: 'manual_sale', entityId: created.id, after: { ...b, total: created.total.toString() } }, tx);
       return created;
@@ -227,6 +240,10 @@ export class ManualSalesController {
           note: `Message order M${s.id} voided: ${b.reason}`,
         });
       }
+      const bagSales = await tx.driverStockMovement.findMany({ where: { type: 'SALE', reference: { in: s.lines.map((l) => `drv:manual:${s.id}:line:${l.id}`) } } });
+      for (const m of bagSales) {
+        await tx.driverStockMovement.createMany({ data: [{ driverId: m.driverId, inventoryItemId: m.inventoryItemId, type: 'SALE_REVERSAL', quantityDelta: -m.quantityDelta, reference: `${m.reference}:void`, actorUserId: u.id, note: `Phone order M${s.id} cancelled` }], skipDuplicates: true });
+      }
       const updated = await tx.manualSale.update({ where: { id }, data: { status: 'VOIDED', voidedAt: new Date(), voidedBy: u.id, voidReason: b.reason }, include: { lines: { orderBy: { id: 'asc' } } } });
       await this.audit.record({ actorUserId: u.id, action: 'manual_sale.void', entityType: 'manual_sale', entityId: id, after: b }, tx);
       return updated;
@@ -247,6 +264,8 @@ export class ManualSalesController {
       note: s.note,
       createdAt: s.createdAt.toISOString(),
       voidReason: s.voidReason,
+      driverId: s.driverId,
+      paymentMethod: s.paymentMethod,
       total: s.total.toFixed(2),
       cost: showMoney ? s.costTotal?.toFixed(2) ?? null : null,
       profit: showMoney && s.costTotal != null ? s.total.sub(s.costTotal).toFixed(2) : null,

@@ -389,6 +389,8 @@ data class StockBlock(
     val costPerUnit: String? = null,
     val costPerOz: String? = null,
     val stockValue: String? = null,
+    val withDrivers: String = "0",
+    val inStore: String? = null,
 )
 @Serializable data class StockVariation(val wcVariationId: Int, val itemId: Int? = null, val option: String, val price: String? = null, val grams: Double? = null, val websiteStatus: String? = null, val piecesLeft: Int? = null)
 @Serializable data class StockAmountRequest(val amount: Double, val unit: String, val costPerUnit: String? = null, val note: String? = null)
@@ -406,6 +408,8 @@ data class StockBlock(
     val note: String? = null,
     val lines: List<ManualSaleLineRequest>,
     val total: String? = null,
+    val driverId: Int? = null,
+    val paymentMethod: String? = null,
 )
 @Serializable data class ManualSaleLine(val name: String, val quantity: Int = 1, val grams: String? = null, val lineTotal: String, val stockUsed: String = "")
 @Serializable data class ManualSale(
@@ -424,6 +428,8 @@ data class StockBlock(
     val profit: String? = null,
     val lines: List<ManualSaleLine> = emptyList(),
     val customerBlocked: Boolean = false,
+    val driverId: Int? = null,
+    val paymentMethod: String? = null,
 )
 @Serializable data class ManualSaleSummary(val count: Int = 0, val today: Int = 0, val total: String? = null, val profit: String? = null)
 @Serializable data class ManualSaleList(val summary: ManualSaleSummary = ManualSaleSummary(), val items: List<ManualSale> = emptyList())
@@ -500,3 +506,56 @@ data class StockBlock(
     val blocked: ManualLookupBlock? = null,
     val lastOrder: ManualLookupOrder? = null,
 )
+
+// Driver bags (stock each driver carries) and shifts (orders done, cash and e-Transfer to settle).
+@Serializable data class ShiftOrder(val kind: String, val id: Int, val number: String, val customer: String? = null, val total: String, val pay: String, val payLabel: String? = null, val at: String, val outcome: String)
+@Serializable data class ShiftTotals(
+    val from: String,
+    val to: String,
+    val delivered: Int = 0,
+    val websiteDelivered: Int = 0,
+    val phoneDelivered: Int = 0,
+    val failed: Int = 0,
+    val cash: String = "0.00",
+    val emt: String = "0.00",
+    val other: String = "0.00",
+    val total: String = "0.00",
+    val orders: List<ShiftOrder> = emptyList(),
+)
+@Serializable data class DriverShiftRow(
+    val driverId: Int,
+    val name: String,
+    val employmentStatus: String = "ACTIVE",
+    val from: String,
+    val delivered: Int = 0,
+    val failed: Int = 0,
+    val cash: String = "0.00",
+    val emt: String = "0.00",
+    val other: String = "0.00",
+    val bagItems: Int = 0,
+)
+@Serializable data class DriverShiftRows(val items: List<DriverShiftRow> = emptyList())
+@Serializable data class BagItem(val itemId: Int, val name: String, val unit: String, val onHand: String, val forOrders: String = "0", val free: String = "0", val short: Boolean = false)
+@Serializable data class DriverBag(val items: List<BagItem> = emptyList())
+@Serializable data class ClosedShift(
+    val id: Int,
+    val startedAt: String,
+    val closedAt: String,
+    val delivered: Int = 0,
+    val failed: Int = 0,
+    val cash: String = "0.00",
+    val emt: String = "0.00",
+    val other: String = "0.00",
+    val cashReceived: String? = null,
+    val cashDifference: String? = null,
+    val stockReturned: Boolean = false,
+    val note: String? = null,
+)
+@Serializable data class ShiftDriver(val id: Int, val name: String)
+@Serializable data class DriverShiftDetail(val driver: ShiftDriver, val current: ShiftTotals, val bag: DriverBag = DriverBag(), val history: List<ClosedShift> = emptyList())
+@Serializable data class MyShift(val current: ShiftTotals, val bag: DriverBag = DriverBag())
+@Serializable data class BagLine(val itemId: Int, val amount: Double, val unit: String)
+@Serializable data class BagLoadRequest(val lines: List<BagLine>, val note: String? = null)
+@Serializable data class BagReturnRequest(val lines: List<BagLine> = emptyList(), val all: Boolean = false, val note: String? = null)
+@Serializable data class BagCountRequest(val itemId: Int, val amount: Double, val unit: String, val note: String? = null)
+@Serializable data class CloseShiftRequest(val cashReceived: String? = null, val note: String? = null, val returnStock: Boolean = false)

@@ -15,6 +15,7 @@ import { freezeSnapshotFromCache, deliverySettlement } from '../financials/deliv
 import { refreshSuggestion } from './zones';
 import { cityZone } from './website-cities';
 import { ZonesController } from './zones.controller';
+import { DriverOpsController } from './driver-ops.controller';
 import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { syncOrderStock } from '../inventory/stock-units';
 
@@ -543,6 +544,6 @@ export class DeliveriesController {
   }
 }
 
-@Module({ imports: [SynchronizationModule], providers: [DeliveriesService], controllers: [DeliveriesController, ZonesController], exports: [DeliveriesService] })
+@Module({ imports: [SynchronizationModule], providers: [DeliveriesService], controllers: [DeliveriesController, ZonesController, DriverOpsController], exports: [DeliveriesService] })
 export class DeliveriesModule {}
 

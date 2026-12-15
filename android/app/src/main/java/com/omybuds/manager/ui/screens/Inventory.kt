@@ -294,6 +294,7 @@ private fun StockBlockView(p: StockProduct, b: StockBlock, canEdit: Boolean, onA
                 b.alert?.let { AlertBadge(it) }
             }
             Text(tf("Available · on hand %s, reserved for open orders %s", "${b.onHand} $unitLabel", "${b.reserved} $unitLabel"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if ((b.withDrivers.toDoubleOrNull() ?: 0.0) != 0.0) Text(tf("In store %s · with drivers %s", "${b.inStore ?: b.onHand} $unitLabel", "${b.withDrivers} $unitLabel"), style = MaterialTheme.typography.bodySmall, color = Color(0xFF2F6FA5), fontWeight = FontWeight.SemiBold)
             val level = b.lowStockThreshold.toBigDecimalOrNull()?.toFloat() ?: 0f
             val avail = b.available.toBigDecimalOrNull()?.toFloat() ?: 0f
             if (level > 0f) {
