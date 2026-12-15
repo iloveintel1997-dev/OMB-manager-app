@@ -1,4 +1,15 @@
 import 'reflect-metadata';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Hostinger writes the panel's environment variables to backend/.env at build time.
+// Load it if present; variables already set in the process environment win.
+for (const file of [join(__dirname, '..', '.env'), join(process.cwd(), '.env')]) {
+  if (existsSync(file)) {
+    process.loadEnvFile(file);
+    break;
+  }
+}
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
@@ -25,7 +36,9 @@ async function bootstrap() {
   await app.listen(e.PORT);
 }
 
-if (require.main === module) {
+// Hostinger starts the entry file through its own loader, so a `require.main === module`
+// guard never fires there. Start unconditionally, except inside Jest.
+if (!process.env.JEST_WORKER_ID) {
   bootstrap().catch((err) => {
     // eslint-disable-next-line no-console
     console.error(err);
