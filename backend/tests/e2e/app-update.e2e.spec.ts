@@ -22,7 +22,7 @@ describe('Android in-app update (e2e)', () => {
     writeFileSync(join(dir, 'omb-5.apk'), apk);
     const sha256 = createHash('sha256').update(apk).digest('hex');
     writeFileSync(join(dir, 'latest.json'), JSON.stringify({ versionCode: 5, versionName: '0.5.0', file: 'omb-5.apk', sha256, size: apk.length, notes: 'Zones in driver form' }));
-    await h.http().get('/app/latest').expect(401);
+    await h.http().get('/app/latest').expect(200); // version info is public
     await h.http().get('/app/download').expect(401);
     const l = (await h.http().get('/app/latest').set(auth(h.tokens.driver)).expect(200)).body;
     expect(l).toMatchObject({ available: true, versionCode: 5, versionName: '0.5.0', sha256, downloadPath: 'app/download' });

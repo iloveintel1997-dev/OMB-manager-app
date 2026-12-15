@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import { Public } from '../common/auth-context';
 
 /**
  * In-app updates for the Android app. The signed release APK and a small manifest live in
@@ -36,7 +37,8 @@ function readManifest(): AppReleaseManifest | null {
 
 @Controller('app')
 export class AppUpdateController {
-  /** Latest Android release: the app compares versionCode with its own. */
+  /** Latest Android release: the app compares versionCode with its own. Version info only, so public. */
+  @Public()
   @Get('latest')
   latest() {
     const m = readManifest();
