@@ -16,6 +16,9 @@ export function mariadbConfigFromUrl(url: string, connectionLimit: number) {
     // Keep idle connections low on shared hosting.
     idleTimeout: 60,
     timezone: 'Z',
+    // Match the tables (utf8mb4_unicode_ci) so text comparisons never mix collations.
+    charset: 'utf8mb4',
+    collation: 'UTF8MB4_UNICODE_CI',
   };
 }
 

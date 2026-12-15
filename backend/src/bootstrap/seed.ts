@@ -78,7 +78,10 @@ export async function resetPasswordFromEnv(prisma: PrismaClient) {
   const fingerprint = createHash('sha256').update(`${email}\n${password}`).digest('hex');
   const key = 'auth.passwordReset.lastApplied';
   const last = await prisma.systemSetting.findUnique({ where: { key } });
-  if ((last?.value as { fingerprint?: string } | null)?.fingerprint === fingerprint) return; // already applied
+  if ((last?.value as { fingerprint?: string } | null)?.fingerprint === fingerprint) {
+    console.log('Password reset was already applied earlier: remove the ADMIN_RESET_* variables');
+    return;
+  }
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user) {
     console.error('Password reset skipped: no account with ADMIN_RESET_EMAIL');
