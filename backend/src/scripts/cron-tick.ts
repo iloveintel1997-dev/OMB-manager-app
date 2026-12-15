@@ -1,10 +1,9 @@
-#!/usr/bin/env node
 /**
  * Hostinger "Node.js" cron entry. hPanel runs it as
- *   node --env-file=<app .env> <app dir>/scripts/cron-tick.cjs [tick|daily]
+ *   node --env-file=<app .env> <app dir>/scripts/cron-tick.js [tick|daily]
+ * (<app dir> is the deployed output folder, i.e. dist/, so this file is compiled with the app).
  * so CRON_SECRET comes from the app's environment and never appears in the cron command.
  */
-'use strict';
 const kind = process.argv[2] === 'daily' ? 'daily' : 'tick';
 const secret = process.env.CRON_SECRET;
 const base = (process.env.PUBLIC_API_URL || 'https://api.omybuds.com').replace(/\/+$/, '');

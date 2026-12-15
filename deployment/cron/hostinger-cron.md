@@ -1,8 +1,8 @@
 # Hostinger cron jobs (hPanel › api.omybuds.com › Advanced › Cron Jobs › Custom)
 
 Times are UTC. Each command is < 255 characters and contains no `%`.
-Preferred: choose **Node.js** in Create a New Cron Job and enter `scripts/cron-tick.cjs` (every minute) and
-`scripts/cron-tick.cjs daily` (daily). hPanel runs it with `--env-file` pointing at the app's environment, so
+Preferred: choose **Node.js** in Create a New Cron Job and enter `scripts/cron-tick.js` (every minute) and
+`scripts/cron-tick.js daily` (daily). hPanel runs it with `--env-file` pointing at the app's environment, so
 CRON_SECRET is read from there and never appears in the cron command or in screenshots.
 
 Fallback (Custom): replace SECRET with the CRON_SECRET value.
