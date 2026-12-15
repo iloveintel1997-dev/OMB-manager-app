@@ -7,7 +7,7 @@
     "node": ">=24.9 <25"
   },
   "scripts": {
-    "build": "prisma generate && prisma migrate deploy && tsc -p tsconfig.build.json",
+    "build": "node scripts/check-db-url.cjs && prisma generate && prisma migrate deploy && tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "start:dev": "tsx watch src/main.ts",
     "prisma:generate": "prisma generate",
