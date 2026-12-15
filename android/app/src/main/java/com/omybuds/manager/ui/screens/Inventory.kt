@@ -67,7 +67,7 @@ fun InventoryScreen(api: OmbApi, me: Me) {
         OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Search product") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submitted = query }), modifier = Modifier.fillMaxWidth())
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("all" to "All", "low" to "Low", "out" to "Out").forEach { (v, l) -> FilterChip(selected = filter == v, onClick = { filter = v }, label = { Text(l) }) }
+            listOf("all" to "All", "uncounted" to "Not counted", "low" to "Low", "out" to "Out").forEach { (v, l) -> FilterChip(selected = filter == v, onClick = { filter = v }, label = { Text(l) }) }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         LoadView(loader) { page ->
@@ -79,9 +79,9 @@ fun InventoryScreen(api: OmbApi, me: Me) {
                                 Text(i.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                 i.alert?.let { StatusChip(it) }
                             }
-                            Text("On hand: ${i.onHand} · alert at ≤ ${i.lowStockThreshold} · website: ${i.wooStockStatus ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                            Text((if (i.counted) "On hand: ${i.onHand}" else "Not counted yet: tap to enter the opening count") + " · alert at ≤ ${i.lowStockThreshold} · website: ${i.wooStockStatus ?: "—"}", style = MaterialTheme.typography.bodySmall)
                             Text("Price ${Fmt.money(i.retailPrice)}" + (i.unitCost?.let { " · cost ${Fmt.money(it)}" } ?: ""), style = MaterialTheme.typography.bodySmall)
-                            if (i.onHand <= 0 && i.wooStockStatus == "instock") Text("Website still shows in stock. Mark it out of stock on the website.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            if (i.counted && i.onHand <= 0 && i.wooStockStatus == "instock") Text("Website still shows in stock. Mark it out of stock on the website.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

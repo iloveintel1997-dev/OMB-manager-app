@@ -188,6 +188,8 @@ data class InventoryItem(
     val imageUrl: String? = null,
     val alert: String? = null,
     val unitCost: String? = null,
+    /** False until the item has any ledger movement (opening count); its 0 then means "unknown". */
+    val counted: Boolean = true,
 )
 
 @Serializable

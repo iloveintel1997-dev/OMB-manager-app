@@ -124,8 +124,8 @@ export class ReportService {
       this.prisma.orderCache.groupBy({ by: ['status'], where: { dateCreated: { gte: from, lt: to } }, _count: { _all: true }, _sum: { total: true } }),
       this.prisma.deliveryJob.count({ where: { status: { in: ['PICKED_UP', 'OUT_FOR_DELIVERY'] } } }),
       this.prisma.driverDeliveryHistory.groupBy({ by: ['driverId', 'outcome'], where: { completedAt: { gte: from, lt: to } }, _count: { _all: true }, _avg: { durationMin: true } }),
-      this.prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM inventory_items WHERE is_tracked = 1 AND on_hand > 0 AND on_hand <= low_stock_threshold`,
-      this.prisma.inventoryItem.count({ where: { isTracked: true, onHand: { lte: 0 } } }),
+      this.prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM inventory_items i WHERE i.is_tracked = 1 AND i.on_hand > 0 AND i.on_hand <= i.low_stock_threshold AND EXISTS (SELECT 1 FROM inventory_movements m WHERE m.inventory_item_id = i.id)`,
+      this.prisma.inventoryItem.count({ where: { isTracked: true, onHand: { lte: 0 }, movements: { some: {} } } }),
     ]);
     const drivers = await this.prisma.driver.findMany({ where: { id: { in: [...new Set(deliveredByDriver.map((d) => d.driverId))] } }, select: { id: true, name: true } });
     const count = (s: string[]) => byStatus.filter((b) => s.includes(b.status)).reduce((a, b) => a + b._count._all, 0);

@@ -13,7 +13,7 @@ import { SyncQueueService } from '../synchronization/sync-queue.service';
 import { WooClient } from '../woocommerce/woo-client';
 import { costTimesQty, fromCents } from '../common/money';
 
-const listSchema = paginationSchema.extend({ q: z.string().max(100).optional(), filter: z.enum(['low', 'out', 'all']).default('all') });
+const listSchema = paginationSchema.extend({ q: z.string().max(100).optional(), filter: z.enum(['low', 'out', 'all', 'uncounted']).default('all') });
 const adjustSchema = z.object({
   wcProductId: z.number().int().positive(),
   wcVariationId: z.number().int().min(0).default(0),
@@ -49,7 +49,15 @@ export class InventoryController {
   @RequirePermissions(P.INVENTORY_READ)
   async items(@CurrentUser() u: AuthUser, @Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {
     const items = await this.prisma.inventoryItem.findMany({ where: q.q ? { label: { contains: q.q } } : {}, orderBy: { label: 'asc' } });
-    const filtered = items.filter((i) => (q.filter === 'low' ? i.onHand > 0 && i.onHand <= i.lowStockThreshold : q.filter === 'out' ? i.onHand <= 0 : true));
+    // An item with no ledger movement yet has never been counted: its 0 is "unknown", not "out".
+    const countedIds = new Set((await this.prisma.inventoryMovement.groupBy({ by: ['inventoryItemId'] })).map((m) => m.inventoryItemId));
+    const filtered = items.filter((i) => {
+      const counted = countedIds.has(i.id);
+      if (q.filter === 'uncounted') return !counted;
+      if (q.filter === 'low') return counted && i.onHand > 0 && i.onHand <= i.lowStockThreshold;
+      if (q.filter === 'out') return counted && i.onHand <= 0;
+      return true;
+    });
     const page = filtered.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
     const variationIds = page.map((i) => i.wcVariationId).filter(Boolean);
     const productIds = page.map((i) => i.wcProductId);
@@ -74,7 +82,8 @@ export class InventoryController {
           wooManageStock: v?.manageStock ?? p?.manageStock ?? null,
           wooStockQuantity: v?.stockQuantity ?? p?.stockQuantity ?? null,
           imageUrl: p?.imageUrl ?? null,
-          alert: i.onHand <= 0 ? 'OUT' : i.onHand <= i.lowStockThreshold ? 'LOW' : null,
+          counted: countedIds.has(i.id),
+          alert: !countedIds.has(i.id) ? 'UNCOUNTED' : i.onHand <= 0 ? 'OUT' : i.onHand <= i.lowStockThreshold ? 'LOW' : null,
           unitCost: showCost ? (cost ?? null) : undefined,
           inventoryValue: showCost && cost && i.onHand > 0 ? fromCents(costTimesQty(cost, i.onHand)) : undefined,
         };
