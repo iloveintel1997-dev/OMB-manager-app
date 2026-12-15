@@ -12,6 +12,14 @@ export class WooApiError extends Error {
   }
 }
 
+export interface WooWebhook {
+  id: number;
+  name: string;
+  status: string;
+  topic: string;
+  delivery_url: string;
+}
+
 export interface WooClientConfig {
   baseUrl: string;
   consumerKey: string;
@@ -93,9 +101,25 @@ export class WooClient {
     return { manage_stock: r.manage_stock === true, stock_quantity: r.stock_quantity, stock_status: r.stock_status };
   }
 
-  private async request(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<unknown> {
+  async listWebhooks(): Promise<WooWebhook[]> {
+    const out: WooWebhook[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const rows = (await this.request('GET', `webhooks?per_page=100&page=${page}`)) as WooWebhook[];
+      out.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return out;
+  }
+
+  /** Allowed only when WOO_MANAGE_WEBHOOKS=true (independent of WOO_WRITE_ENABLED). */
+  async createWebhook(input: { name: string; topic: string; delivery_url: string; secret: string }): Promise<WooWebhook> {
+    return (await this.request('POST', 'webhooks', { ...input, status: 'active', api_version: 'wp_api_v3' }, { webhookWrite: true })) as WooWebhook;
+  }
+
+  private async request(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, opts: { webhookWrite?: boolean } = {}): Promise<unknown> {
     if (!this.cfg) throw new ServiceUnavailableException('WooCommerce integration is not configured');
-    if (method !== 'GET' && !this.cfg.writeEnabled) throw new WooApiError('WooCommerce writes are disabled (WOO_WRITE_ENABLED=false)', 0, false);
+    const webhookWriteAllowed = opts.webhookWrite === true && env().WOO_MANAGE_WEBHOOKS;
+    if (method !== 'GET' && !this.cfg.writeEnabled && !webhookWriteAllowed) throw new WooApiError('WooCommerce writes are disabled (WOO_WRITE_ENABLED=false)', 0, false);
     const auth = Buffer.from(`${this.cfg.consumerKey}:${this.cfg.consumerSecret}`).toString('base64');
     let res: Response;
     try {

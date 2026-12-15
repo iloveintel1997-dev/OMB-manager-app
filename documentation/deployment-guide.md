@@ -34,7 +34,9 @@ Status: **not deployed yet**. Steps marked 🔒 need Paul's explicit approval (p
 1. WP Admin › Users: create user `omb-integration` (role Shop Manager), strong password, no public posts.
 2. WooCommerce › Settings › Advanced › REST API › Add key: user `omb-integration`, **Read** first
    (switch to Read/Write only when write-back is approved). Put key/secret into hPanel env vars.
-3. WooCommerce › Settings › Advanced › Webhooks › Add (one per topic):
+3. Webhooks: either set `WOO_MANAGE_WEBHOOKS=true` (key must be Read/Write) and the next cron tick creates them,
+   with `WOO_WEBHOOK_SECRET`, and shows the result under Website sync status; or add them by hand in
+   WooCommerce › Settings › Advanced › Webhooks › Add (one per topic):
    `order.created`, `order.updated`, `order.deleted`, `product.created`, `product.updated`, `customer.updated`
    – Delivery URL `https://api.omybuds.com/webhooks/woocommerce`, Secret = `WOO_WEBHOOK_SECRET`, API version WP REST API v3.
 4. Test first on the staging copy `honeydew-cat-294484.hostingersite.com` (point a second backend env or temporarily

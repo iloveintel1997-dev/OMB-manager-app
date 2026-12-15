@@ -27,6 +27,8 @@ export interface TickSummary {
   durationMs: number;
 }
 
+export const WEBHOOK_TOPICS = ['order.created', 'order.updated', 'order.deleted', 'product.created', 'product.updated', 'customer.updated'] as const;
+
 /**
  * Durable MySQL-backed queue. No permanent worker: the Hostinger cron calls /internal/cron/tick
  * every minute and this service drains a bounded batch within a time budget, then returns.
@@ -68,9 +70,10 @@ export class SyncQueueService {
       }
     }
     const reconcile = Date.now() < deadline ? await this.scheduleReconciliation(now) : null;
+    const webhookSetup = Date.now() < deadline ? await this.ensureWebhooks(now) : null;
 
     await this.prisma.synchronizationLog.create({
-      data: { runId, kind: 'CRON_TICK', startedAt: new Date(started), finishedAt: new Date(), processed: webhooks.processed + jobs.processed, succeeded: webhooks.processed + jobs.processed, failed: webhooks.failed + jobs.failed, summary: { webhooks, jobs, reconcile } },
+      data: { runId, kind: 'CRON_TICK', startedAt: new Date(started), finishedAt: new Date(), processed: webhooks.processed + jobs.processed, succeeded: webhooks.processed + jobs.processed, failed: webhooks.failed + jobs.failed, summary: { webhooks, jobs, reconcile, webhookSetup } },
     });
     return { runId, webhooks, jobs, reconcile, durationMs: Date.now() - started };
   }
@@ -252,6 +255,37 @@ export class SyncQueueService {
   }
 
   /** Every 10 minutes enqueue an incremental order reconcile; products every 6 hours. */
+  /**
+   * Makes sure one active WooCommerce webhook per topic points at this API. Runs at most once an
+   * hour, only with WOO_MANAGE_WEBHOOKS=true. Never edits or deletes webhooks it did not create.
+   */
+  async ensureWebhooks(now = new Date(), force = false): Promise<string | null> {
+    const e = env();
+    if (!this.woo.configured || !e.WOO_MANAGE_WEBHOOKS || !e.WOO_WEBHOOK_SECRET) return null;
+    const key = 'woo.webhooks.lastCheck';
+    const last = await this.prisma.systemSetting.findUnique({ where: { key } });
+    const lastAt = (last?.value as { at?: string } | null)?.at;
+    if (!force && lastAt && now.getTime() - new Date(lastAt).getTime() < 3_600_000) return null;
+    const deliveryUrl = `${e.PUBLIC_API_URL.replace(/\/+$/, '')}/webhooks/woocommerce`;
+    let result: string;
+    try {
+      const existing = await this.woo.listWebhooks();
+      const have = new Set(existing.filter((w) => w.delivery_url === deliveryUrl && w.status === 'active').map((w) => w.topic));
+      const created: string[] = [];
+      for (const topic of WEBHOOK_TOPICS) {
+        if (have.has(topic)) continue;
+        await this.woo.createWebhook({ name: `Omybuds Manager ${topic}`, topic, delivery_url: deliveryUrl, secret: e.WOO_WEBHOOK_SECRET });
+        created.push(topic);
+      }
+      result = created.length ? `created ${created.join(', ')}` : 'all present';
+    } catch (err) {
+      result = `failed: ${(err as Error).message.slice(0, 200)}`;
+      this.log.warn(`Webhook setup ${result}`);
+    }
+    await this.prisma.systemSetting.upsert({ where: { key }, create: { key, value: { at: now.toISOString(), result } }, update: { value: { at: now.toISOString(), result } } });
+    return result;
+  }
+
   private async scheduleReconciliation(now: Date): Promise<string | null> {
     if (!this.woo.configured) return null;
     const slot10 = Math.floor(now.getTime() / 600_000);

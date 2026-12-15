@@ -26,6 +26,13 @@ export const envSchema = z.object({
   WOO_REFETCH_ON_WEBHOOK: bool.default(true),
   /** Master switch for any write to WooCommerce. Off until approved and tested on staging. */
   WOO_WRITE_ENABLED: bool.default(false),
+  /**
+   * When true, the cron tick makes sure the WooCommerce webhooks pointing at PUBLIC_API_URL exist
+   * (created with WOO_WEBHOOK_SECRET). Needs a Read/Write key; it is the only write allowed while
+   * WOO_WRITE_ENABLED=false.
+   */
+  WOO_MANAGE_WEBHOOKS: bool.default(false),
+  PUBLIC_API_URL: z.string().url().default('https://api.omybuds.com'),
 
   SYNC_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
   SYNC_TICK_BUDGET_MS: z.coerce.number().int().min(5000).max(100000).default(45000),

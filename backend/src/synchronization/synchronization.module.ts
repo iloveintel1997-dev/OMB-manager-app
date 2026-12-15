@@ -161,6 +161,7 @@ export class SyncDashboardController {
       wooConfigured: this.woo.configured,
       wooWritesEnabled: this.woo.writeEnabled,
       lastCronTickAt: lastTick?.finishedAt ?? null,
+      webhookSetup: (await this.prisma.systemSetting.findUnique({ where: { key: 'woo.webhooks.lastCheck' } }))?.value ?? null,
       lastSuccessfulEventAt: lastSuccess?.processedAt ?? null,
       webhooks: { pending: pendingEvents, failed: failedEvents, dead: deadEvents },
       jobs: { pending: pendingJobs, failed: failedJobs, dead: deadJobs },
