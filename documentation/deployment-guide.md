@@ -21,12 +21,14 @@ Status: **not deployed yet**. Steps marked 🔒 need Paul's explicit approval (p
    Keep `WOO_WRITE_ENABLED=false` for the first release.
 5. Deploy. Check build log, then `https://api.omybuds.com/health` → `{"status":"ok"}`.
 
-## 3. Migrations and seed (SSH, once per release)
-```bash
-cd ~/domains/api.omybuds.com/hbuilds/current/backend   # path shown in hPanel
-npx prisma migrate deploy          # additive migrations only; never `db push` on production
-SEED_ADMIN_EMAIL=… SEED_ADMIN_PASSWORD=… npm run seed   # first install only; password must be changed at first login
-```
+## 3. Migrations and seed (automatic)
+- `npm run build` runs `prisma migrate deploy` (additive migrations only; never `db push` on production).
+- The server seeds roles, permissions and defaults after every start (idempotent).
+- First administrator: in hPanel › Environment variables add `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`
+  (at least 12 characters, typed by the owner), Redeploy, log in from the app and change the password,
+  then delete both variables and Redeploy again.
+- Hostinger starts `dist/main.js` through its own loader and requires `listen()` within 3 seconds, so
+  `main.ts` must not use a `require.main === module` guard.
 
 ## 4. WooCommerce integration 🔒 (writes to omybuds.com configuration)
 1. WP Admin › Users: create user `omb-integration` (role Shop Manager), strong password, no public posts.

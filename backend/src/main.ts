@@ -15,6 +15,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { env } from './config/env';
+import { PrismaService } from './prisma/prisma.service';
+import { seed } from './bootstrap/seed';
 
 export async function createApp(): Promise<NestExpressApplication> {
   const e = env();
@@ -34,6 +36,14 @@ async function bootstrap() {
   const e = env();
   const app = await createApp();
   await app.listen(e.PORT);
+  // Idempotent: roles, permissions, defaults and (if SEED_ADMIN_* are set) the first administrator.
+  // Runs after listen() so the host's startup check is not delayed.
+  try {
+    await seed(app.get(PrismaService) as never);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('Startup seed failed', err instanceof Error ? err.message : err);
+  }
 }
 
 // Hostinger starts the entry file through its own loader, so a `require.main === module`
