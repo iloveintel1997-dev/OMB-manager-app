@@ -126,13 +126,25 @@ describe('Driver stock sheets and shifts (e2e)', () => {
       expect.objectContaining({ wcProductId: 1200, wcVariationId: 1201, quantity: 9, current: 7 }),
       expect.objectContaining({ wcProductId: 1100, wcVariationId: 0, quantity: 3 }),
     ]));
-    expect(preview.unmatched).toEqual([expect.objectContaining({ product: 'MYSTERY KUSH' })]);
+    expect(preview.unmatched).toEqual([]);
+    expect(preview.custom).toEqual([{ name: 'MYSTERY KUSH', size: '1/2 oz', quantity: 2 }]); // not a website product: still goes on the sheet
     expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 7 }); // preview changes nothing
     await post(`/drivers/${h.driverIds.driver}/inventory/import`, { fileBase64, apply: true }).expect(200);
     const s = await sheet();
     expect(cell(s, 1200, 1201)).toMatchObject({ qty: 9 });
     expect(cell(s, 1200, 1202)).toMatchObject({ qty: 5 });
     expect(cell(s, 1100, 0)).toMatchObject({ qty: 3 });
+    // The other item shows in its own section and can be edited like any line.
+    const other = s.sections.find((x) => x.title === 'Other items')!;
+    const row = other.rows.find((r) => r.name === 'MYSTERY KUSH')!;
+    expect(row.cells[0]).toMatchObject({ option: '1/2 oz', qty: 2, onSheet: true });
+    let o = (await post(`/drivers/${h.driverIds.driver}/inventory/adjust`, { wcProductId: row.wcProductId, wcVariationId: row.cells[0].wcVariationId, delta: 3 }).expect(200)).body as Sheet;
+    expect(o.sections.find((x) => x.title === 'Other items')!.rows[0].cells[0].qty).toBe(5);
+    await post(`/drivers/${h.driverIds.driver}/inventory/adjust`, { wcProductId: row.wcProductId, wcVariationId: row.cells[0].wcVariationId, delta: -9 }).expect(400);
+    o = (await post(`/drivers/${h.driverIds.driver}/inventory/set`, { wcProductId: row.wcProductId, wcVariationId: row.cells[0].wcVariationId, quantity: 7 }).expect(200)).body as Sheet;
+    expect(o.sections.find((x) => x.title === 'Other items')!.rows[0].cells[0].qty).toBe(7);
+    o = (await post(`/drivers/${h.driverIds.driver}/inventory/remove`, { wcProductId: row.wcProductId }).expect(200)).body as Sheet;
+    expect(o.sections.find((x) => x.title === 'Other items')).toBeUndefined();
     await post(`/drivers/${h.driverIds.driver}/inventory/import`, { fileBase64: Buffer.from('not excel').toString('base64') }).expect(400);
   });
 
@@ -188,6 +200,8 @@ describe('Driver stock sheets and shifts (e2e)', () => {
       const ws = wb.addWorksheet('Josh');
       ws.addRow(['PRODUCT', '1 oz', '1/2 oz', '1/4 oz']);
       ws.addRow(['TANGILOPE', '', '', quarter]);
+      ws.addRow(['ROSIN HASH 3G', '', '', '1']);
+      ws.addRow(['ODD THING', '', '', '?']);
       return Buffer.from(await wb.xlsx.writeBuffer());
     };
     let file = await xlsx('6');
@@ -197,8 +211,9 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet`, { url: 'https://example.com/sheet' }).expect(400);
     await h.prisma.driver.update({ where: { id: h.driverIds.driver }, data: { sheetUrl: 'https://docs.google.com/spreadsheets/d/1_kg1SFRx7mFkXZ__ddJ4xeipDjpe1M4Uva1KUNLrftI/edit' } });
     const r1 = await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher });
-    expect(r1).toMatchObject({ status: 'updated', lines: 1 });
+    expect(r1).toMatchObject({ status: 'updated', lines: 2 });
     let s = await sheet();
+    expect(s.sections.find((x) => x.title === 'Other items')!.rows).toEqual([expect.objectContaining({ name: 'ROSIN HASH 3G', total: 1 })]);
     expect(cell(s, 1200, 1201)).toMatchObject({ qty: 6 });
     expect(cell(s, 1200, 1202)).toMatchObject({ onSheet: false }); // not in the Google Sheet: comes off
     // A delivery deducts in the app; an unchanged sheet does not undo it.

@@ -8,21 +8,26 @@ import { P } from '../common/permissions';
 import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
 import { packBalances, packsForOrders, sizeRank, trackedLines } from '../inventory/driver-packs';
 import { loadCatalog, shortSize } from '../inventory/driver-catalog';
-import { applySheetLines, buildSheetLines, googleSheetId, SheetSyncError, sortLines, syncGoogleSheet } from '../inventory/driver-sheet-sync';
+import { applyCustomLines, applySheetLines, buildSheetLines, googleSheetId, SheetSyncError, sortLines, syncGoogleSheet } from '../inventory/driver-sheet-sync';
 import { computeShift, currentShiftStart } from './driver-shift';
 
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
 const closeSchema = z.object({ cashReceived: money.optional(), note: z.string().max(255).optional() });
-const lineKey = { wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0).default(0) };
+// Other (non-website) items are sent with negative ids: wcVariationId = -line id, wcProductId = -first line id of that name.
+const lineKey = { wcProductId: z.number().int().refine((n) => n !== 0), wcVariationId: z.number().int().default(0) };
 const adjustSchema = z.object({ ...lineKey, delta: z.number().int().min(-10000).max(10000).refine((d) => d !== 0, 'Change by at least 1'), note: z.string().max(255).optional() });
 const setSchema = z.object({ ...lineKey, quantity: z.number().int().min(0).max(100000), note: z.string().max(255).optional() });
 const addSchema = z.object({ wcProductId: z.number().int().positive(), lines: z.array(z.object({ wcVariationId: z.number().int().min(0), quantity: z.number().int().min(0).max(100000) })).min(1).max(30) });
-const removeSchema = z.object({ wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0).optional() });
+const removeSchema = z.object({ wcProductId: z.number().int().refine((n) => n !== 0), wcVariationId: z.number().int().optional() });
 const importSchema = z.object({ fileBase64: z.string().min(10).max(1_500_000), apply: z.boolean().default(false), replace: z.boolean().default(false) });
 
 const sheetLinkSchema = z.object({ url: z.string().max(500).nullable().optional() });
 
+/** Section for items that are not website products. */
+const OTHER_SECTION = 'Other items';
+
 const sectionRank = (t: string) => {
+  if (t === OTHER_SECTION) return 999;
   const i = SECTION_ORDER.indexOf(t.toLowerCase());
   return i < 0 ? 100 : i;
 };
@@ -114,6 +119,13 @@ export class DriverOpsController {
     const idem = parseIdempotencyKey(key);
     const d = await this.driver(id);
     const holder = d.stockHolderId ?? d.id;
+    if (b.wcVariationId < 0 || b.wcProductId < 0) {
+      const line = await this.customLine(holder, b.wcVariationId);
+      if (line.quantity + b.delta < 0) throw new BadRequestException(`Only ${line.quantity} left on this sheet`);
+      await this.prisma.driverCustomLine.update({ where: { id: line.id }, data: { quantity: line.quantity + b.delta } });
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.adjust', entityType: 'driver', entityId: holder, before: { line: `${line.name} ${line.size}`, qty: line.quantity }, after: { qty: line.quantity + b.delta } });
+      return this.sheetView(id);
+    }
     await this.prisma.$transaction(async (tx) => {
       await this.checkLine(tx, b.wcProductId, b.wcVariationId);
       const have = (await packBalances(tx, holder)).get(`${b.wcProductId}:${b.wcVariationId}`) ?? 0;
@@ -132,6 +144,12 @@ export class DriverOpsController {
     const idem = parseIdempotencyKey(key);
     const d = await this.driver(id);
     const holder = d.stockHolderId ?? d.id;
+    if (b.wcVariationId < 0 || b.wcProductId < 0) {
+      const line = await this.customLine(holder, b.wcVariationId);
+      await this.prisma.driverCustomLine.update({ where: { id: line.id }, data: { quantity: b.quantity } });
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.count', entityType: 'driver', entityId: holder, after: { line: `${line.name} ${line.size}`, qty: b.quantity } });
+      return this.sheetView(id);
+    }
     await this.prisma.$transaction(async (tx) => {
       await this.checkLine(tx, b.wcProductId, b.wcVariationId);
       await this.count(tx, holder, b.wcProductId, b.wcVariationId, b.quantity, `pack:${idem}`, u.id, b.note ?? 'Counted');
@@ -166,6 +184,13 @@ export class DriverOpsController {
     const idem = parseIdempotencyKey(key);
     const d = await this.driver(id);
     const holder = d.stockHolderId ?? d.id;
+    if (b.wcProductId < 0 || (b.wcVariationId ?? 0) < 0) {
+      const line = await this.customLine(holder, b.wcVariationId != null && b.wcVariationId < 0 ? b.wcVariationId : b.wcProductId);
+      const where = b.wcVariationId != null && b.wcVariationId < 0 ? { id: line.id } : { holderDriverId: holder, name: line.name };
+      await this.prisma.driverCustomLine.deleteMany({ where });
+      await this.audit.record({ actorUserId: u.id, action: 'driver.stock.remove', entityType: 'driver', entityId: holder, after: { line: `${line.name} ${b.wcVariationId != null ? line.size : ''}`.trim() } });
+      return this.sheetView(id);
+    }
     await this.prisma.$transaction(async (tx) => {
       const tracked = await trackedLines(tx, [holder]);
       const bal = await packBalances(tx, holder);
@@ -195,11 +220,12 @@ export class DriverOpsController {
       if (err instanceof SheetSyncError) throw new BadRequestException(err.message);
       throw err;
     }
-    const { lines, unmatched } = built;
+    const { lines, custom, unmatched } = built;
     const bal = await packBalances(this.prisma, holder);
     const preview = {
       sheets: built.sheets,
       matched: sortLines(lines.values()).map((l) => ({ ...l, current: bal.get(`${l.wcProductId}:${l.wcVariationId}`) ?? 0 })),
+      custom: [...custom.values()].sort((a, c) => a.name.localeCompare(c.name)),
       unmatched,
       applied: false,
     };
@@ -207,6 +233,7 @@ export class DriverOpsController {
     const idem = parseIdempotencyKey(key);
     await this.prisma.$transaction(async (tx) => {
       await applySheetLines(tx, holder, lines, { ref: `import:${idem}`, actorUserId: u.id, note: 'Imported from spreadsheet', replace: b.replace });
+      await applyCustomLines(tx, holder, custom, b.replace);
       await this.audit.record({ actorUserId: u.id, action: 'driver.stock.import', entityType: 'driver', entityId: holder, after: { lines: lines.size, unmatched: unmatched.length, replace: b.replace } }, tx);
     });
     return { ...preview, applied: true };
@@ -264,6 +291,13 @@ export class DriverOpsController {
     return d;
   }
 
+  /** An other (non-website) item on the holder's sheet, by its negative id. */
+  private async customLine(holder: number, negId: number) {
+    const line = await this.prisma.driverCustomLine.findUnique({ where: { id: -negId } });
+    if (!line || line.holderDriverId !== holder) throw new BadRequestException('Unknown item on this sheet');
+    return line;
+  }
+
   private async checkLine(tx: Prisma.TransactionClient, wcProductId: number, wcVariationId: number) {
     const p = await tx.productCache.findUnique({ where: { wcProductId }, select: { id: true } });
     if (!p) throw new BadRequestException('Unknown product');
@@ -312,6 +346,27 @@ export class DriverOpsController {
       sec.rows.push({ wcProductId: p.wcProductId, name: p.name, imageUrl: p.imageUrl, cells, total: cells.reduce((a, c) => a + Math.max(0, c.qty ?? 0), 0) });
       sections.set(p.section, sec);
     }
+    // Other items (not website products), grouped by name; one column per size as in the spreadsheet.
+    const customs = await this.prisma.driverCustomLine.findMany({ where: { holderDriverId: holderId }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+    let customProducts = 0;
+    if (customs.length) {
+      const byName = new Map<string, typeof customs>();
+      for (const c of customs) byName.set(c.name.toLowerCase(), [...(byName.get(c.name.toLowerCase()) ?? []), c]);
+      const sec = { title: OTHER_SECTION, columns: new Set<string>(), rows: [] as unknown[] };
+      for (const group of byName.values()) {
+        const cells = group
+          .map((c) => {
+            packs += Math.max(0, c.quantity);
+            if (c.quantity <= 0) low++;
+            return { wcVariationId: -c.id, option: c.size, onSheet: true, qty: c.quantity, forOrders: 0 };
+          })
+          .sort((a, c) => sizeRank(a.option) - sizeRank(c.option));
+        cells.forEach((c) => sec.columns.add(c.option));
+        sec.rows.push({ wcProductId: -group[0].id, name: group[0].name, imageUrl: null, cells, total: cells.reduce((a, c) => a + Math.max(0, c.qty), 0) });
+      }
+      customProducts = byName.size;
+      sections.set(OTHER_SECTION, sec);
+    }
     const last = await this.prisma.driverPackMovement.findFirst({ where: { holderDriverId: holderId }, orderBy: { id: 'desc' }, select: { createdAt: true } });
     const recent = await this.prisma.driverPackMovement.findMany({ where: { holderDriverId: holderId }, orderBy: { id: 'desc' }, take: 25 });
     const names = new Map(catalog.map((p) => [p.wcProductId, p]));
@@ -319,7 +374,7 @@ export class DriverOpsController {
       driver: { id: d.id, name: d.name },
       holder: { id: holderId, name: holder?.name ?? d.name },
       team,
-      totals: { packs, products: catalog.length, low },
+      totals: { packs, products: catalog.length + customProducts, low },
       updatedAt: last?.createdAt.toISOString() ?? null,
       googleSheet: holder?.sheetUrl
         ? { url: holder.sheetUrl, checkedAt: holder.sheetCheckedAt?.toISOString() ?? null, changedAt: holder.sheetChangedAt?.toISOString() ?? null, error: holder.sheetError, unmatched: Array.isArray(holder.sheetUnmatched) ? holder.sheetUnmatched : [] }

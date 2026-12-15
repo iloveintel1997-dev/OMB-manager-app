@@ -1245,6 +1245,21 @@ enum DriverPackType {
 
 /// Each driver's own stock sheet, counted in packs per product and size (e.g. Tangilope 1/4 oz × 8), like the
 /// drivers' spreadsheets. Balance = sum of quantityDelta per (holder, product, variation).
+/// Items on a driver's sheet that are not website products (e.g. OH CANNABIS 1000mg, ROSIN HASH 3G): counted in
+/// pieces, set from the driver's spreadsheet or by hand; orders never deduct them.
+model DriverCustomLine {
+  id             Int      @id @default(autoincrement())
+  holderDriverId Int      @map("holder_driver_id")
+  name           String   @db.VarChar(160)
+  size           String   @db.VarChar(40)
+  quantity       Int      @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([holderDriverId, name, size], map: "dcl_holder_name_size")
+  @@map("driver_custom_lines")
+}
+
 model DriverPackMovement {
   id             Int            @id @default(autoincrement())
   holderDriverId Int            @map("holder_driver_id")

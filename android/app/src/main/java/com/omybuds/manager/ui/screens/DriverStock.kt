@@ -297,7 +297,7 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
                     message = try {
                         val done = api.sheetImport(driverId!!, UUID.randomUUID().toString(), SheetImportRequest(b64, apply = true, replace = replace))
                         loader.reload()
-                        tf("Imported %s lines from the sheet.", done.matched.size)
+                        tf("Imported %s lines from the sheet.", done.matched.size + done.custom.size)
                     } catch (e: Exception) { e.userMessage() }
                     busy = false
                 }
@@ -608,7 +608,7 @@ private fun ImportPreviewDialog(r: SheetImportResult, onDismiss: () -> Unit, onA
         title = { Text(t("Import from Excel")) },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(tf("%s lines recognised, %s not recognised.", r.matched.size, r.unmatched.size), fontWeight = FontWeight.SemiBold)
+                Text(tf("%s website products, %s other items.", r.matched.size, r.custom.size), fontWeight = FontWeight.SemiBold)
                 Text(t("Recognised lines get the count from the file. Check the list before importing."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 r.matched.forEach { m ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -617,6 +617,16 @@ private fun ImportPreviewDialog(r: SheetImportResult, onDismiss: () -> Unit, onA
                             if (m.from.any { !it.equals(m.productName, ignoreCase = true) }) Text(tf("in file: %s", m.from.joinToString(", ")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(if (m.current != m.quantity) "${m.current} → ${m.quantity}" else m.quantity.toString(), fontWeight = FontWeight.Bold, color = if (m.current != m.quantity) OmbGreen else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                if (r.custom.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    Text(t("Other items (not on the website), counted in pieces"), fontWeight = FontWeight.SemiBold)
+                    r.custom.forEach { c ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(c.name + if (c.size.isNotBlank()) " · " + colLabel(c.size) else "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(c.quantity.toString(), fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 if (r.unmatched.isNotEmpty()) {
@@ -632,7 +642,7 @@ private fun ImportPreviewDialog(r: SheetImportResult, onDismiss: () -> Unit, onA
                 }
             }
         },
-        confirmButton = { TextButton(enabled = r.matched.isNotEmpty(), onClick = { onApply(replace) }) { Text(tf("Import %s lines", r.matched.size)) } },
+        confirmButton = { TextButton(enabled = r.matched.isNotEmpty() || r.custom.isNotEmpty(), onClick = { onApply(replace) }) { Text(tf("Import %s lines", r.matched.size + r.custom.size)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
 }

@@ -10,6 +10,11 @@ const log = new Logger('DriverSheetSync');
 
 export interface SheetLine { wcProductId: number; wcVariationId: number; productName: string; option: string; quantity: number; from: string[] }
 export interface UnmatchedLine { product: string; size: string; value: string; reason: string }
+/** A sheet line that is not a website product: kept as it is in the sheet (name + size column), counted in pieces. */
+export interface CustomLine { name: string; size: string; quantity: number }
+
+const clean = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
+export const customKey = (name: string, size: string) => `${name.toLowerCase()}|${size.toLowerCase()}`;
 
 /** Reads the spreadsheet id out of a Google Sheets link (or a bare id). */
 export function googleSheetId(input: string): string | null {
@@ -43,7 +48,7 @@ export async function downloadGoogleSheet(id: string, fetcher: typeof fetch = fe
 }
 
 /** Reads a driver spreadsheet and matches it to the app's products. Same product and size twice: counts add up. */
-export async function buildSheetLines(db: Db, buf: Buffer): Promise<{ sheets: string[]; cells: SheetCell[]; lines: Map<string, SheetLine>; unmatched: UnmatchedLine[] }> {
+export async function buildSheetLines(db: Db, buf: Buffer): Promise<{ sheets: string[]; cells: SheetCell[]; lines: Map<string, SheetLine>; custom: Map<string, CustomLine>; unmatched: UnmatchedLine[] }> {
   let parsed: Awaited<ReturnType<typeof readDriverSheet>>;
   try {
     parsed = await readDriverSheet(buf);
@@ -60,7 +65,23 @@ export async function buildSheetLines(db: Db, buf: Buffer): Promise<{ sheets: st
     if (!l.from.includes(m.product)) l.from.push(m.product);
     lines.set(k, l);
   }
-  return { sheets: parsed.sheets, cells: parsed.cells, lines, unmatched: unmatched.map((x) => ({ product: x.product, size: x.size, value: x.raw, reason: x.reason })) };
+  // Lines the app does not know as a website product still go on the sheet, under their own name (counted in pieces).
+  // Only cells without a number ("?") are left out.
+  const custom = new Map<string, CustomLine>();
+  const left: UnmatchedLine[] = [];
+  for (const x of unmatched) {
+    const name = clean(x.product, 160);
+    const size = clean(x.size, 40) || 'Qty';
+    if (x.qty == null || !name) {
+      left.push({ product: x.product, size: x.size, value: x.raw, reason: x.reason });
+      continue;
+    }
+    const k = customKey(name, size);
+    const c = custom.get(k) ?? { name, size, quantity: 0 };
+    c.quantity += x.qty;
+    custom.set(k, c);
+  }
+  return { sheets: parsed.sheets, cells: parsed.cells, lines, custom, unmatched: left };
 }
 
 export const sortLines = (lines: Iterable<SheetLine>) => [...lines].sort((a, c) => a.productName.localeCompare(c.productName) || sizeRank(a.option) - sizeRank(c.option));
@@ -92,6 +113,25 @@ export async function applySheetLines(tx: Prisma.TransactionClient, holder: numb
   return changed;
 }
 
+/** Sets the holder's other (non-website) items to the given counts; with `replace`, items missing from the file come off. */
+export async function applyCustomLines(tx: Prisma.TransactionClient, holder: number, custom: Map<string, CustomLine>, replace: boolean): Promise<number> {
+  const existing = await tx.driverCustomLine.findMany({ where: { holderDriverId: holder } });
+  const have = new Map(existing.map((e) => [customKey(e.name, e.size), e]));
+  let changed = 0;
+  for (const [k, c] of custom) {
+    const e = have.get(k);
+    if (e && e.quantity === c.quantity) continue;
+    if (e) await tx.driverCustomLine.update({ where: { id: e.id }, data: { quantity: c.quantity } });
+    else await tx.driverCustomLine.create({ data: { holderDriverId: holder, name: c.name, size: c.size, quantity: c.quantity } });
+    changed++;
+  }
+  if (replace) {
+    const gone = existing.filter((e) => !custom.has(customKey(e.name, e.size))).map((e) => e.id);
+    if (gone.length) changed += (await tx.driverCustomLine.deleteMany({ where: { id: { in: gone } } })).count;
+  }
+  return changed;
+}
+
 export interface SheetSyncResult { holderId: number; status: 'updated' | 'unchanged' | 'error'; changed: number; lines: number; unmatched: number; error?: string }
 
 /**
@@ -107,21 +147,21 @@ export async function syncGoogleSheet(db: PrismaClient, holderId: number, opts: 
     const id = googleSheetId(d.sheetUrl);
     if (!id) throw new SheetSyncError('This is not a Google Sheets link.');
     const buf = await downloadGoogleSheet(id, opts.fetcher);
-    const { lines, unmatched, cells } = await buildSheetLines(db, buf);
+    const { lines, custom, unmatched, cells } = await buildSheetLines(db, buf);
     if (!lines.size) throw new SheetSyncError('No product in the sheet matches the app’s products. Nothing was changed.');
     // Hash what was read (not the file: Google adds timestamps to every export).
-    const hash = createHash('sha256').update(JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))).digest('hex');
+    const hash = createHash('sha256').update(`v2:${JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))}`).digest('hex');
     const unmatchedJson = unmatched.slice(0, 40) as unknown as Prisma.InputJsonValue;
     if (!opts.force && hash === d.sheetHash) {
       await db.driver.update({ where: { id: holderId }, data: { sheetCheckedAt: now, sheetError: null } });
-      return { holderId, status: 'unchanged', changed: 0, lines: lines.size, unmatched: unmatched.length };
+      return { holderId, status: 'unchanged', changed: 0, lines: lines.size + custom.size, unmatched: unmatched.length };
     }
     const changed = await db.$transaction(async (tx) => {
-      const n = await applySheetLines(tx, holderId, lines, { ref: `gsheet:${holderId}:${now.getTime()}`, actorUserId: opts.actorUserId ?? null, note: 'Google Sheet', replace: true });
+      const n = (await applySheetLines(tx, holderId, lines, { ref: `gsheet:${holderId}:${now.getTime()}`, actorUserId: opts.actorUserId ?? null, note: 'Google Sheet', replace: true })) + (await applyCustomLines(tx, holderId, custom, true));
       await tx.driver.update({ where: { id: holderId }, data: { sheetHash: hash, sheetCheckedAt: now, sheetChangedAt: now, sheetError: null, sheetUnmatched: unmatchedJson } });
       return n;
     });
-    return { holderId, status: 'updated', changed, lines: lines.size, unmatched: unmatched.length };
+    return { holderId, status: 'updated', changed, lines: lines.size + custom.size, unmatched: unmatched.length };
   } catch (err) {
     const message = err instanceof SheetSyncError ? err.message : `Could not read the sheet: ${(err as Error).message.slice(0, 120)}`;
     if (!(err instanceof SheetSyncError)) log.warn(`sheet ${holderId}: ${(err as Error).message}`);

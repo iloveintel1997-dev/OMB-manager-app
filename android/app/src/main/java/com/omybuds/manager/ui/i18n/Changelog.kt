@@ -10,6 +10,15 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            18, "0.4.1",
+            en = listOf(
+                "Drivers' sheets: lines that are not website products (e.g. OH CANNABIS 1000mg, ROSIN HASH, lighters) are now added too, under \"Other items\", counted in pieces. Tap a number to change it, like any other line.",
+            ),
+            vi = listOf(
+                "Kho tài xế: những dòng trong sheet không phải sản phẩm trên web (vd. OH CANNABIS 1000mg, ROSIN HASH, bật lửa) giờ cũng được thêm vào, nằm ở mục \"Hàng khác\", đếm theo cái/gói. Chạm vào số để sửa như các dòng khác.",
+            ),
+        ),
+        ReleaseNotes(
             17, "0.4.0",
             en = listOf(
                 "Drivers' Google Sheets: tap a driver → Inventory → Google Sheet → Link, and paste the link of their sheet. The app reads it every 30 minutes and follows it (the sheet is the master). \"Sync now\" reads it at once. The sheet must be shared as \"Anyone with the link → Viewer\".",

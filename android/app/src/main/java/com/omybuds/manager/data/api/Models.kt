@@ -585,6 +585,7 @@ data class StockBlock(
 @Serializable data class SheetImportRequest(val fileBase64: String, val apply: Boolean = false, val replace: Boolean = false)
 @Serializable data class SheetImportLine(val wcProductId: Int, val wcVariationId: Int, val productName: String, val option: String = "", val quantity: Int, val current: Int = 0, val from: List<String> = emptyList())
 @Serializable data class SheetUnmatched(val product: String, val size: String, val value: String, val reason: String)
-@Serializable data class SheetImportResult(val sheets: List<String> = emptyList(), val matched: List<SheetImportLine> = emptyList(), val unmatched: List<SheetUnmatched> = emptyList(), val applied: Boolean = false)
+@Serializable data class SheetCustomLine(val name: String, val size: String = "", val quantity: Int = 0)
+@Serializable data class SheetImportResult(val sheets: List<String> = emptyList(), val matched: List<SheetImportLine> = emptyList(), val custom: List<SheetCustomLine> = emptyList(), val unmatched: List<SheetUnmatched> = emptyList(), val applied: Boolean = false)
 @Serializable data class CatalogSize(val wcVariationId: Int, val option: String)
 @Serializable data class CatalogProduct(val wcProductId: Int, val name: String, val section: String, val imageUrl: String? = null, val sizes: List<CatalogSize> = emptyList())
