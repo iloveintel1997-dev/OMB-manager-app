@@ -10,6 +10,17 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            22, "0.4.5",
+            en = listOf(
+                "After you assign an order to a driver, the app writes a message with the order details (customer, phone, address with map link, items, amount to collect, note). Change it if you like, then send it by WhatsApp or SMS.",
+                "Edit address: right after saving, the app shows the new zone and its driver. One tap switches the order to that driver (the stock it holds moves with it) and opens the message with the new address; or send the new address to the current driver.",
+            ),
+            vi = listOf(
+                "Sau khi giao đơn cho tài xế, app soạn sẵn tin nhắn chi tiết đơn (khách, số điện thoại, địa chỉ kèm link bản đồ, sản phẩm, tiền cần thu, ghi chú). Anh sửa nếu muốn rồi gửi qua WhatsApp hoặc SMS.",
+                "Sửa địa chỉ: lưu xong app hiện vùng mới và tài xế của vùng đó. Một chạm là đổi đơn sang tài xế đó (hàng giữ cho đơn chuyển theo) và mở tin nhắn có địa chỉ mới; hoặc gửi địa chỉ mới cho tài xế hiện tại.",
+            ),
+        ),
+        ReleaseNotes(
             21, "0.4.4",
             en = listOf(
                 "Inventory opens on Drivers' stock, with every line shown. Tap \"Low / out only\" to see just what is running out.",

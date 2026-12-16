@@ -339,6 +339,19 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
     var message by remember { mutableStateOf<String?>(null) }
     var showStatus by remember { mutableStateOf(false) }
     var showAssign by remember { mutableStateOf(false) }
+    val messenger = rememberDriverMessenger(api)
+    var addressFollowUp by remember { mutableStateOf<com.omybuds.manager.data.api.OrderAddressResult?>(null) }
+    addressFollowUp?.let { r ->
+        AddressFollowUpDialog(r, onDismiss = { addressFollowUp = null }, onMessage = { driverId -> addressFollowUp = null; messenger.show(r.jobId!!, driverId) }) { driverId ->
+            addressFollowUp = null
+            scope.launch {
+                message = try {
+                    api.assign(r.jobId!!, AssignRequest(driverId)); reload(); messenger.show(r.jobId, driverId)
+                    tf("Assigned to %s. The driver was notified.", r.suggestedDriver?.name ?: "")
+                } catch (e: Exception) { e.userMessage() }
+            }
+        }
+    }
     var confirmComplete by remember { mutableStateOf(false) }
     var editAddress by remember { mutableStateOf(false) }
     var completing by remember { mutableStateOf(false) }
@@ -406,7 +419,7 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
                             }
                             job.suggestionReason?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             if (me.can(Perm.DELIVERIES_ASSIGN) && job.status == "READY") Button(onClick = {
-                                scope.launch { message = try { api.assign(job.id, AssignRequest(suggested.id)); reload(); tf("Assigned to %s. The driver was notified.", suggested.name) } catch (e: Exception) { e.userMessage() } }
+                                scope.launch { message = try { api.assign(job.id, AssignRequest(suggested.id)); reload(); messenger.show(job.id, suggested.id); tf("Assigned to %s. The driver was notified.", suggested.name) } catch (e: Exception) { e.userMessage() } }
                             }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth()) { Text(tf("Assign to %s", suggested.name)) }
                         }
                     }
@@ -464,6 +477,8 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
                     message = try {
                         val r = api.changeOrderAddress(o.id, req)
                         reload()
+                        // Next step in one place: the driver of the new zone, and a message with the new address.
+                        if (r.jobId != null && (r.driver != null || r.suggestedDriver != null)) addressFollowUp = r
                         t("Address saved on the website.") + (r.zone?.let { " " + tf("Delivery zone: %s.", it) } ?: "")
                     } catch (e: Exception) { e.userMessage() }
                 }
@@ -562,7 +577,7 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
     )
     if (showAssign && job != null) AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { showAssign = false }) { driverId ->
         showAssign = false
-        scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); reload(); t("Driver assigned and notified.") } catch (e: Exception) { e.userMessage() } }
+        scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); reload(); messenger.show(job.id, driverId); t("Driver assigned and notified.") } catch (e: Exception) { e.userMessage() } }
     }
 }
 
@@ -632,5 +647,34 @@ fun AssignDialog(api: OmbApi, zone: com.omybuds.manager.data.api.ZoneRef?, sugge
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
+}
+
+/**
+ * After an address change: the zone it is in now, the driver for that zone, and one tap to hand the order to them
+ * (their stock then holds it) and message them, or to send the current driver the new address.
+ */
+@Composable
+private fun AddressFollowUpDialog(r: com.omybuds.manager.data.api.OrderAddressResult, onDismiss: () -> Unit, onMessage: (Int) -> Unit, onSwitch: (Int) -> Unit) {
+    val current = r.driver
+    val suggested = r.suggestedDriver?.takeIf { it.id != current?.id && r.canReassign }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Address saved")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                r.zone?.let { Text(tf("Delivery zone: %s.", it) + if (r.zoneChanged) " " + t("(changed)") else "", fontWeight = FontWeight.SemiBold) }
+                current?.let { Text(tf("Driver now: %s", it.name)) }
+                if (suggested != null) Text(tf("Driver for this zone: %s", suggested.name), color = OmbGreen, fontWeight = FontWeight.SemiBold)
+                if (suggested != null && current != null) Text(t("Switching moves the order (and the stock it holds) to the new driver."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (suggested != null) Button(onClick = { onSwitch(suggested.id) }) { Text(if (current == null) tf("Assign to %s and message", suggested.name) else tf("Switch to %s and message", suggested.name)) }
+                if (current != null) TextButton(onClick = { onMessage(current.id) }) { Text(tf("Send %s the new address", current.name)) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Not now")) } },
     )
 }

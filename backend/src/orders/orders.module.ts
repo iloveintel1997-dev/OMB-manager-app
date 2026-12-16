@@ -86,7 +86,7 @@ export class OrdersController {
     let after = job;
     if (job && !['DELIVERED', 'FAILED', 'CANCELLED'].includes(job.status)) {
       await this.prisma.$transaction((tx) => refreshSuggestion(tx, job.id));
-      after = await this.prisma.deliveryJob.findUnique({ where: { id: job.id }, include: { zone: { select: { name: true } }, driver: { select: { id: true, name: true, userId: true } } } });
+      after = await this.prisma.deliveryJob.findUnique({ where: { id: job.id }, include: { zone: { select: { name: true } }, driver: { select: { id: true, name: true, userId: true } }, suggestedDriver: { select: { id: true, name: true } } } });
     }
     const fresh = await this.prisma.orderCache.findUniqueOrThrow({ where: { id }, select: { deliveryAddress: true, customerPhone: true } });
     const oldLine = addrLine(before);
@@ -102,7 +102,19 @@ export class OrdersController {
       body: [newLine, after?.driver ? `Driver: ${after.driver.name}` : null].filter(Boolean).join(' · '),
       orderId: id,
     });
-    return { address: fresh.deliveryAddress, phone: fresh.customerPhone, zone: after?.zone?.name ?? null };
+    // What the app offers next: switch to the driver of the new zone (their stock then holds the order) and message them.
+    const suggested = after && 'suggestedDriver' in after ? (after.suggestedDriver as { id: number; name: string } | null) : null;
+    return {
+      address: fresh.deliveryAddress,
+      phone: fresh.customerPhone,
+      zone: after?.zone?.name ?? null,
+      zoneChanged: (after?.zone?.name ?? null) !== (job?.zone?.name ?? null),
+      jobId: after?.id ?? null,
+      jobStatus: after?.status ?? null,
+      driver: after?.driver ? { id: after.driver.id, name: after.driver.name } : null,
+      suggestedDriver: suggested,
+      canReassign: !!after && ['READY', 'ASSIGNED'].includes(after.status),
+    };
   }
 
   @Get()

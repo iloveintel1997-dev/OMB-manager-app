@@ -589,7 +589,15 @@ data class StockBlock(
 @Serializable data class ApproveReviewRequest(val points: Int = 0)
 @Serializable data class ApproveReviewResult(val approved: Boolean = false, val awarded: Int = 0, val note: String? = null)
 @Serializable data class OrderAddressRequest(val address1: String, val address2: String? = null, val city: String, val postcode: String? = null, val phone: String? = null)
-@Serializable data class OrderAddressResult(val zone: String? = null)
+@Serializable data class OrderAddressResult(
+    val zone: String? = null,
+    val zoneChanged: Boolean = false,
+    val jobId: Int? = null,
+    val jobStatus: String? = null,
+    val driver: DriverRef? = null,
+    val suggestedDriver: DriverRef? = null,
+    val canReassign: Boolean = false,
+)
 @Serializable data class GoogleSheetLinkRequest(val url: String? = null)
 @Serializable data class GoogleSheetResult(val status: String, val changed: Int = 0, val lines: Int = 0, val unmatched: Int = 0, val error: String? = null)
 @Serializable data class GoogleSheetResponse(val result: GoogleSheetResult? = null, val sheet: DriverSheet)
@@ -607,3 +615,6 @@ data class StockBlock(
 @Serializable data class CatalogProduct(val wcProductId: Int, val name: String, val section: String, val imageUrl: String? = null, val sizes: List<CatalogSize> = emptyList())
 
 @Serializable data class CrashReport(val version: String, val device: String, val screen: String, val at: String, val trace: String)
+
+@Serializable data class DriverContact(val id: Int, val name: String, val phone: String? = null, val whatsapp: String? = null)
+@Serializable data class DriverMessage(val driver: DriverContact? = null, val text: String = "")

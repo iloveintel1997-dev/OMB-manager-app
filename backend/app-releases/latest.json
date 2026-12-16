@@ -1,10 +1,10 @@
 {
-  "versionCode": 21,
-  "versionName": "0.4.4",
-  "file": "omybuds-manager-21.apk",
-  "sha256": "6f7e72fa385f0fc14d9c579d46437da0ea0ff2753c06c7e665956ada35abe7e7",
-  "size": 5933610,
-  "notes": "Drivers' stock first with all lines; phone orders from a driver's stock, Mark delivered takes it off; automatic error reports.",
-  "notesVi": "Kho t\u00e0i x\u1ebf hi\u1ec7n tr\u01b0\u1edbc v\u00e0 \u0111\u1ee7 d\u00f2ng; \u0111\u01a1n \u0111i\u1ec7n tho\u1ea1i l\u1ea5y h\u00e0ng t\u1eeb kho t\u00e0i x\u1ebf, b\u1ea5m \u0110\u00e3 giao l\u00e0 tr\u1eeb kho; t\u1ef1 g\u1eedi b\u00e1o l\u1ed7i khi app b\u1ecb t\u1eaft.",
-  "publishedAt": "2026-12-16T00:41:09.328572+00:00"
+  "versionCode": 22,
+  "versionName": "0.4.5",
+  "file": "omybuds-manager-22.apk",
+  "sha256": "d386dac1168bdcb518d28478dac3c7421b020b8bb7eef358ba47897b5ada659f",
+  "size": 5949994,
+  "notes": "Message the driver with order details after assigning (WhatsApp/SMS, editable). After an address change: switch to the new zone's driver and message them.",
+  "notesVi": "Giao \u0111\u01a1n xong app so\u1ea1n s\u1eb5n tin nh\u1eafn chi ti\u1ebft \u0111\u01a1n \u0111\u1ec3 g\u1eedi t\u00e0i x\u1ebf qua WhatsApp/SMS. S\u1eeda \u0111\u1ecba ch\u1ec9 xong app g\u1ee3i \u00fd t\u00e0i x\u1ebf v\u00f9ng m\u1edbi, \u0111\u1ed5i t\u00e0i x\u1ebf v\u00e0 nh\u1eafn \u0111\u1ecba ch\u1ec9 m\u1edbi.",
+  "publishedAt": "2026-12-16T01:37:36.308826+00:00"
 }

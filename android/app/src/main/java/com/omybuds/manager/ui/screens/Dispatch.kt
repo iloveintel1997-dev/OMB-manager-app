@@ -109,10 +109,6 @@ private fun dial(context: Context, phone: String) =
 private fun sms(context: Context, phone: String, text: String? = null) =
     runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(phone))).apply { text?.let { putExtra("sms_body", it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
-/** Short delivery brief a driver can act on: order number, address, zone. No prices or customer history. */
-private fun jobBrief(orderNumber: String, address: String?, zone: String?): String =
-    listOfNotNull("Omybuds delivery #$orderNumber", address, zone?.let { "Zone: $it" }).joinToString("\n")
-
 /**
  * Dispatch board for the owner: every driver with contact buttons (WhatsApp, call, SMS), what they carry now,
  * their zones and numbers, and one tap to give them a waiting order.
@@ -127,6 +123,7 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Driver?>(null) }
     var assigningTo by remember { mutableStateOf<Driver?>(null) }
+    val messenger = rememberDriverMessenger(api)
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -172,7 +169,7 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
                         shift = (shifts.state as? Load.Ok)?.value?.find { it.driverId == d.id },
                         onOpen = { tab -> onOpenDriver(d.id, tab) },
                         onOpenOrder = onOpenOrder,
-                        onSendJob = { j -> if (!openWhatsApp(context, d.whatsapp ?: d.phone, jobBrief(j.orderNumber, j.address, j.zone))) message = t("Add a phone or WhatsApp number for this driver first.") },
+                        onSendJob = { j -> messenger.show(j.jobId, d.id) },
                     )
                 }
                 item { Spacer(Modifier.height(88.dp)) }
@@ -213,7 +210,7 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
             scope.launch {
                 message = try {
                     api.assign(job.id, AssignRequest(d.id)); drivers.reload()
-                    if (notify) openWhatsApp(context, d.whatsapp ?: d.phone, jobBrief(job.order.wcOrderNumber, null, job.zone?.name))
+                    if (notify) messenger.show(job.id, d.id)
                     tf("Order #%s assigned to %s.", job.order.wcOrderNumber, d.name)
                 } catch (e: Exception) { e.userMessage() }
             }
@@ -345,7 +342,7 @@ private fun Num(value: String, label: String, color: Color? = null) {
 
 @Composable
 private fun QuickAssignDialog(d: Driver, waiting: List<StaffDelivery>, onDismiss: () -> Unit, onPick: (StaffDelivery, Boolean) -> Unit) {
-    var notify by remember { mutableStateOf(whatsappDigits(d.whatsapp ?: d.phone) != null) }
+    var notify by remember { mutableStateOf(true) }
     val inZone = { w: StaffDelivery -> w.zone != null && d.zones.any { it.id == w.zone.id } }
     val sorted = waiting.sortedWith(compareBy({ it.suggestedDriver?.id != d.id }, { !inZone(it) }, { it.order.dateCreated }))
     AlertDialog(
@@ -365,9 +362,9 @@ private fun QuickAssignDialog(d: Driver, waiting: List<StaffDelivery>, onDismiss
                         }
                     }
                 }
-                if (whatsappDigits(d.whatsapp ?: d.phone) != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     Switch(notify, { notify = it })
-                    Text("  " + t("Also send the order on WhatsApp"), style = MaterialTheme.typography.bodySmall)
+                    Text("  " + t("Then send the order to the driver (WhatsApp / SMS)"), style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

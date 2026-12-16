@@ -167,6 +167,10 @@ describe('WooCommerce REST integration (fake store)', () => {
     const o = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2002 } });
     const r = await h.http().post(`/orders/${o.id}/address`).set(auth(h.tokens.admin)).send({ address1: '12 King St W', city: 'Toronto', postcode: 'm5h 1a1', phone: '4165550000' }).expect(200);
     expect(r.body.address).toMatchObject({ address_1: '12 King St W', city: 'Toronto', postcode: 'M5H 1A1' });
+    // The app offers the driver of the new zone next (and a message with the new address).
+    expect(r.body).toHaveProperty('jobId');
+    expect(r.body).toHaveProperty('suggestedDriver');
+    expect(r.body).toHaveProperty('canReassign');
     const put = calls.filter((c) => c.method === 'PUT' && c.path === 'orders/2002').pop()!;
     expect(put.body).toMatchObject({ shipping: { address_1: '12 King St W', city: 'Toronto' }, billing: { phone: '4165550000' } });
     const notes = await h.prisma.orderNote.findMany({ where: { orderId: o.id } });

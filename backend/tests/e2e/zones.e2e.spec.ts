@@ -105,6 +105,16 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     const assigned = await h.prisma.notificationLog.findFirstOrThrow({ where: { eventType: 'delivery.assigned', userId: driver2User } });
     expect(assigned.title).toBe('New delivery #3001 assigned to you');
 
+    // Paul: after assigning, a message with the order details to send the driver by WhatsApp / SMS (editable in the app).
+    const msg = (await h.http().get(`/deliveries/${job.id}/driver-message`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(msg.driver).toMatchObject({ id: h.driverIds.driver2, name: 'Driver Two' });
+    expect(msg.text).toContain('Hi Driver Two, new delivery #3001');
+    expect(msg.text).toMatch(/Address: .*M5V 2T6/);
+    expect(msg.text).toMatch(/Items:\n- \d+ x /);
+    expect(msg.text).toMatch(/Payment: /);
+    expect(msg.text).not.toMatch(/cost|profit/i);
+    await h.http().get(`/deliveries/${job.id}/driver-message`).set(auth(h.tokens.driver2)).expect(403);
+
     const send = (body: object) => h.http().post(`/driver/deliveries/${job.id}/status`).set(auth(h.tokens.driver2)).send(body);
     await send({ toStatus: 'PICKED_UP', operationId: 'zop-000001' }).expect(200);
     await send({ toStatus: 'OUT_FOR_DELIVERY', operationId: 'zop-000002' }).expect(200);

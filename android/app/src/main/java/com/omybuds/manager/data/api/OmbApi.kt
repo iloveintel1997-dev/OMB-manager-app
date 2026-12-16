@@ -35,6 +35,7 @@ interface OmbApi {
 
     @GET("deliveries") suspend fun deliveries(@Query("status") status: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50): DeliveryPage
     @POST("deliveries/{id}/assign") suspend fun assign(@Path("id") id: Int, @Body body: AssignRequest): JsonObject
+    @GET("deliveries/{id}/driver-message") suspend fun driverMessage(@Path("id") id: Int, @Query("driverId") driverId: Int? = null): DriverMessage
     @POST("deliveries/{id}/status") suspend fun staffDeliveryStatus(@Path("id") id: Int, @Body body: DeliveryStatusRequest): JsonObject
     @GET("drivers") suspend fun drivers(): Items<Driver>
     @POST("drivers") suspend fun createDriver(@Body body: CreateDriverRequest): IdOnly

@@ -288,6 +288,27 @@ export class DeliveriesController {
     return this.svc.updateStatus(u, id, b, false);
   }
 
+  /**
+   * A ready-to-send message for the driver of a delivery (WhatsApp or SMS from the owner's phone): order number,
+   * customer name and phone, address, products, amount to collect and the customer's note. The owner can edit it in
+   * the app before sending. No costs or profit. Pass ?driverId to draft it for another driver.
+   */
+  @Get('deliveries/:id/driver-message')
+  @RequirePermissions(P.DELIVERIES_ASSIGN)
+  async driverMessage(@Param('id', new ZodPipe(idParam)) id: number, @Query(new ZodPipe(z.object({ driverId: z.coerce.number().int().positive().optional() }))) q: { driverId?: number }) {
+    const job = await this.prisma.deliveryJob.findUnique({
+      where: { id },
+      include: {
+        zone: { select: { name: true } },
+        order: { select: { wcOrderNumber: true, customerName: true, customerPhone: true, deliveryAddress: true, total: true, refundTotal: true, paymentMethod: true, paymentMethodTitle: true, customerNote: true, items: { where: { isBundleContainer: false }, orderBy: { id: 'asc' }, select: { name: true, quantity: true } } } },
+      },
+    });
+    if (!job) throw new NotFoundException('Unknown delivery');
+    const driverId = q.driverId ?? job.driverId;
+    const driver = driverId ? await this.prisma.driver.findUnique({ where: { id: driverId }, select: { id: true, name: true, phone: true, whatsapp: true } }) : null;
+    return { driver, text: buildDriverMessage(job.order, job.zone?.name ?? null, driver?.name ?? null) };
+  }
+
   /** Recomputes the zone and suggested driver (e.g. after editing zones). Assigns nothing. */
   @Post('deliveries/:id/suggestion')
   @RequirePermissions(P.DELIVERIES_ASSIGN)
@@ -582,3 +603,32 @@ export class DeliveriesController {
 @Module({ imports: [SynchronizationModule], providers: [DeliveriesService], controllers: [DeliveriesController, ZonesController, DriverOpsController], exports: [DeliveriesService] })
 export class DeliveriesModule {}
 
+
+/** The order as a short text for the driver (plain lines, works in WhatsApp and SMS). */
+export function buildDriverMessage(
+  o: { wcOrderNumber: string; customerName: string | null; customerPhone: string | null; deliveryAddress: unknown; total: { sub(v: unknown): { toFixed(n: number): string } }; refundTotal: unknown; paymentMethod: string | null; paymentMethodTitle: string | null; customerNote: string | null; items: { name: string; quantity: number }[] },
+  zone: string | null,
+  driverName: string | null,
+): string {
+  const a = (o.deliveryAddress ?? {}) as Record<string, string | undefined>;
+  const address = [[a.address_1, a.address_2].filter(Boolean).join(' '), a.city, [a.state, a.postcode].filter(Boolean).join(' ')].filter((x) => x && x.trim()).join(', ');
+  const due = o.total.sub(o.refundTotal ?? 0).toFixed(2);
+  const method = (o.paymentMethod ?? '').toLowerCase();
+  const pay = method === 'cod' ? `Collect $${due} cash` : method === 'bacs' ? `$${due} by e-Transfer (EMT): check it is received` : `$${due} (${o.paymentMethodTitle ?? o.paymentMethod ?? 'payment'})`;
+  const lines = [
+    `${driverName ? `Hi ${driverName}, ` : ''}new delivery #${o.wcOrderNumber}`,
+    '',
+    `Customer: ${o.customerName ?? '-'}`,
+    ...(o.customerPhone ? [`Phone: ${o.customerPhone}`] : []),
+    `Address: ${address || '-'}`,
+    ...(zone ? [`Zone: ${zone}`] : []),
+    ...(address ? [`Map: https://maps.google.com/?q=${encodeURIComponent(address)}`] : []),
+    '',
+    'Items:',
+    ...o.items.map((i) => `- ${i.quantity} x ${i.name.replace(/\s+/g, ' ').trim()}`),
+    '',
+    `Payment: ${pay}`,
+    ...(o.customerNote?.trim() ? [`Note: ${o.customerNote.trim()}`] : []),
+  ];
+  return lines.join('\n');
+}
