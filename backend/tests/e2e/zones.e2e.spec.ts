@@ -6,6 +6,9 @@ import { wooOrder } from '../fixtures/woo';
  * New order → zone matched from the delivery address → suggested driver → admins notified →
  * admin assigns → driver notified → delivered → profit frozen, owner notified, settlement with stock.
  */
+/** A website order time a few minutes ago (only orders under 6 hours old raise a "new order" alert). */
+const recent = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString().slice(0, 19);
+
 describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () => {
   let h: Harness;
   let downtown: number;
@@ -31,9 +34,9 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
   });
 
   it('a new order gets the zone and suggested driver, and admins are told', async () => {
-    await signedWebhook(h, 'order.created', wooOrder({ id: 3001, postcode: 'M5V 2T6', created: '2026-12-15T15:00:00' })).expect(200);
-    await signedWebhook(h, 'order.created', wooOrder({ id: 3002, postcode: 'L4Z 9Z9', city: 'Mississauga', created: '2026-12-15T15:05:00' })).expect(200);
-    await signedWebhook(h, 'order.created', wooOrder({ id: 3003, postcode: 'V8W 1A1', city: 'Victoria', created: '2026-12-15T15:10:00' })).expect(200);
+    await signedWebhook(h, 'order.created', wooOrder({ id: 3001, postcode: 'M5V 2T6', created: recent(10) })).expect(200);
+    await signedWebhook(h, 'order.created', wooOrder({ id: 3002, postcode: 'L4Z 9Z9', city: 'Mississauga', created: recent(5) })).expect(200);
+    await signedWebhook(h, 'order.created', wooOrder({ id: 3003, postcode: 'V8W 1A1', city: 'Victoria', created: recent(1) })).expect(200);
     await tick(h);
 
     const j1 = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 3001 } }, include: { zone: true } });

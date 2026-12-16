@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { holderOf, packKey, trackedLines } from './driver-packs';
+import { holderOf, manualStockSummary, packKey, trackedLines } from './driver-packs';
+import { NotificationsService } from '../notifications/notifications.service';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -17,9 +18,10 @@ import { loadBlockList, phoneKey } from '../customers/blocking';
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
 const lineSchema = z
   .object({
-    wcProductId: z.number().int().positive(),
-    /** A size of the product; 0 for a simple product or a custom weight. */
-    wcVariationId: z.number().int().min(0).default(0),
+    /** Website product; negative = an "Other items" line of the driver's sheet (its id as the sheet gives it). */
+    wcProductId: z.number().int().refine((v) => v !== 0, 'Choose a product'),
+    /** A size of the product; 0 for a simple product or a custom weight; negative for an "Other items" line. */
+    wcVariationId: z.number().int().default(0),
     quantity: z.number().int().positive().max(1000).default(1),
     /** Custom weight from the product's gram pool (instead of a size). */
     grams: z.number().positive().max(100000).optional(),
@@ -39,11 +41,13 @@ const createSchema = z.object({
   /** Driver who delivers it: lines on their stock sheet come off the sheet instead of the main stock. */
   driverId: z.number().int().positive().optional(),
   paymentMethod: z.enum(['CASH', 'EMT', 'OTHER']).optional(),
+  /** The driver still has to deliver it: stock is taken when it is marked delivered (needs a driver). */
+  deliverLater: z.boolean().default(false),
 });
 const listSchema = z.object({
   days: z.coerce.number().int().min(1).max(366).default(30),
   q: z.string().trim().max(80).optional(),
-  status: z.enum(['ACTIVE', 'VOIDED', 'all']).default('all'),
+  status: z.enum(['ACTIVE', 'VOIDED', 'PENDING', 'all']).default('all'),
 });
 const lookupSchema = z.object({ phone: z.string().trim().min(7).max(40) });
 const voidSchema = z.object({ reason: z.string().min(1).max(255) });
@@ -62,6 +66,7 @@ export class ManualSalesController {
     private readonly ledger: InventoryLedgerService,
     private readonly audit: AuditService,
     private readonly queue: SyncQueueService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   @Get()
@@ -79,15 +84,16 @@ export class ManualSalesController {
     }
     const rows = await this.prisma.manualSale.findMany({ where, include: { lines: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
     // Summary always counts every non-cancelled order of the period, whatever the filter.
-    const all = q.status === 'all' && !q.q ? rows : await this.prisma.manualSale.findMany({ where: { createdAt: { gte: since }, status: 'ACTIVE' }, select: { total: true, costTotal: true, status: true } });
-    const active = all.filter((r) => r.status === 'ACTIVE');
+    const all = q.status === 'all' && !q.q ? rows : await this.prisma.manualSale.findMany({ where: { createdAt: { gte: since }, status: { not: 'VOIDED' } }, select: { total: true, costTotal: true, status: true } });
+    const active = all.filter((r) => r.status !== 'VOIDED');
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const blocks = await loadBlockList(this.prisma);
     return {
       summary: {
         count: active.length,
-        today: rows.filter((r) => r.status === 'ACTIVE' && r.createdAt >= startOfToday).length,
+        today: rows.filter((r) => r.status !== 'VOIDED' && r.createdAt >= startOfToday).length,
+        waiting: rows.filter((r) => r.status === 'PENDING').length,
         total: showMoney ? active.reduce((a, r) => a.add(r.total), dec(0)).toFixed(2) : undefined,
         profit: showMoney && active.every((r) => r.costTotal != null) ? active.reduce((a, r) => a.add(r.total).sub(r.costTotal ?? 0), dec(0)).toFixed(2) : undefined,
       },
@@ -120,7 +126,7 @@ export class ManualSalesController {
       city: customer?.city ?? null,
       customerId: showCustomer ? customer?.id ?? null : null,
       websiteOrders: customer?.orderCount ?? 0,
-      messageOrders: mine.filter((x) => x.status === 'ACTIVE').length,
+      messageOrders: mine.filter((x) => x.status !== 'VOIDED').length,
       blocked: customer?.blockedAt ? { reason: customer.blockedReason } : (await loadBlockList(this.prisma)).match({ customerRefId: null, customerPhone: q.phone }) ? { reason: null } : null,
       lastOrder: last ? { number: `M${last.id}`, createdAt: last.createdAt.toISOString(), lines: last.lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId, name: l.name, quantity: l.quantity, grams: l.grams?.toString() ?? null, lineTotal: l.lineTotal.toFixed(2) })) } : null,
     };
@@ -134,15 +140,29 @@ export class ManualSalesController {
     const existing = await this.prisma.manualSale.findUnique({ where: { idempotencyKey: idem }, include: { lines: true } });
     if (existing) return this.view(existing, true);
 
-    const products = await this.prisma.productCache.findMany({ where: { wcProductId: { in: [...new Set(b.lines.map((l) => l.wcProductId))] } }, include: { variations: true } });
+    if (b.deliverLater && !b.driverId) throw new BadRequestException('Choose the driver who delivers it');
+    if (b.lines.some((l) => l.wcProductId < 0) && !b.driverId) throw new BadRequestException("Items from a driver's sheet need that driver");
+    const products = await this.prisma.productCache.findMany({ where: { wcProductId: { in: [...new Set(b.lines.filter((l) => l.wcProductId > 0).map((l) => l.wcProductId))] } }, include: { variations: true } });
+    const holder = b.driverId ? await holderOf(this.prisma, b.driverId) : null;
     const sale = await this.prisma.$transaction(async (tx) => {
-      const costOf = await loadCostLookup(tx, b.lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })), new Date());
+      const costOf = await loadCostLookup(tx, b.lines.filter((l) => l.wcProductId > 0).map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })), new Date());
       const prepared: {
         wcProductId: number; wcVariationId: number; name: string; quantity: number; grams: number | null;
         unitPrice: Prisma.Decimal; lineTotal: Prisma.Decimal; unitCost: Prisma.Decimal | null; stockDelta: number;
         target: { wcProductId: number; wcVariationId: number };
       }[] = [];
       for (const l of b.lines) {
+        if (l.wcProductId < 0 || l.wcVariationId < 0) {
+          // An "Other items" line of the driver's sheet (papers, pipes…): no website price, the owner types it.
+          const c = await tx.driverCustomLine.findUnique({ where: { id: -(l.wcVariationId < 0 ? l.wcVariationId : l.wcProductId) } });
+          if (!c || c.holderDriverId !== holder) throw new BadRequestException("This item is not on the driver's sheet");
+          const lineTotal = l.lineTotal ? dec(l.lineTotal) : dec(0);
+          prepared.push({
+            wcProductId: l.wcProductId, wcVariationId: -c.id, name: c.size && c.size !== 'Qty' ? `${c.name} · ${c.size}` : c.name, quantity: l.quantity, grams: null,
+            unitPrice: lineTotal.div(l.quantity).toDecimalPlaces(2), lineTotal, unitCost: null, stockDelta: -l.quantity, target: { wcProductId: l.wcProductId, wcVariationId: -c.id },
+          });
+          continue;
+        }
         const p = products.find((x) => x.wcProductId === l.wcProductId);
         if (!p) throw new BadRequestException(`Unknown product ${l.wcProductId}`);
         if (l.grams) {
@@ -177,6 +197,8 @@ export class ManualSalesController {
       const created = await tx.manualSale.create({
         data: {
           idempotencyKey: idem,
+          status: b.deliverLater ? 'PENDING' : 'ACTIVE',
+          deliveredAt: b.deliverLater ? null : new Date(),
           driverId: b.driverId ?? null, paymentMethod: b.paymentMethod ?? null,
           channel: b.channel, customerName: b.customerName, customerPhone: b.customerPhone, address: b.address, note: b.note,
           total: b.total ? dec(b.total) : linesTotal,
@@ -191,30 +213,77 @@ export class ManualSalesController {
         },
         include: { lines: { orderBy: { id: 'asc' } } },
       });
-      // Lines on the delivering driver's own stock sheet leave the sheet; everything else leaves the main stock.
-      const holder = b.driverId ? await holderOf(tx, b.driverId) : null;
-      const onSheet = holder != null ? await trackedLines(tx, [holder]) : new Set<string>();
-      for (const [i, line] of created.lines.entries()) {
-        if (holder != null && !line.grams && onSheet.has(packKey(holder, line.wcProductId, line.wcVariationId))) {
-          await tx.driverPackMovement.create({ data: { holderDriverId: holder, wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, type: 'SALE', quantityDelta: -line.quantity, reference: `pack:manual:${created.id}:line:${line.id}`, actorUserId: u.id, note: `Phone order M${created.id}` } });
-          continue;
-        }
-        await this.ledger.post(tx, {
-          wcProductId: prepared[i].target.wcProductId,
-          wcVariationId: prepared[i].target.wcVariationId,
-          label: line.name,
-          type: 'SALE',
-          quantityDelta: line.stockDelta,
-          reference: `manual:${created.id}:line:${line.id}`,
-          actorUserId: u.id,
-          note: `Message order M${created.id}${b.customerName ? ` (${b.customerName})` : ''}`,
-        });
-      }
+      if (!b.deliverLater) await this.takeStock(tx, created, u.id);
       await this.audit.record({ actorUserId: u.id, action: 'manual_sale.create', entityType: 'manual_sale', entityId: created.id, after: { ...b, total: created.total.toString() } }, tx);
       return created;
     });
     void this.queue.pushStockStatusDiffs().catch(() => undefined);
+    if (sale.status === 'ACTIVE' && sale.driverId) return { ...this.view(sale, true), stockSummary: (await manualStockSummary(this.prisma, sale.id)).text };
     return this.view(sale, true);
+  }
+
+  /**
+   * The driver handed a waiting phone order to the customer: its stock comes off now (lines on the driver's sheet
+   * leave the sheet, the rest the main stock) and the owners get a notification of what was taken.
+   */
+  @Post(':id/deliver')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async deliver(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
+    const { sale, changed } = await this.prisma.$transaction(async (tx) => {
+      const s = await tx.manualSale.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } });
+      if (!s) throw new NotFoundException('Unknown message order');
+      if (s.status === 'VOIDED') throw new BadRequestException('This order was cancelled');
+      if (s.status === 'ACTIVE') return { sale: s, changed: false };
+      const moved = await tx.manualSale.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'ACTIVE', deliveredAt: new Date() } });
+      if (moved.count === 0) return { sale: s, changed: false };
+      await this.takeStock(tx, s, u.id);
+      await this.audit.record({ actorUserId: u.id, action: 'manual_sale.deliver', entityType: 'manual_sale', entityId: id }, tx);
+      return { sale: (await tx.manualSale.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } }))!, changed: true };
+    });
+    const summary = await manualStockSummary(this.prisma, id);
+    if (changed) {
+      void this.queue.pushStockStatusDiffs().catch(() => undefined);
+      await this.notifications
+        .notifyRoles(['ADMINISTRATOR'], 'delivery.completed', `✅ M${id} delivered${summary.driverName ? ` by ${summary.driverName}` : ''} · stock updated`, `manual.delivered:${id}`, { body: summary.text || undefined })
+        .catch(() => undefined);
+    }
+    return { ...this.view(sale, true), stockSummary: summary.text };
+  }
+
+  /**
+   * Takes a phone order's stock: lines on the delivering driver's own sheet (website products or "Other items") leave
+   * the sheet; everything else leaves the main stock. Each line is posted once (references are unique).
+   */
+  private async takeStock(tx: Prisma.TransactionClient, sale: Prisma.ManualSaleGetPayload<{ include: { lines: true } }>, actor: number) {
+    const holder = sale.driverId ? await holderOf(tx, sale.driverId) : null;
+    const onSheet = holder != null ? await trackedLines(tx, [holder]) : new Set<string>();
+    const note = `Phone order M${sale.id}${sale.customerName ? ` (${sale.customerName})` : ''}`;
+    for (const line of sale.lines) {
+      const ref = `pack:manual:${sale.id}:line:${line.id}`;
+      if (line.wcProductId < 0 || line.wcVariationId < 0) {
+        if (holder == null) continue;
+        const c = await tx.driverCustomLine.findUnique({ where: { id: -line.wcVariationId } });
+        const done = await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, type: 'SALE', quantityDelta: -line.quantity, reference: ref, actorUserId: actor, note }], skipDuplicates: true });
+        if (done.count && c && c.holderDriverId === holder) await tx.driverCustomLine.update({ where: { id: c.id }, data: { quantity: { decrement: line.quantity } } });
+        continue;
+      }
+      if (holder != null && !line.grams && onSheet.has(packKey(holder, line.wcProductId, line.wcVariationId))) {
+        await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, type: 'SALE', quantityDelta: -line.quantity, reference: ref, actorUserId: actor, note }], skipDuplicates: true });
+        continue;
+      }
+      const target = line.grams ? { wcProductId: line.wcProductId, wcVariationId: 0 } : ((await resolveTarget(tx, line.wcProductId, line.wcVariationId)) ?? { wcProductId: line.wcProductId, wcVariationId: line.wcVariationId });
+      await this.ledger.post(tx, {
+        wcProductId: target.wcProductId,
+        wcVariationId: target.wcVariationId,
+        label: line.name,
+        type: 'SALE',
+        quantityDelta: line.stockDelta,
+        reference: `manual:${sale.id}:line:${line.id}`,
+        actorUserId: actor,
+        note,
+      });
+    }
   }
 
   /** Undo a message order entered by mistake or cancelled before the goods left: its stock goes back. */
@@ -241,6 +310,12 @@ export class ManualSalesController {
       }
       const sheetSales = await tx.driverPackMovement.findMany({ where: { type: 'SALE', reference: { in: s.lines.map((l) => `pack:manual:${s.id}:line:${l.id}`) } } });
       for (const m of sheetSales) {
+        if (m.wcVariationId < 0 || m.wcProductId < 0) {
+          const back = await tx.driverPackMovement.createMany({ data: [{ holderDriverId: m.holderDriverId, wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, type: 'SALE_REVERSAL', quantityDelta: -m.quantityDelta, reference: `${m.reference}:void`, actorUserId: u.id, note: `Phone order M${s.id} cancelled` }], skipDuplicates: true });
+          const c = await tx.driverCustomLine.findUnique({ where: { id: -m.wcVariationId } });
+          if (back.count && c && c.holderDriverId === m.holderDriverId) await tx.driverCustomLine.update({ where: { id: c.id }, data: { quantity: { increment: -m.quantityDelta } } });
+          continue;
+        }
         await tx.driverPackMovement.createMany({ data: [{ holderDriverId: m.holderDriverId, wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, type: 'SALE_REVERSAL', quantityDelta: -m.quantityDelta, reference: `${m.reference}:void`, actorUserId: u.id, note: `Phone order M${s.id} cancelled` }], skipDuplicates: true });
       }
       const updated = await tx.manualSale.update({ where: { id }, data: { status: 'VOIDED', voidedAt: new Date(), voidedBy: u.id, voidReason: b.reason }, include: { lines: { orderBy: { id: 'asc' } } } });
@@ -263,17 +338,20 @@ export class ManualSalesController {
       note: s.note,
       createdAt: s.createdAt.toISOString(),
       voidReason: s.voidReason,
+      deliveredAt: s.deliveredAt?.toISOString() ?? null,
       driverId: s.driverId,
       paymentMethod: s.paymentMethod,
       total: s.total.toFixed(2),
       cost: showMoney ? s.costTotal?.toFixed(2) ?? null : null,
       profit: showMoney && s.costTotal != null ? s.total.sub(s.costTotal).toFixed(2) : null,
       lines: s.lines.map((l) => ({
+        wcProductId: l.wcProductId,
+        wcVariationId: l.wcVariationId,
         name: l.name,
         quantity: l.quantity,
         grams: l.grams?.toString() ?? null,
         lineTotal: l.lineTotal.toFixed(2),
-        stockUsed: l.grams ? `${l.grams} g` : Math.abs(l.stockDelta) !== l.quantity ? `${Math.abs(l.stockDelta) / GRAM_SCALE} g` : `${l.quantity} pcs`,
+        stockUsed: s.status === 'PENDING' ? `${l.quantity} pcs (when delivered)` : l.grams ? `${l.grams} g` : Math.abs(l.stockDelta) !== l.quantity ? `${Math.abs(l.stockDelta) / GRAM_SCALE} g` : `${l.quantity} pcs`,
       })),
     };
   }

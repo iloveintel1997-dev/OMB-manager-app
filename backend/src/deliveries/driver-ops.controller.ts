@@ -315,7 +315,7 @@ export class DriverOpsController {
   @RequirePermissions(P.DELIVERIES_OWN)
   async myInventory(@CurrentUser() u: AuthUser) {
     if (u.driverId == null) throw new ForbiddenException('No driver profile linked to this account');
-    return this.sheetView(u.driverId);
+    return this.sheetView(u.driverId, false);
   }
 
   // ── helpers ──
@@ -348,7 +348,7 @@ export class DriverOpsController {
   }
 
   /** The sheet as the app shows it: sections (website categories) with size columns, like the spreadsheets. */
-  private async sheetView(driverId: number) {
+  private async sheetView(driverId: number, withPrices = true) {
     const d = await this.prisma.driver.findUnique({ where: { id: driverId }, select: { id: true, name: true, stockHolderId: true } });
     if (!d) throw new NotFoundException('Unknown driver');
     const holderId = d.stockHolderId ?? d.id;
@@ -359,6 +359,12 @@ export class DriverOpsController {
     const waiting = await packsForOrders(this.prisma, team.map((t) => t.id));
     const productIds = [...new Set([...tracked].map((k) => Number(k.split(':')[1])))];
     const catalog = productIds.length ? await loadCatalog(this.prisma, productIds) : [];
+    // Website prices, so a phone order can be filled from this sheet.
+    const priceOf = new Map<string, string>();
+    if (productIds.length && withPrices) {
+      for (const p of await this.prisma.productCache.findMany({ where: { wcProductId: { in: productIds } }, select: { wcProductId: true, price: true } })) if (p.price != null) priceOf.set(`${p.wcProductId}:0`, p.price.toFixed(2));
+      for (const v of await this.prisma.productVariationCache.findMany({ where: { wcProductId: { in: productIds } }, select: { wcProductId: true, wcVariationId: true, price: true } })) if (v.price != null) priceOf.set(`${v.wcProductId}:${v.wcVariationId}`, v.price.toFixed(2));
+    }
     const sections = new Map<string, { title: string; columns: Set<string>; rows: unknown[] }>();
     let packs = 0;
     let low = 0;
@@ -372,7 +378,7 @@ export class DriverOpsController {
           const forOrders = waiting.get(k) ?? 0;
           if (on) packs += Math.max(0, qty);
           if (on && qty - forOrders <= 0) low++;
-          return { wcVariationId: v.wcVariationId, option: shortSize(v.option), onSheet: on, qty: on ? qty : null, forOrders };
+          return { wcVariationId: v.wcVariationId, option: shortSize(v.option), onSheet: on, qty: on ? qty : null, forOrders, ...(withPrices ? { price: priceOf.get(k) ?? null } : {}) };
         })
         .sort((a, c) => sizeRank(a.option) - sizeRank(c.option));
       const sec = sections.get(p.section) ?? { title: p.section, columns: new Set<string>(), rows: [] };
@@ -391,8 +397,9 @@ export class DriverOpsController {
         const cells = group
           .map((c) => {
             packs += Math.max(0, c.quantity);
-            if (c.quantity <= 0) low++;
-            return { wcVariationId: -c.id, option: c.size, onSheet: true, qty: c.quantity, forOrders: 0 };
+            const forOrders = waiting.get(`${-group[0].id}:${-c.id}`) ?? 0;
+            if (c.quantity - forOrders <= 0) low++;
+            return { wcVariationId: -c.id, option: c.size, onSheet: true, qty: c.quantity, forOrders };
           })
           .sort((a, c) => sizeRank(a.option) - sizeRank(c.option));
         cells.forEach((c) => sec.columns.add(c.option));

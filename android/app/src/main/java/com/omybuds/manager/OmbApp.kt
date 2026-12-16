@@ -10,6 +10,7 @@ class OmbApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        com.omybuds.manager.util.CrashReporter.install(this)
         container = AppContainer(this)
         Push.init(this)
     }

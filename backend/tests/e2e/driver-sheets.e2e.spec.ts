@@ -30,7 +30,7 @@ describe('Driver stock sheets and shifts (e2e)', () => {
   });
   afterAll(async () => h.close());
 
-  type Cell = { wcVariationId: number; option: string; qty: number | null; forOrders: number; onSheet: boolean };
+  type Cell = { wcVariationId: number; option: string; qty: number | null; forOrders: number; onSheet: boolean; price?: string | null };
   type Sheet = { holder: { id: number }; team: { id: number }[]; totals: { packs: number }; sections: { title: string; columns: string[]; rows: { wcProductId: number; name: string; cells: Cell[] }[] }[] };
   const sheet = async (driverId = h.driverIds.driver) => (await h.http().get(`/drivers/${driverId}/inventory`).set(auth(h.tokens.admin)).expect(200)).body as Sheet;
   const cell = (s: Sheet, p: number, v: number) => s.sections.flatMap((x) => x.rows).find((r) => r.wcProductId === p)?.cells.find((c) => c.wcVariationId === v);
@@ -92,6 +92,46 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     expect(cell(await sheet(), 1200, 1202)).toMatchObject({ qty: 0 });
     await h.http().post(`/manual-sales/${other.id}/void`).set(auth(h.tokens.admin)).send({ reason: 'mistake' }).expect(200);
     expect(cell(await sheet(), 1200, 1202)).toMatchObject({ qty: 1 });
+  });
+
+  it('a phone order saved for the driver waits; marking it delivered takes it off their sheet (also Other items)', async () => {
+    await post(`/drivers/${h.driverIds.driver}/inventory/add`, { wcProductId: 1200, lines: [{ wcVariationId: 1203, quantity: 4 }] }).expect(200);
+    const papers = await h.prisma.driverCustomLine.create({ data: { holderDriverId: h.driverIds.driver, name: 'Rolling Papers', size: 'Qty', quantity: 6 } });
+    const s0 = await sheet();
+    expect(cell(s0, 1200, 1203)).toMatchObject({ qty: 4, price: '260.00' });
+    const pool = await onHand(poolId);
+    const sale = (await post('/manual-sales', {
+      driverId: h.driverIds.driver, paymentMethod: 'CASH', deliverLater: true, customerName: 'Wait',
+      lines: [{ wcProductId: 1200, wcVariationId: 1203, quantity: 1 }, { wcProductId: -papers.id, wcVariationId: -papers.id, quantity: 2, lineTotal: '6.00' }],
+    }).expect(200)).body;
+    expect(sale).toMatchObject({ status: 'PENDING', total: '266.00' });
+    // Nothing taken yet: reserved for the order.
+    const s1 = await sheet();
+    expect(cell(s1, 1200, 1203)).toMatchObject({ qty: 4, forOrders: 1 });
+    expect(cell(s1, -papers.id, -papers.id)).toMatchObject({ qty: 6, forOrders: 2 });
+    const done = (await h.http().post(`/manual-sales/${sale.id}/deliver`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(done.status).toBe('ACTIVE');
+    expect(done.stockSummary).toContain('Rolling Papers −2 (4 left)');
+    const s2 = await sheet();
+    expect(cell(s2, 1200, 1203)).toMatchObject({ qty: 3, forOrders: 0 });
+    expect(cell(s2, -papers.id, -papers.id)).toMatchObject({ qty: 4 });
+    expect(await onHand(poolId)).toBe(pool); // not taken twice from the main stock
+    // A second tap changes nothing.
+    await h.http().post(`/manual-sales/${sale.id}/deliver`).set(auth(h.tokens.admin)).expect(200);
+    expect(cell(await sheet(), -papers.id, -papers.id)).toMatchObject({ qty: 4 });
+    // Cancelling a delivered one puts it back; a waiting one needs a driver.
+    await h.http().post(`/manual-sales/${sale.id}/void`).set(auth(h.tokens.admin)).send({ reason: 'returned' }).expect(200);
+    const s3 = await sheet();
+    expect(cell(s3, 1200, 1203)).toMatchObject({ qty: 4 });
+    expect(cell(s3, -papers.id, -papers.id)).toMatchObject({ qty: 6 });
+    await post('/manual-sales', { deliverLater: true, lines: [{ wcProductId: 1100, quantity: 1 }] }).expect(400);
+    // Waiting then cancelled: nothing was taken, nothing comes back.
+    const w = (await post('/manual-sales', { driverId: h.driverIds.driver, deliverLater: true, lines: [{ wcProductId: -papers.id, wcVariationId: -papers.id, quantity: 1 }] }).expect(200)).body;
+    await h.http().post(`/manual-sales/${w.id}/void`).set(auth(h.tokens.admin)).send({ reason: 'no' }).expect(200);
+    expect(cell(await sheet(), -papers.id, -papers.id)).toMatchObject({ qty: 6 });
+    await h.http().post(`/manual-sales/${w.id}/deliver`).set(auth(h.tokens.admin)).expect(400);
+    await h.prisma.driverCustomLine.delete({ where: { id: papers.id } });
+    await post(`/drivers/${h.driverIds.driver}/inventory/remove`, { wcProductId: 1200, wcVariationId: 1203 }).expect(200);
   });
 
   it('two drivers working as a pair share one sheet', async () => {

@@ -47,6 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import com.omybuds.manager.data.api.SheetCell
+import com.omybuds.manager.data.api.SheetRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -99,6 +102,8 @@ private data class DraftLine(
     val grams: Double?,
     val quantity: Int,
     val lineTotal: BigDecimal,
+    /** Picked from the driver's stock ("Other items" lines only exist there). */
+    val fromSheet: Boolean = false,
 ) {
     val title: String get() = product.name + when {
         grams != null -> " · ${fmtNum(grams)} g"
@@ -123,6 +128,18 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val canEdit = me.can(Perm.INVENTORY_APPROVE)
+    var delivering by remember { mutableStateOf<Int?>(null) }
+    fun deliver(sale: ManualSale) {
+        delivering = sale.id
+        scope.launch {
+            message = try {
+                val r = api.deliverManualSale(sale.id)
+                loader.reload()
+                tf("%s delivered. Stock updated.", sale.number) + (r.stockSummary?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+            } catch (e: Exception) { e.userMessage() }
+            delivering = null
+        }
+    }
     val driverNames = rememberLoader("ms-names") { runCatching { api.drivers().items.associate { it.id to it.name } }.getOrDefault(emptyMap()) }
 
     Box(Modifier.fillMaxSize()) {
@@ -139,11 +156,12 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
                             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.padding(top = 6.dp)) {
                                 SummaryFigure(t("Today"), data.summary.today.toString())
                                 SummaryFigure(t("Orders"), data.summary.count.toString())
+                                if (data.summary.waiting > 0) SummaryFigure(t("Waiting"), data.summary.waiting.toString())
                                 data.summary.total?.let { SummaryFigure(t("Sales"), Fmt.money(it)) }
                                 data.summary.profit?.let { SummaryFigure(t("Gross profit"), Fmt.money(it)) }
                             }
                             Text(
-                                t("For orders by text, WhatsApp or phone. Stock is taken from Inventory as soon as you save."),
+                                t("For orders by text, WhatsApp or phone. Pick the driver and add products from their stock: it comes off their stock when you mark the order delivered."),
                                 color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp),
                             )
                         }
@@ -157,13 +175,15 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     )
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("all" to "All", "ACTIVE" to "Active", "VOIDED" to "Cancelled").forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(t(l)) }) }
+                        listOf("all" to "All", "PENDING" to "Waiting for delivery", "ACTIVE" to "Delivered", "VOIDED" to "Cancelled").forEach { (v, l) -> FilterChip(selected = status == v, onClick = { status = v }, label = { Text(t(l)) }) }
                         listOf(7, 30, 90).forEach { d -> FilterChip(selected = days == d, onClick = { days = d }, label = { Text(tf("%s days", d)) }) }
                     }
                 }
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
                 if (data.items.isEmpty()) item { EmptyBox(if (submitted.isNotBlank()) t("No match") else t("No message orders yet")) }
-                items(data.items, key = { it.id }) { s -> ManualSaleCard(s, canEdit, (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.get(s.driverId)) { voiding = s } }
+                items(data.items, key = { it.id }) { s ->
+                    ManualSaleCard(s, canEdit, (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.get(s.driverId), delivering = delivering == s.id, onDeliver = if (canEdit) ({ deliver(s) }) else null) { voiding = s }
+                }
                 item { Spacer(Modifier.height(88.dp)) }
             }
         }
@@ -178,7 +198,7 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
 
     if (editing) ManualSaleEditor(api, onDismiss = { editing = false }) { saved ->
         editing = false
-        message = tf("Saved %s. Stock was taken from Inventory.", saved.number)
+        message = savedMessage(saved)
         loader.reload()
     }
     voiding?.let { s ->
@@ -189,7 +209,7 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
             title = { Text(tf("Cancel %s?", s.number)) },
             text = {
                 Column {
-                    Text(t("Only if the goods did not leave. Its stock goes back into Inventory."))
+                    Text(if (s.status == "PENDING") t("Nothing was taken from stock yet.") else t("Only if the goods did not leave. Its stock goes back into Inventory."))
                     OutlinedTextField(reason, { reason = it }, label = { Text(t("Reason")) }, singleLine = true, modifier = Modifier.padding(top = 8.dp))
                 }
             },
@@ -220,8 +240,9 @@ private fun SummaryFigure(label: String, value: String) {
 }
 
 @Composable
-internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, onVoid: () -> Unit) {
+internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, delivering: Boolean = false, onDeliver: (() -> Unit)? = null, onVoid: () -> Unit) {
     val voided = s.status == "VOIDED"
+    val waiting = s.status == "PENDING"
     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,6 +279,23 @@ internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String?
                 Text(tf("Stock used: %s", l.stockUsed), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+            if (waiting) {
+                Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFFFF3E0), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text(
+                        "⏳ " + (driverName?.let { tf("Waiting for %s to deliver. Stock comes off when you mark it delivered.", it) } ?: t("Waiting for delivery.")),
+                        style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A4B00), modifier = Modifier.padding(10.dp),
+                    )
+                }
+                if (onDeliver != null) Button(
+                    onClick = onDeliver, enabled = !delivering,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFF57C00), contentColor = Color.White),
+                    elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp),
+                ) {
+                    if (delivering) CircularProgressIndicator(Modifier.width(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text("✓ " + t("Mark delivered"), fontWeight = FontWeight.Bold)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 if (s.profit != null && !voided) Text(tf("Profit %s", Fmt.money(s.profit)), color = Color(0xFF2E7D32), fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
@@ -287,6 +325,8 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
     val totalOk = totalText.isBlank() || totalText.toBigDecimalOrNull() != null
     var lookup by remember { mutableStateOf<ManualCustomerLookup?>(null) }
     var driverId by remember { mutableStateOf<Int?>(null) }
+    var deliverLater by remember { mutableStateOf(true) }
+    var pickFromAll by remember { mutableStateOf(false) }
     var pay by remember { mutableStateOf("CASH") }
     val drivers = rememberLoader("ms-drivers") { runCatching { api.drivers().items.filter { it.employmentStatus == "ACTIVE" } }.getOrDefault(emptyList()) }
     // Look the number up once it is complete (10+ digits), after a short pause in typing.
@@ -341,8 +381,28 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
                     OutlinedTextField(name, { name = it }, label = { Text(t("Customer name (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(address, { address = it }, label = { Text(t("Address (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
+                    val driverList = (drivers.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
+                    if (driverList.isNotEmpty()) {
+                        Text(t("Driver who delivers"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = driverId == null, onClick = { driverId = null; lines.removeAll { it.fromSheet } }, label = { Text(t("No driver")) })
+                            driverList.forEach { d -> FilterChip(selected = driverId == d.id, onClick = { if (driverId != d.id) lines.removeAll { it.fromSheet }; driverId = d.id }, label = { Text(d.name) }) }
+                        }
+                        if (driverId != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(t("The driver delivers it later"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (deliverLater) t("Stock comes off the driver's stock when you mark it delivered.") else t("Already delivered: stock comes off now."),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = deliverLater, onCheckedChange = { deliverLater = it })
+                            }
+                        }
+                    }
                     Text(t("Products"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-                    if (lines.isEmpty()) Text(t("Add the products the customer asked for."), style = MaterialTheme.typography.bodySmall)
+                    if (lines.isEmpty()) Text(if (driverId != null) t("Add products from the driver's stock.") else t("Add the products the customer asked for."), style = MaterialTheme.typography.bodySmall)
                     lines.forEachIndexed { i, l ->
                         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -354,7 +414,14 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
                             }
                         }
                     }
-                    OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
+                    val chosenDriver = driverList.find { it.id == driverId }
+                    if (chosenDriver != null) {
+                        Button(
+                            onClick = { pickFromAll = false; picking = true }, modifier = Modifier.fillMaxWidth(),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Brand),
+                        ) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(tf("Add from %s's stock", chosenDriver.name)) }
+                        TextButton(onClick = { pickFromAll = true; picking = true }, modifier = Modifier.fillMaxWidth()) { Text(t("Product not on the driver's stock (main stock)")) }
+                    } else OutlinedButton(onClick = { pickFromAll = true; picking = true }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(t("Add product"))
                     }
 
@@ -368,15 +435,6 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
                     Text(t("Customer pays by"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("CASH" to "Cash", "EMT" to "EMT", "OTHER" to "Other").forEach { (v, l) -> FilterChip(selected = pay == v, onClick = { pay = v }, label = { Text(t(l)) }) }
-                    }
-                    val driverList = (drivers.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
-                    if (driverList.isNotEmpty()) {
-                        Text(t("Driver (optional)"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = driverId == null, onClick = { driverId = null }, label = { Text(t("No driver")) })
-                            driverList.forEach { d -> FilterChip(selected = driverId == d.id, onClick = { driverId = d.id }, label = { Text(d.name) }) }
-                        }
-                        if (driverId != null) Text(t("Counts in the driver's shift. Products they carry come out of their bag."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     OutlinedTextField(note, { note = it }, label = { Text(t("Note (optional)")) }, modifier = Modifier.fillMaxWidth())
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -400,6 +458,7 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
                                         total = totalText.trim().ifBlank { null }?.toBigDecimalOrNull()?.plain(),
                                         driverId = driverId,
                                         paymentMethod = pay,
+                                        deliverLater = driverId != null && deliverLater,
                                     ),
                                 )
                                 onSaved(saved)
@@ -412,12 +471,17 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
                     modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
                 ) {
                     if (busy) CircularProgressIndicator(Modifier.width(20.dp), color = Color.White, strokeWidth = 2.dp)
-                    else Text(tf("Save and take from stock · %s", Fmt.money((totalText.toBigDecimalOrNull() ?: sum).plain())))
+                    else Text(
+                        if (driverId != null && deliverLater) tf("Save · driver delivers · %s", Fmt.money((totalText.toBigDecimalOrNull() ?: sum).plain()))
+                        else tf("Save and take from stock · %s", Fmt.money((totalText.toBigDecimalOrNull() ?: sum).plain())),
+                    )
                 }
             }
         }
     }
-    if (picking) ProductPicker(api, onDismiss = { picking = false }) { line -> lines.add(line); picking = false }
+    val pickDriver = driverId
+    if (picking && pickDriver != null && !pickFromAll) DriverStockPicker(api, pickDriver, onDismiss = { picking = false }, onOther = { pickFromAll = true }) { line -> lines.add(line); picking = false }
+    else if (picking) ProductPicker(api, onDismiss = { picking = false }) { line -> lines.add(line); picking = false }
 }
 
 /** Search a product, choose a size (or a custom weight in grams), quantity and price. */
@@ -522,4 +586,93 @@ private fun LineForm(p: StockProduct, onBack: () -> Unit, onAdd: (DraftLine) -> 
             onAdd(DraftLine(p, if (custom) null else size, if (custom) grams else null, if (custom) 1 else qty, price!!))
         }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Brand), modifier = Modifier.fillMaxWidth()) { Text(t("Add to order")) }
     }
+}
+
+/** What to tell the owner once a phone order is saved. */
+internal fun savedMessage(saved: ManualSale): String =
+    if (saved.status == "PENDING") tf("Saved %s. Waiting for the driver: mark it delivered when they drop it off.", saved.number)
+    else tf("Saved %s. Stock was taken from Inventory.", saved.number) + (saved.stockSummary?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+
+/**
+ * Pick from what the driver carries: their stock sheet (website products and "Other items"), with how many they have
+ * left and what is already promised to orders.
+ */
+@Composable
+private fun DriverStockPicker(api: OmbApi, driverId: Int, onDismiss: () -> Unit, onOther: () -> Unit, onAdd: (DraftLine) -> Unit) {
+    val loader = rememberLoader("pick-sheet", driverId) { api.driverSheet(driverId) }
+    var query by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf<Pair<SheetRow, SheetCell>?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(chosen?.let { (r, c) -> r.name + if (c.option != "Qty") " · " + c.option else "" } ?: t("Driver's stock")) },
+        text = {
+            val pick = chosen
+            if (pick == null) {
+                Column {
+                    OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(t("Search product")) }, leadingIcon = { Icon(Icons.Filled.Search, null) }, modifier = Modifier.fillMaxWidth())
+                    Box(Modifier.heightIn(max = 440.dp).padding(top = 8.dp)) {
+                        LoadView(loader) { sheet ->
+                            val rows = sheet.sections.flatMap { it.rows }
+                                .filter { r -> query.isBlank() || r.name.contains(query.trim(), ignoreCase = true) }
+                                .mapNotNull { r -> r.cells.filter { it.onSheet && it.qty != null }.takeIf { it.isNotEmpty() }?.let { r to it } }
+                            LazyColumn {
+                                if (rows.isEmpty()) item { Text(t("Nothing on this driver's stock."), modifier = Modifier.padding(vertical = 8.dp)) }
+                                items(rows.size) { i ->
+                                    val (r, cells) = rows[i]
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                        Text(r.name, fontWeight = FontWeight.SemiBold)
+                                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            cells.forEach { c ->
+                                                val free = (c.qty ?: 0) - c.forOrders
+                                                val (bg, fg) = StockColors.of(c.qty ?: 0, c.forOrders)
+                                                Surface(onClick = { chosen = r to c }, shape = RoundedCornerShape(10.dp), color = bg) {
+                                                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(if (c.option == "Qty") t("Qty") else c.option.replace("1/4", "¼").replace("1/2", "½").replace("1/8", "⅛"), color = fg, style = MaterialTheme.typography.labelMedium)
+                                                        Text("  ${c.qty}", color = fg, fontWeight = FontWeight.Bold)
+                                                        if (c.forOrders > 0) Text(" (" + tf("%s free", free) + ")", color = fg, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = onOther) { Text(t("Product not on the driver's stock (main stock)")) }
+                }
+            } else {
+                val (r, c) = pick
+                var qty by remember(pick) { mutableStateOf(1) }
+                val unit = c.price?.toBigDecimalOrNull()
+                var priceText by remember(pick) { mutableStateOf(unit?.plain() ?: "") }
+                LaunchedEffect(qty) { if (unit != null) priceText = unit.multiply(BigDecimal(qty)).plain() }
+                val price = priceText.toBigDecimalOrNull()
+                val free = (c.qty ?: 0) - c.forOrders
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { chosen = null }) { Text("‹ " + t("Other product")) }
+                    Text(tf("On the driver's stock: %s (free %s)", c.qty ?: 0, free), style = MaterialTheme.typography.bodySmall)
+                    Text(t("Quantity"), fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { if (qty > 1) qty-- }) { Icon(Icons.Filled.Remove, "-") }
+                        Text(qty.toString(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 12.dp))
+                        IconButton(onClick = { qty++ }) { Icon(Icons.Filled.Add, "+") }
+                    }
+                    if (qty > free) Text("⚠ " + tf("Only %s free on the driver's stock.", free.coerceAtLeast(0)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        priceText, { priceText = it }, label = { Text(t("Price for this line")) }, prefix = { Text("$") }, singleLine = true,
+                        supportingText = { Text(if (unit != null) t("Website price; change it if you gave a deal.") else t("Enter what the customer pays.")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    )
+                    Button(enabled = price != null, onClick = {
+                        val variation = StockVariation(c.wcVariationId, option = if (c.option == "Qty") "" else c.option, price = c.price)
+                        onAdd(DraftLine(StockProduct(r.wcProductId, r.name), variation, null, qty, price!!, fromSheet = true))
+                    }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Brand), modifier = Modifier.fillMaxWidth()) { Text(t("Add to order")) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
 }

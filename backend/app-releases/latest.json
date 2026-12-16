@@ -1,10 +1,10 @@
 {
-  "versionCode": 20,
-  "versionName": "0.4.3",
-  "file": "omybuds-manager-20.apk",
-  "sha256": "61d9063975e4a135afc6c3066b6b143a249c236ff64fb6589d4560567eb664d7",
-  "size": 5884458,
-  "notes": "Reviews & points, edit order address, drivers' stock in Inventory, clearer stock colours, detailed notifications.",
-  "notesVi": "Duy\u1ec7t \u0111\u00e1nh gi\u00e1 & t\u1eb7ng \u0111i\u1ec3m, s\u1eeda \u0111\u1ecba ch\u1ec9 \u0111\u01a1n, kho t\u00e0i x\u1ebf trong Kho h\u00e0ng, m\u00e0u t\u1ed3n kho r\u00f5 h\u01a1n, th\u00f4ng b\u00e1o chi ti\u1ebft.",
-  "publishedAt": "2026-12-15T20:03:46.823842+00:00"
+  "versionCode": 21,
+  "versionName": "0.4.4",
+  "file": "omybuds-manager-21.apk",
+  "sha256": "6f7e72fa385f0fc14d9c579d46437da0ea0ff2753c06c7e665956ada35abe7e7",
+  "size": 5933610,
+  "notes": "Drivers' stock first with all lines; phone orders from a driver's stock, Mark delivered takes it off; automatic error reports.",
+  "notesVi": "Kho t\u00e0i x\u1ebf hi\u1ec7n tr\u01b0\u1edbc v\u00e0 \u0111\u1ee7 d\u00f2ng; \u0111\u01a1n \u0111i\u1ec7n tho\u1ea1i l\u1ea5y h\u00e0ng t\u1eeb kho t\u00e0i x\u1ebf, b\u1ea5m \u0110\u00e3 giao l\u00e0 tr\u1eeb kho; t\u1ef1 g\u1eedi b\u00e1o l\u1ed7i khi app b\u1ecb t\u1eaft.",
+  "publishedAt": "2026-12-16T00:41:09.328572+00:00"
 }

@@ -1136,8 +1136,11 @@ model DriverZone {
 }
 
 enum ManualSaleStatus {
+  /// Delivered (or handed over): its stock has been taken.
   ACTIVE
   VOIDED
+  /// Saved for a driver to deliver: stock is reserved on the driver's sheet and taken when marked delivered.
+  PENDING
 }
 
 /// Order taken outside the website (text message, WhatsApp, phone). Stock is deducted when it is saved.
@@ -1160,6 +1163,7 @@ model ManualSale {
   /// Driver who takes it to the customer (stock comes out of their bag) and how the customer pays: CASH, EMT, OTHER.
   driverId       Int?             @map("driver_id")
   paymentMethod  String?          @map("payment_method") @db.VarChar(20)
+  deliveredAt    DateTime?        @map("delivered_at")
   lines          ManualSaleLine[]
 
   @@index([createdAt])

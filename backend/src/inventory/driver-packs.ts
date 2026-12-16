@@ -81,15 +81,17 @@ export async function syncPackLine(
   return onSheet;
 }
 
-/** Packs waiting in open orders assigned to the drivers who use a sheet, per product:variation. */
+/** Packs waiting in open orders (website and phone) assigned to the drivers who use a sheet, per product:variation. */
 export async function packsForOrders(db: Db, driverIds: number[]): Promise<Map<string, number>> {
   if (!driverIds.length) return new Map();
   const lines = await db.orderItemCache.findMany({
     where: { isBundleContainer: false, order: { status: { in: ['processing', 'on-hold'] }, deliveryJob: { driverId: { in: driverIds }, status: { in: ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'] } } } },
     select: { wcProductId: true, wcVariationId: true, quantity: true },
   });
+  // Phone orders saved for these drivers and not delivered yet.
+  const phone = await db.manualSaleLine.findMany({ where: { grams: null, sale: { status: 'PENDING', driverId: { in: driverIds } } }, select: { wcProductId: true, wcVariationId: true, quantity: true } });
   const out = new Map<string, number>();
-  for (const l of lines) {
+  for (const l of [...lines, ...phone]) {
     const k = `${l.wcProductId}:${l.wcVariationId}`;
     out.set(k, (out.get(k) ?? 0) + l.quantity);
   }
@@ -259,4 +261,39 @@ export async function orderStockSummary(db: Db, orderId: number): Promise<{ driv
   const parts = [...holders.entries()].map(([h, lines]) => `${names.get(h) ?? 'Driver'}'s stock: ${lines.join(', ')}`);
   if (main.length) parts.push(`Main stock: ${main.join(', ')}`);
   return { driverName: o.deliveryJob?.driver?.name ?? null, text: parts.join(' · ') };
+}
+
+/**
+ * What a phone order took from stock, for the "delivered" notification and the app: per driver sheet, each line with
+ * packs taken and packs left (also "Other items"); lines that came from the main stock are listed apart.
+ */
+export async function manualStockSummary(db: Db, saleId: number): Promise<{ driverName: string | null; text: string }> {
+  const s = await db.manualSale.findUnique({ where: { id: saleId }, select: { status: true, driverId: true, lines: { orderBy: { id: 'asc' }, select: { id: true, wcProductId: true, wcVariationId: true, name: true, quantity: true, grams: true } } } });
+  if (!s) return { driverName: null, text: '' };
+  const driverName = s.driverId ? (await db.driver.findUnique({ where: { id: s.driverId }, select: { name: true } }))?.name ?? null : null;
+  if (s.status !== 'ACTIVE') return { driverName, text: '' };
+  const sales = await db.driverPackMovement.findMany({ where: { type: 'SALE', reference: { startsWith: `pack:manual:${saleId}:line:` } }, select: { holderDriverId: true, quantityDelta: true, reference: true } });
+  const byLine = new Map(sales.map((m) => [Number(/:line:(\d+)/.exec(m.reference)?.[1]), m]));
+  const holders = new Map<number, string[]>();
+  const main: string[] = [];
+  const balances = new Map<number, Map<string, number>>();
+  for (const l of s.lines) {
+    const label = l.name.replace(/\s+/g, ' ').slice(0, 60);
+    const m = byLine.get(l.id);
+    if (!m) {
+      main.push(`${label} −${l.grams ? `${l.grams} g` : l.quantity}`);
+      continue;
+    }
+    let left: number;
+    if (l.wcVariationId < 0 || l.wcProductId < 0) left = (await db.driverCustomLine.findUnique({ where: { id: -l.wcVariationId }, select: { quantity: true } }))?.quantity ?? 0;
+    else {
+      if (!balances.has(m.holderDriverId)) balances.set(m.holderDriverId, await packBalances(db, m.holderDriverId));
+      left = balances.get(m.holderDriverId)!.get(`${l.wcProductId}:${l.wcVariationId}`) ?? 0;
+    }
+    holders.set(m.holderDriverId, [...(holders.get(m.holderDriverId) ?? []), `${label} −${-m.quantityDelta} (${left <= 0 ? '⚠ 0 left' : `${left} left`})`]);
+  }
+  const names = new Map((await db.driver.findMany({ where: { id: { in: [...holders.keys()] } }, select: { id: true, name: true } })).map((d) => [d.id, d.name]));
+  const parts = [...holders.entries()].map(([h, lines]) => `${names.get(h) ?? 'Driver'}'s stock: ${lines.join(', ')}`);
+  if (main.length) parts.push(`Main stock: ${main.join(', ')}`);
+  return { driverName, text: parts.join(' · ') };
 }

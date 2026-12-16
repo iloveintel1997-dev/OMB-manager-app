@@ -98,10 +98,11 @@ fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}, onOpe
     var view by rememberSaveable { mutableStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         androidx.compose.material3.TabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.surface) {
-            androidx.compose.material3.Tab(view == 0, onClick = { view = 0 }, text = { Text(t("Main stock"), fontWeight = FontWeight.SemiBold) })
-            androidx.compose.material3.Tab(view == 1, onClick = { view = 1 }, text = { Text(t("Drivers' stock"), fontWeight = FontWeight.SemiBold) })
+            // Drivers' stock first: it is what the owner checks most (Paul, 0.4.4).
+            androidx.compose.material3.Tab(view == 0, onClick = { view = 0 }, text = { Text(t("Drivers' stock"), fontWeight = FontWeight.SemiBold) })
+            androidx.compose.material3.Tab(view == 1, onClick = { view = 1 }, text = { Text(t("Main stock"), fontWeight = FontWeight.SemiBold) })
         }
-        if (view == 0) MainStock(api, me) else DriversStockView(api, me.can(Perm.INVENTORY_APPROVE), onOpenDriver)
+        if (view == 0) DriversStockView(api, me.can(Perm.INVENTORY_APPROVE), onOpenDriver) else MainStock(api, me)
     }
 }
 

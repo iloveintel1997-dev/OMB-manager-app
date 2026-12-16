@@ -1,7 +1,9 @@
 package com.omybuds.manager.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -91,6 +93,7 @@ internal fun StockLegend(modifier: Modifier = Modifier) {
 fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit) {
     val loader = rememberLoader("drivers-stock") { api.driversStock() }
     var query by rememberSaveable { mutableStateOf("") }
+    var lowOnly by rememberSaveable { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -117,12 +120,23 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
                     }
                 }
             }
+            item {
+                val lowCount = data.holders.sumOf { h -> h.lines.count { isLow(it) } }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !lowOnly, onClick = { lowOnly = false }, label = { Text(t("All lines")) })
+                    FilterChip(
+                        selected = lowOnly, onClick = { lowOnly = !lowOnly },
+                        label = { Text(tf("Low / out only · %s", lowCount)) },
+                        leadingIcon = { Box(Modifier.size(10.dp).background(StockColors.Out, CircleShape)) },
+                    )
+                }
+            }
             item { StockLegend(Modifier.padding(horizontal = 16.dp)) }
             message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
             if (data.holders.isEmpty()) item { EmptyBox(t("No driver has stock yet. Open a driver to add stock or link their Google Sheet.")) }
             items(data.holders, key = { it.holderId }) { h ->
-                val lines = if (q.isBlank()) h.lines else h.lines.filter { it.name.contains(q, ignoreCase = true) }
-                if (q.isBlank() || lines.isNotEmpty()) HolderCard(h, lines, searching = q.isNotBlank()) { onOpenDriver(h.holderId) }
+                val lines = h.lines.filter { (q.isBlank() || it.name.contains(q, ignoreCase = true)) && (!lowOnly || isLow(it)) }
+                if ((q.isBlank() && !lowOnly) || lines.isNotEmpty()) HolderCard(h, lines, lowOnly) { onOpenDriver(h.holderId) }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
@@ -131,10 +145,9 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HolderCard(h: HolderStock, lines: List<HolderLine>, searching: Boolean, onOpen: () -> Unit) {
-    var all by rememberSaveable(h.holderId) { mutableStateOf(false) }
-    val low = lines.filter { it.qty <= 2 || it.qty - it.forOrders < 0 }
-    val shown = if (all || searching) lines else low
+private fun HolderCard(h: HolderStock, lines: List<HolderLine>, lowOnly: Boolean, onOpen: () -> Unit) {
+    val low = h.lines.filter { isLow(it) }
+    val shown = lines
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column {
             Surface(onClick = onOpen, color = Color(0xFF0F3D2E)) {
@@ -158,7 +171,7 @@ private fun HolderCard(h: HolderStock, lines: List<HolderLine>, searching: Boole
                     Icon(Icons.Default.ChevronRight, null, tint = Color.White)
                 }
             }
-            if (shown.isEmpty()) Text(if (lines.isEmpty()) t("No stock on this sheet yet.") else "✓ " + t("Nothing low: every line has 3 or more."), style = MaterialTheme.typography.bodySmall, color = StockColors.Ok, modifier = Modifier.padding(14.dp))
+            if (shown.isEmpty()) Text(if (lowOnly) "✓ " + t("Nothing low: every line has 3 or more.") else t("No stock on this sheet yet."), style = MaterialTheme.typography.bodySmall, color = StockColors.Ok, modifier = Modifier.padding(14.dp))
             // One line per product, its sizes as coloured counts.
             shown.groupBy { it.name }.entries.forEachIndexed { i, (name, sizes) ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -169,12 +182,12 @@ private fun HolderCard(h: HolderStock, lines: List<HolderLine>, searching: Boole
                     }
                 }
             }
-            if (!searching && lines.size > low.size) TextButton(onClick = { all = !all }, modifier = Modifier.padding(horizontal = 6.dp)) {
-                Text(if (all) t("Show low / out only") else tf("Show all %s lines", lines.size))
-            }
         }
     }
 }
+
+/** 2 or fewer left, or not enough for the orders waiting. */
+private fun isLow(l: HolderLine) = l.qty <= 2 || l.qty - l.forOrders < 0
 
 /** A size with its count on a solid colour: easy to read at a glance. */
 @Composable

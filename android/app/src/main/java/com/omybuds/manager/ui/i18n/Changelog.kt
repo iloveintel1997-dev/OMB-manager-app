@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            21, "0.4.4",
+            en = listOf(
+                "Inventory opens on Drivers' stock, with every line shown. Tap \"Low / out only\" to see just what is running out.",
+                "Phone & message orders: choose the driver first, then add products from that driver's stock (Other items too). The order waits for the driver; tap \"Mark delivered\" and it comes off their stock, with a notification of what is left.",
+                "Waiting phone orders also show in Orders → Processing.",
+                "If the app closes because of an error, it sends the error report the next time it opens so it can be fixed.",
+            ),
+            vi = listOf(
+                "Kho hàng mở ở Kho tài xế, hiện đủ mọi dòng. Bấm \"Sắp hết / hết\" khi chỉ muốn xem hàng sắp hết.",
+                "Đơn điện thoại & tin nhắn: chọn tài xế trước, rồi thêm sản phẩm từ kho của tài xế đó (cả mục Khác). Đơn chờ tài xế giao; bấm \"Đã giao\" là kho tài xế tự trừ và có thông báo còn lại bao nhiêu.",
+                "Đơn điện thoại đang chờ giao cũng hiện trong Orders → Processing.",
+                "Nếu app bị tắt do lỗi, lần mở sau app tự gửi báo lỗi về để sửa.",
+            ),
+        ),
+        ReleaseNotes(
             20, "0.4.3",
             en = listOf(
                 "Reviews & points: approve website reviews in the app and give the customer loyalty points (Customers shows how many wait; also in More).",

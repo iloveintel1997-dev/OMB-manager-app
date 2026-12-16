@@ -156,11 +156,14 @@ private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePho
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     val loader = rememberLoader(status, submitted) { api.orders(submitted.ifBlank { null }, status, pageSize = 100) }
-    // Phone orders are complete when saved, so they show with "All" and "Completed".
-    val showPhone = includePhone && (status == null || status == "completed")
-    val phone = rememberLoader("phone-in-orders", showPhone, submitted) {
-        if (!showPhone) emptyList() else runCatching { api.manualSales(30, submitted.ifBlank { null }, "all").items }.getOrDefault(emptyList())
+    // Phone orders waiting for their driver show with "Processing"; delivered ones with "Completed"; all with "All".
+    val showPhone = includePhone && (status == null || status == "completed" || status == "processing")
+    val phoneStatus = when (status) { "processing" -> "PENDING"; "completed" -> "ACTIVE"; else -> "all" }
+    val phone = rememberLoader("phone-in-orders", showPhone, phoneStatus, submitted) {
+        if (!showPhone) emptyList() else runCatching { api.manualSales(30, submitted.ifBlank { null }, phoneStatus).items }.getOrDefault(emptyList())
     }
+    var delivering by remember { mutableStateOf<Int?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val driverNames = rememberLoader("orders-driver-names", showPhone) { if (!showPhone) emptyMap() else runCatching { api.drivers().items.associate { it.id to it.name } }.getOrDefault(emptyMap()) }
     var newPhone by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -193,7 +196,20 @@ private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePho
                         items(entries, key = { e -> when (e) { is OrderEntry.Web -> "w${e.o.id}"; is OrderEntry.Phone -> "p${e.s.id}" } }) { e ->
                             when (e) {
                                 is OrderEntry.Web -> OrderRow(e.o) { onOpen(e.o.id) }
-                                is OrderEntry.Phone -> ManualSaleCard(e.s, canEdit = false, driverName = names[e.s.driverId]) {}
+                                is OrderEntry.Phone -> ManualSaleCard(
+                                    e.s, canEdit = false, driverName = names[e.s.driverId], delivering = delivering == e.s.id,
+                                    onDeliver = if (canPhoneOrder) ({
+                                        delivering = e.s.id
+                                        scope.launch {
+                                            message = try {
+                                                val r = api.deliverManualSale(e.s.id)
+                                                phone.reload()
+                                                tf("%s delivered. Stock updated.", e.s.number) + (r.stockSummary?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+                                            } catch (x: Exception) { x.userMessage() }
+                                            delivering = null
+                                        }
+                                    }) else null,
+                                ) {}
                             }
                         }
                         item { Spacer(Modifier.height(88.dp)) }
@@ -208,7 +224,7 @@ private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePho
     }
     if (newPhone) ManualSaleEditor(api, onDismiss = { newPhone = false }) { saved ->
         newPhone = false
-        message = tf("Saved %s. Stock was taken from Inventory.", saved.number)
+        message = savedMessage(saved)
         phone.reload(); loader.reload()
     }
 }

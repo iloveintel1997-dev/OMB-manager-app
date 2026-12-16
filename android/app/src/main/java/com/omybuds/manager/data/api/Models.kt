@@ -414,6 +414,8 @@ data class StockBlock(
     val total: String? = null,
     val driverId: Int? = null,
     val paymentMethod: String? = null,
+    /** The driver delivers it later: stock comes off when it is marked delivered. */
+    val deliverLater: Boolean = false,
 )
 @Serializable data class ManualSaleLine(val name: String, val quantity: Int = 1, val grams: String? = null, val lineTotal: String, val stockUsed: String = "")
 @Serializable data class ManualSale(
@@ -434,8 +436,11 @@ data class StockBlock(
     val customerBlocked: Boolean = false,
     val driverId: Int? = null,
     val paymentMethod: String? = null,
+    val deliveredAt: String? = null,
+    /** What came off which stock (after delivery). */
+    val stockSummary: String? = null,
 )
-@Serializable data class ManualSaleSummary(val count: Int = 0, val today: Int = 0, val total: String? = null, val profit: String? = null)
+@Serializable data class ManualSaleSummary(val count: Int = 0, val today: Int = 0, val waiting: Int = 0, val total: String? = null, val profit: String? = null)
 @Serializable data class ManualSaleList(val summary: ManualSaleSummary = ManualSaleSummary(), val items: List<ManualSale> = emptyList())
 @Serializable data class VoidRequest(val reason: String)
 
@@ -558,7 +563,7 @@ data class StockBlock(
 @Serializable data class MyShift(val current: ShiftTotals)
 @Serializable data class CloseShiftRequest(val cashReceived: String? = null, val note: String? = null)
 
-@Serializable data class SheetCell(val wcVariationId: Int, val option: String, val onSheet: Boolean = false, val qty: Int? = null, val forOrders: Int = 0)
+@Serializable data class SheetCell(val wcVariationId: Int, val option: String, val onSheet: Boolean = false, val qty: Int? = null, val forOrders: Int = 0, val price: String? = null)
 @Serializable data class SheetRow(val wcProductId: Int, val name: String, val imageUrl: String? = null, val cells: List<SheetCell> = emptyList(), val total: Int = 0)
 @Serializable data class SheetSection(val title: String, val columns: List<String> = emptyList(), val rows: List<SheetRow> = emptyList())
 @Serializable data class SheetTotals(val packs: Int = 0, val products: Int = 0, val low: Int = 0)
@@ -600,3 +605,5 @@ data class StockBlock(
 @Serializable data class SheetImportResult(val sheets: List<String> = emptyList(), val matched: List<SheetImportLine> = emptyList(), val custom: List<SheetCustomLine> = emptyList(), val unmatched: List<SheetUnmatched> = emptyList(), val applied: Boolean = false)
 @Serializable data class CatalogSize(val wcVariationId: Int, val option: String)
 @Serializable data class CatalogProduct(val wcProductId: Int, val name: String, val section: String, val imageUrl: String? = null, val sizes: List<CatalogSize> = emptyList())
+
+@Serializable data class CrashReport(val version: String, val device: String, val screen: String, val at: String, val trace: String)

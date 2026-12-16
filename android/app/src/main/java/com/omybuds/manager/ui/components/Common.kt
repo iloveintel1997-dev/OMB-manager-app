@@ -90,7 +90,8 @@ object LoadCache {
 @Composable
 fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
     val site = currentCompositeKeyHash
-    val loader = remember(*keys) { Loader("$site|${keys.joinToString("|")}", block) }
+    // The block's class names the call site in the code, so two screens can never read each other's data.
+    val loader = remember(*keys) { Loader("$site|${block::class.java.name}|${keys.joinToString("|")}", block) }
     LaunchedEffect(loader, loader.version) { loader.run() }
     return loader
 }

@@ -89,6 +89,7 @@ fun OmbRoot(deps: AppDeps) {
         SessionState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         SessionState.SignedOut -> LoginScreen(deps.session)
         is SessionState.SignedIn -> {
+            androidx.compose.runtime.LaunchedEffect(Unit) { com.omybuds.manager.util.CrashReporter.sendPending(deps.api) }
             if (s.me.isDriverOnly) DriverApp(deps, s.me) else StaffApp(deps, s.me)
             com.omybuds.manager.ui.screens.AppUpdatePrompt(deps.api)
             com.omybuds.manager.ui.screens.WhatsNewPrompt()
@@ -110,6 +111,7 @@ private fun titleFor(route: String?): String = when {
 private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable () -> Unit = {}, content: @Composable (Modifier) -> Unit) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    com.omybuds.manager.util.CrashReporter.screen = route ?: ""
     val isTop = tabs.any { it.route == route }
     Scaffold(
         topBar = {

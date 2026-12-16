@@ -78,6 +78,7 @@ interface OmbApi {
     @GET("manual-sales/customer-lookup") suspend fun manualCustomerLookup(@Query("phone") phone: String): ManualCustomerLookup
     @POST("manual-sales") suspend fun createManualSale(@Header("Idempotency-Key") key: String, @Body body: ManualSaleRequest): ManualSale
     @POST("manual-sales/{id}/void") suspend fun voidManualSale(@Path("id") id: Int, @Body body: VoidRequest): ManualSale
+    @POST("manual-sales/{id}/deliver") suspend fun deliverManualSale(@Path("id") id: Int): ManualSale
     @GET("inventory/products") suspend fun stockProducts(@Query("q") q: String?, @Query("filter") filter: String): StockOverview
     @POST("inventory/items/{id}/receive") suspend fun receiveStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
     @POST("inventory/items/{id}/count") suspend fun countStock(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: StockAmountRequest): JsonObject
@@ -102,6 +103,7 @@ interface OmbApi {
     @GET("sync/status") suspend fun syncStatus(): JsonObject
     @POST("notifications/test") suspend fun testPush(): PushTestResult
     @GET("app/latest") suspend fun appLatest(): AppRelease
+    @POST("app/crash") suspend fun reportCrash(@Body body: CrashReport): OkResult
     @Streaming @GET("app/download") suspend fun downloadApk(): ResponseBody
     @POST("sync/reconcile/orders") suspend fun resyncOrders(@Body body: ResyncRequest): ResyncResult
 
