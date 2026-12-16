@@ -367,12 +367,19 @@ export class CustomersController {
 
 const reviewListSchema = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'all']).default('pending') });
 
+/** "2026-12-16 03:58:58am": the date format the points plugin writes, in site time (Toronto). */
+export function siteStamp(d: Date): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).formatToParts(d).map((x) => [x.type, x.value]));
+  const h = String(Number(p.hour) % 12 === 0 ? 12 : Number(p.hour) % 12).padStart(2, '0');
+  return `${p.year}-${p.month}-${p.day} ${h}:${p.minute}:${p.second}${String(p.dayPeriod ?? '').toLowerCase().replace(/[^apm]/g, '')}`;
+}
+
 /** Where the owner approves order reviews on the website (approving gives the customer REVIEW_POINTS there). */
 export const REVIEWS_ADMIN_URL = '/wp-admin/admin.php?page=omb-order-reviews';
 
 /**
  * Order reviews as the website has them. Customers review a completed order within 30 days; the owner approves them
- * on the website (wp-admin → Reviews), which publishes them and adds 5 points. The app only shows them, in sync.
+ * on the website (wp-admin → Reviews) or in the app; both run the website's own approval (5 points).
  */
 @Controller('reviews')
 export class ReviewsController {
@@ -380,7 +387,100 @@ export class ReviewsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly woo: WooClient,
+    private readonly audit: AuditService,
   ) {}
+
+  /** The order and its review; refuses unless the review is still waiting. */
+  private async pendingReview(wcOrderId: number) {
+    if (!this.woo.configured) throw new ServiceUnavailableException('The website is not connected');
+    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to the website is not enabled');
+    const o = await this.woo.getOrderRaw(wcOrderId).catch(() => null);
+    if (!o) throw new NotFoundException('Order not found on the website');
+    const status = metaValue(o.meta_data, '_omb_rv_status');
+    if (typeof status !== 'string' || !status) throw new NotFoundException('This order has no review');
+    const data = metaValue(o.meta_data, '_omb_rv_data');
+    const commentIds = data && typeof data === 'object' ? Object.values(data as Record<string, Record<string, unknown>>).map((d) => Number(d?.c)).filter((n) => Number.isInteger(n) && n > 0) : [];
+    return { o, status, commentIds, number: String(o.number ?? o.id) };
+  }
+
+  /**
+   * Approves an order review exactly as the website's Reviews page does. Approving one of the review's product
+   * comments makes the website itself approve the whole order review (its comment hook): it publishes the comments,
+   * adds the points once (it keeps its own "already paid" mark), emails the customer and notes the order. Only a
+   * review with stars but no text has no comment; then the app does the same steps itself.
+   */
+  @Post(':wcOrderId/approve')
+  @HttpCode(200)
+  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
+  async approve(@CurrentUser() u: AuthUser, @Param('wcOrderId', new ZodPipe(z.coerce.number().int().positive())) wcOrderId: number) {
+    const r = await this.pendingReview(wcOrderId);
+    if (r.status === 'approved') return { wcOrderId, status: 'approved', points: 0, already: true };
+    if (r.status !== 'pending') throw new BadRequestException('This review was already ' + r.status);
+    let via = 'website';
+    let points = REVIEW_POINTS;
+    if (r.commentIds.length) {
+      await this.woo.setReviewStatus(r.commentIds[0], 'approved');
+    } else {
+      via = 'app';
+      points = await this.approveWithoutComments(r.o, r.number);
+    }
+    const after = await this.woo.getOrderRaw(wcOrderId);
+    const status = String(metaValue(after.meta_data, '_omb_rv_status') ?? '');
+    if (status !== 'approved') {
+      // The website hook did not run (snippet off?): finish the same steps here so the review is not left half done.
+      via = 'app';
+      for (const c of r.commentIds) await this.woo.setReviewStatus(c, 'approved').catch(() => undefined);
+      points = await this.approveWithoutComments(after, r.number);
+    }
+    this.cache = null;
+    await this.audit.record({ actorUserId: u.id, action: 'review.approve', entityType: 'order', entityId: wcOrderId, after: { via, points } });
+    return { wcOrderId, status: 'approved', points, already: false };
+  }
+
+  /** Points, "paid" mark, order meta and note, the same way the website snippet writes them. */
+  private async approveWithoutComments(o: Record<string, unknown>, number: string): Promise<number> {
+    const wcOrderId = Number(o.id);
+    const uid = Number(o.customer_id ?? 0);
+    let given = 0;
+    if (uid > 0) {
+      const c = await this.woo.getCustomer(uid);
+      const paidKey = '_omb_rv_paid_' + wcOrderId;
+      if (metaValue(c.meta_data, paidKey) == null) {
+        const now = Number(metaValue(c.meta_data, 'wps_wpr_points') ?? 0) || 0;
+        const raw = metaValue(c.meta_data, 'points_details');
+        const log = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+        const entries = Array.isArray(log.order__rewards_points) ? [...(log.order__rewards_points as unknown[])] : [];
+        entries.push({ order__rewards_points: REVIEW_POINTS, date: siteStamp(new Date()), reason: 'Review for order #' + number, icon: '\u{1F4DD}' });
+        log.order__rewards_points = entries;
+        await this.woo.updateCustomerMeta(uid, [
+          { key: 'wps_wpr_points', value: String(now + REVIEW_POINTS) },
+          { key: 'points_details', value: log },
+          { key: paidKey, value: String(Math.floor(Date.now() / 1000)) },
+        ]);
+        await this.prisma.customerReferenceRecord.updateMany({ where: { wcCustomerId: uid }, data: { points: now + REVIEW_POINTS } });
+        given = REVIEW_POINTS;
+      }
+    }
+    await this.woo.updateOrderMeta(wcOrderId, [{ key: '_omb_rv_status', value: 'approved' }, { key: '_omb_rv_done', value: String(Math.floor(Date.now() / 1000)) }]);
+    await this.woo.addOrderNote(wcOrderId, `Customer review approved - ${given} points added.`).catch(() => undefined);
+    return given;
+  }
+
+  /** Rejects an order review as the website does: its comments go to the trash, no points, the order is noted. */
+  @Post(':wcOrderId/reject')
+  @HttpCode(200)
+  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
+  async reject(@CurrentUser() u: AuthUser, @Param('wcOrderId', new ZodPipe(z.coerce.number().int().positive())) wcOrderId: number) {
+    const r = await this.pendingReview(wcOrderId);
+    if (r.status === 'rejected') return { wcOrderId, status: 'rejected', already: true };
+    if (r.status !== 'pending') throw new BadRequestException('This review was already ' + r.status);
+    for (const c of r.commentIds) await this.woo.setReviewStatus(c, 'trash').catch(() => undefined);
+    await this.woo.updateOrderMeta(wcOrderId, [{ key: '_omb_rv_status', value: 'rejected' }, { key: '_omb_rv_done', value: String(Math.floor(Date.now() / 1000)) }]);
+    await this.woo.addOrderNote(wcOrderId, 'Customer review rejected.').catch(() => undefined);
+    this.cache = null;
+    await this.audit.record({ actorUserId: u.id, action: 'review.reject', entityType: 'order', entityId: wcOrderId, after: { comments: r.commentIds.length } });
+    return { wcOrderId, status: 'rejected', already: false };
+  }
 
   /** Completed orders of the last 60 days (reviews can only be on those), cached for 2 minutes. */
   private async recentCompleted(): Promise<Record<string, unknown>[]> {

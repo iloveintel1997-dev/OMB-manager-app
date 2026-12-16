@@ -107,7 +107,16 @@ export class WooClient {
     return (await this.request('GET', `products/reviews/${id}`)) as Record<string, unknown>;
   }
 
-  async setReviewStatus(id: number, status: 'approved' | 'hold' | 'spam'): Promise<Record<string, unknown>> {
+  /** The order as WooCommerce returns it, meta_data included. */
+  async getOrderRaw(id: number): Promise<Record<string, unknown>> {
+    return (await this.request('GET', `orders/${id}`)) as Record<string, unknown>;
+  }
+
+  async updateOrderMeta(id: number, meta: { key: string; value: unknown }[]): Promise<Record<string, unknown>> {
+    return (await this.request('PUT', `orders/${id}`, { meta_data: meta })) as Record<string, unknown>;
+  }
+
+  async setReviewStatus(id: number, status: 'approved' | 'hold' | 'spam' | 'trash'): Promise<Record<string, unknown>> {
     return (await this.request('PUT', `products/reviews/${id}`, { status })) as Record<string, unknown>;
   }
 

@@ -301,16 +301,16 @@ object Guides {
         ),
         GuidePage(
             "reviews", "Reviews & points", "Đánh giá & điểm thưởng",
-            "Order reviews from the website, in sync. You approve them on the website; the customer gets 5 points there.",
-            "Đánh giá đơn hàng từ web, đồng bộ theo web. Anh duyệt trên web; khách được cộng 5 điểm ở web.",
+            "Order reviews from the website, in sync. Approve or reject them here; the website gives the customer 5 points, once.",
+            "Đánh giá đơn hàng từ web, đồng bộ theo web. Anh duyệt hoặc từ chối ngay ở đây; web cộng 5 điểm cho khách, chỉ một lần.",
             listOf(
                 "Waiting / Approved / Rejected follow the website.",
-                "\"Approve on the website\" opens the website's review page.",
+                "Approve publishes the review on the website and adds the points there; Reject sends it to the trash, no points.",
                 "Tap a review to open the customer.",
             ),
             listOf(
                 "Chờ duyệt / Đã duyệt / Từ chối theo đúng web.",
-                "\"Duyệt trên web\" mở trang duyệt đánh giá của web.",
+                "Duyệt: web đăng đánh giá và cộng điểm; Từ chối: chuyển vào thùng rác, không cộng điểm.",
                 "Bấm vào đánh giá để mở khách hàng.",
             ),
         ),

@@ -10,6 +10,15 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            24, "0.4.7",
+            en = listOf(
+                "Reviews: Approve and Reject are back in the app, with no points to choose. Approving runs the website's own approval: the review is published and the customer gets 5 points once, exactly as on the website. Reject sends it to the trash with no points.",
+            ),
+            vi = listOf(
+                "Đánh giá: nút Duyệt và Từ chối đã quay lại trong app, không cần chọn điểm. Duyệt sẽ chạy đúng quy trình duyệt của web: đăng đánh giá và cộng 5 điểm cho khách một lần, y như duyệt trên web. Từ chối thì chuyển vào thùng rác, không cộng điểm.",
+            ),
+        ),
+        ReleaseNotes(
             23, "0.4.6",
             en = listOf(
                 "Customer page: points balance, earned, used and waiting (open orders and reviews waiting for approval), the full points history with the order of each entry, and every order with the points it earned or used and its review. Filter orders: On hold, Open, Completed.",

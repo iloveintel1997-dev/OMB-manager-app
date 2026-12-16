@@ -640,6 +640,7 @@ data class StockBlock(
     val points: Int = 0,
     val items: List<OrderReviewLine> = emptyList(),
 )
+@Serializable data class ReviewActionResult(val wcOrderId: Int = 0, val status: String = "", val points: Int = 0, val already: Boolean = false)
 @Serializable data class ReviewList(val pending: Int = 0, val reviewPoints: Int = 5, val manageUrl: String? = null, val reviews: List<OrderReviewItem> = emptyList())
 @Serializable data class PendingPoints(val kind: String = "order", val label: String = "", val points: Int = 0, val wcOrderId: Int = 0, val orderId: Int? = null)
 @Serializable data class LoyaltyReview(val status: String = "", val at: String? = null, val items: List<OrderReviewLine> = emptyList())

@@ -28,6 +28,8 @@ interface OmbApi {
     @GET("drivers/inventory/overview") suspend fun driversStock(): DriversStock
     @POST("drivers/inventory/google-sheets/sync") suspend fun syncAllSheets(): SheetSyncAll
     @GET("reviews") suspend fun reviews(@Query("status") status: String): ReviewList
+    @POST("reviews/{wcOrderId}/approve") suspend fun approveOrderReview(@Path("wcOrderId") wcOrderId: Int): ReviewActionResult
+    @POST("reviews/{wcOrderId}/reject") suspend fun rejectOrderReview(@Path("wcOrderId") wcOrderId: Int): ReviewActionResult
     @POST("orders/{id}/address") suspend fun changeOrderAddress(@Path("id") id: Int, @Body body: OrderAddressRequest): OrderAddressResult
     @POST("orders/{id}/status") suspend fun setOrderStatus(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: OrderStatusRequest): JobAccepted
 
