@@ -10,6 +10,17 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            23, "0.4.6",
+            en = listOf(
+                "Customer page: points balance, earned, used and waiting (open orders and reviews waiting for approval), the full points history with the order of each entry, and every order with the points it earned or used and its review. Filter orders: On hold, Open, Completed.",
+                "Reviews follow the website's order reviews: you approve them on the website (the customer gets 5 points there). The app shows Waiting / Approved / Rejected and opens the website's review page. Choosing points in the app is gone.",
+            ),
+            vi = listOf(
+                "Trang khách hàng: điểm hiện có, đã nhận, đã dùng và đang chờ cộng (đơn chưa hoàn tất, đánh giá chờ duyệt), lịch sử điểm ghi rõ đơn nào, và mọi đơn kèm điểm nhận / điểm dùng và đánh giá. Lọc đơn: Đang hold, Đang mở, Hoàn tất.",
+                "Đánh giá đồng bộ theo đánh giá đơn hàng trên web: anh duyệt trên web (khách được 5 điểm ở web). App hiện Chờ duyệt / Đã duyệt / Từ chối và mở trang duyệt của web. Bỏ phần chọn điểm trong app.",
+            ),
+        ),
+        ReleaseNotes(
             22, "0.4.5",
             en = listOf(
                 "After you assign an order to a driver, the app writes a message with the order details (customer, phone, address with map link, items, amount to collect, note). Change it if you like, then send it by WhatsApp or SMS.",

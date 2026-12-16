@@ -491,9 +491,20 @@ data class StockBlock(
 )
 @Serializable data class WebAddress(val name: String? = null, val phone: String? = null, val email: String? = null, val address: String? = null)
 @Serializable data class WebAccount(val username: String? = null, val email: String? = null, val registeredAt: String? = null, val billing: WebAddress = WebAddress(), val shipping: WebAddress = WebAddress(), val isPayingCustomer: Boolean = false)
-@Serializable data class PointsEntry(val type: String, val points: Int, val date: String? = null, val orderId: Int? = null)
-@Serializable data class CustomerReview(val id: Int, val product: String? = null, val productId: Int? = null, val rating: Int? = null, val review: String = "", val date: String? = null, val status: String? = null, val verified: Boolean = false)
-@Serializable data class CustomerWebsite(val account: WebAccount? = null, val points: Int? = null, val pointsHistory: List<PointsEntry> = emptyList(), val reviews: List<CustomerReview> = emptyList())
+@Serializable data class PointsEntry(val type: String, val points: Int, val date: String? = null, val orderId: Int? = null, val wcOrderId: Int? = null, val orderNumber: String? = null, val reason: String? = null)
+@Serializable data class CustomerReview(val id: Int, val product: String? = null, val productId: Int? = null, val rating: Int? = null, val review: String = "", val date: String? = null, val status: String? = null, val verified: Boolean = false, val orderNumber: String? = null)
+@Serializable data class CustomerWebsite(
+    val account: WebAccount? = null,
+    val points: Int? = null,
+    val pointsHistory: List<PointsEntry> = emptyList(),
+    val reviews: List<CustomerReview> = emptyList(),
+    val earned: Int = 0,
+    val spent: Int = 0,
+    val pendingTotal: Int = 0,
+    val pending: List<PendingPoints> = emptyList(),
+    val onHold: Int = 0,
+    val orders: List<LoyaltyOrder> = emptyList(),
+)
 @Serializable data class CustomerNoteRequest(val body: String)
 @Serializable data class WebStatusRequest(val wcProductId: Int, val wcVariationId: Int? = null, val status: String)
 @Serializable data class WebStatusResult(val status: String, val done: Int = 0, val pending: Int = 0)
@@ -584,10 +595,6 @@ data class StockBlock(
 @Serializable data class HolderStock(val holderId: Int, val team: List<ShiftDriver> = emptyList(), val totals: SheetTotals = SheetTotals(), val googleSheet: SheetSyncInfo? = null, val lines: List<HolderLine> = emptyList())
 @Serializable data class DriversStock(val holders: List<HolderStock> = emptyList())
 @Serializable data class SheetSyncAll(val results: List<GoogleSheetResult> = emptyList(), val holders: List<HolderStock> = emptyList())
-@Serializable data class ReviewItem(val id: Int, val status: String = "", val product: String = "", val productId: Int? = null, val reviewer: String? = null, val email: String? = null, val rating: Int? = null, val review: String = "", val date: String? = null, val verified: Boolean = false, val customerId: Int? = null, val points: Int? = null)
-@Serializable data class ReviewList(val pending: Int = 0, val defaultPoints: Int = 0, val reviews: List<ReviewItem> = emptyList())
-@Serializable data class ApproveReviewRequest(val points: Int = 0)
-@Serializable data class ApproveReviewResult(val approved: Boolean = false, val awarded: Int = 0, val note: String? = null)
 @Serializable data class OrderAddressRequest(val address1: String, val address2: String? = null, val city: String, val postcode: String? = null, val phone: String? = null)
 @Serializable data class OrderAddressResult(
     val zone: String? = null,
@@ -618,3 +625,34 @@ data class StockBlock(
 
 @Serializable data class DriverContact(val id: Int, val name: String, val phone: String? = null, val whatsapp: String? = null)
 @Serializable data class DriverMessage(val driver: DriverContact? = null, val text: String = "")
+
+// Order reviews as the website has them (approved on the website, +5 points there).
+@Serializable data class OrderReviewLine(val product: String = "", val rating: Int? = null, val text: String = "")
+@Serializable data class OrderReviewItem(
+    val wcOrderId: Int,
+    val orderNumber: String,
+    val orderId: Int? = null,
+    val customerId: Int? = null,
+    val customer: String? = null,
+    val email: String? = null,
+    val status: String = "pending",
+    val at: String? = null,
+    val points: Int = 0,
+    val items: List<OrderReviewLine> = emptyList(),
+)
+@Serializable data class ReviewList(val pending: Int = 0, val reviewPoints: Int = 5, val manageUrl: String? = null, val reviews: List<OrderReviewItem> = emptyList())
+@Serializable data class PendingPoints(val kind: String = "order", val label: String = "", val points: Int = 0, val wcOrderId: Int = 0, val orderId: Int? = null)
+@Serializable data class LoyaltyReview(val status: String = "", val at: String? = null, val items: List<OrderReviewLine> = emptyList())
+@Serializable data class LoyaltyOrder(
+    val wcOrderId: Int,
+    val number: String,
+    val status: String,
+    val total: String = "0",
+    val date: String? = null,
+    val pointsEarned: Int? = null,
+    val pointsSpent: Int? = null,
+    val pointsDiscount: String? = null,
+    val pointsPending: Int? = null,
+    val review: LoyaltyReview? = null,
+    val orderId: Int? = null,
+)

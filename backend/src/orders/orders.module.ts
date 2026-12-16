@@ -17,6 +17,7 @@ import { OrderSyncService } from '../synchronization/order-sync.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { refreshSuggestion } from '../deliveries/zones';
 import { orderStockSummary } from '../inventory/driver-packs';
+import { linkSpends, loyaltyOrder, LoyaltyOrder, metaValue, orderReview, pendingPoints, pointsLog, REVIEW_POINTS } from '../customers/loyalty';
 
 /** Statuses staff may request on WooCommerce. Payment-related statuses (pending, failed, refunded) are excluded. */
 export const STAFF_SETTABLE_STATUSES = ['processing', 'on-hold', 'completed', 'cancelled'] as const;
@@ -283,36 +284,47 @@ export class CustomersController {
   async website(@Param('id', new ZodPipe(idParam)) id: number) {
     const c = await this.prisma.customerReferenceRecord.findUnique({ where: { id } });
     if (!c) throw new NotFoundException();
-    if (!this.woo.configured) return { account: null, points: null, pointsHistory: [], reviews: [] };
+    const empty = { account: null, points: null, pointsHistory: [], reviews: [], orders: [], pending: [], earned: 0, spent: 0, pendingTotal: 0, onHold: 0 };
+    if (!this.woo.configured) return empty;
     let account: Record<string, unknown> | null = null;
     if (c.wcCustomerId) account = await this.woo.getCustomer(c.wcCustomerId).catch(() => null);
     const email = (account?.email as string | undefined) || c.email;
-    const meta = Array.isArray(account?.meta_data) ? (account!.meta_data as { key: string; value: unknown }[]) : [];
-    const num = (v: unknown) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
-    const points = num(meta.find((m) => m.key === 'wps_wpr_points')?.value);
-    const history: { type: string; points: number; date: string | null; orderId: number | null }[] = [];
-    const details = meta.find((m) => m.key === 'points_details')?.value;
-    if (details && typeof details === 'object') {
-      for (const [type, entries] of Object.entries(details as Record<string, unknown>)) {
-        if (!Array.isArray(entries)) continue;
-        for (const e of entries as Record<string, unknown>[]) {
-          const pts = num(e[type]) ?? num(Object.entries(e).find(([k, v]) => k !== 'date' && !k.includes('order') && num(v) != null)?.[1]);
-          if (pts == null) continue;
-          history.push({ type, points: pts, date: typeof e.date === 'string' ? e.date : null, orderId: num(e.refered_order_id ?? e.order_id) });
-        }
-      }
+    const meta = account?.meta_data;
+    const raw = metaValue(meta, 'wps_wpr_points');
+    const points = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Math.round(Number(raw)) : null;
+    const log = pointsLog(metaValue(meta, 'points_details'));
+    // Orders from the website (with their points and review); guests: the orders the app has for them.
+    let orders: LoyaltyOrder[] = [];
+    if (c.wcCustomerId) orders = (await this.woo.listCustomerOrders(c.wcCustomerId).catch(() => [])).map((o) => loyaltyOrder(o, log));
+    if (!orders.length) {
+      const cached = await this.prisma.orderCache.findMany({ where: { customerRefId: id }, orderBy: { dateCreated: 'desc' }, take: 100, select: { wcOrderId: true, wcOrderNumber: true, status: true, total: true, dateCreated: true } });
+      orders = cached.map((o) => loyaltyOrder({ id: o.wcOrderId, number: o.wcOrderNumber, status: o.status, total: o.total.toFixed(2), date_created: o.dateCreated.toISOString() }, log));
     }
+    const history = linkSpends(log, orders);
+    const inApp = new Map((await this.prisma.orderCache.findMany({ where: { wcOrderId: { in: orders.map((o) => o.wcOrderId) } }, select: { id: true, wcOrderId: true } })).map((o) => [o.wcOrderId, o.id]));
+    const pending = pendingPoints(orders);
     if (points != null && points !== c.points) await this.prisma.customerReferenceRecord.update({ where: { id }, data: { points } });
-    const reviews = email ? await this.woo.listReviewsByEmail(email).catch(() => []) : [];
+    const productReviews = email ? await this.woo.listReviewsByEmail(email).catch(() => []) : [];
     const addr = (a: unknown) => {
       const o = (a ?? {}) as Record<string, string>;
       return { name: `${o.first_name ?? ''} ${o.last_name ?? ''}`.trim() || null, phone: o.phone || null, email: o.email || null, address: [o.address_1, o.address_2, o.city, o.state, o.postcode].filter(Boolean).join(', ') || null };
     };
+    const num = (v: unknown) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
     return {
       account: account ? { username: account.username ?? null, email, registeredAt: account.date_created_gmt ?? null, billing: addr(account.billing), shipping: addr(account.shipping), isPayingCustomer: !!account.is_paying_customer } : null,
       points,
-      pointsHistory: history.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).slice(0, 50),
-      reviews: reviews.map((r) => ({ id: r.id, product: r.product_name ?? null, productId: r.product_id ?? null, rating: num(r.rating), review: String(r.review ?? '').replace(/<[^>]+>/g, '').trim(), date: r.date_created ?? null, status: r.status ?? null, verified: !!r.verified })),
+      earned: log.filter((e) => e.points > 0).reduce((a, e) => a + e.points, 0),
+      spent: -log.filter((e) => e.points < 0).reduce((a, e) => a + e.points, 0),
+      pendingTotal: pending.reduce((a, p) => a + p.points, 0),
+      pending: pending.map((p) => ({ ...p, orderId: inApp.get(p.wcOrderId) ?? null })),
+      onHold: orders.filter((o) => o.status === 'on-hold').length,
+      pointsHistory: history.slice(0, 100).map((e) => ({ ...e, orderId: e.wcOrderId != null ? inApp.get(e.wcOrderId) ?? null : null })),
+      orders: orders.map((o) => ({ ...o, orderId: inApp.get(o.wcOrderId) ?? null })),
+      // Order reviews (approved on the website) first, then any product-page reviews.
+      reviews: [
+        ...orders.filter((o) => o.review).flatMap((o) => o.review!.items.map((it, i) => ({ id: -(o.wcOrderId * 100 + i), product: it.product, productId: null, rating: it.rating, review: it.text, date: o.review!.at, status: o.review!.status, verified: true, orderNumber: o.number }))),
+        ...productReviews.map((r) => ({ id: Number(r.id), product: r.product_name ?? null, productId: r.product_id ?? null, rating: num(r.rating), review: String(r.review ?? '').replace(/<[^>]+>/g, '').trim(), date: r.date_created ?? null, status: r.status ?? null, verified: !!r.verified, orderNumber: null })),
+      ],
     };
   }
 
@@ -353,95 +365,62 @@ export class CustomersController {
   }
 }
 
-const reviewListSchema = z.object({ status: z.enum(['hold', 'approved', 'all']).default('hold') });
-const approveSchema = z.object({ points: z.number().int().min(0).max(5000).default(0) });
-const strip = (s: unknown) => String(s ?? '').replace(/<[^>]+>/g, '').replace(/&#0?39;|&rsquo;/g, "'").replace(/&amp;/g, '&').trim();
-const metaOf = (c: Record<string, unknown> | null, key: string) => (Array.isArray(c?.meta_data) ? (c!.meta_data as { key: string; value: unknown }[]) : []).find((m) => m.key === key)?.value;
+const reviewListSchema = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'all']).default('pending') });
+
+/** Where the owner approves order reviews on the website (approving gives the customer REVIEW_POINTS there). */
+export const REVIEWS_ADMIN_URL = '/wp-admin/admin.php?page=omb-order-reviews';
 
 /**
- * Product reviews from the website. Approving one publishes it; the owner can also give the customer loyalty points
- * for it (WPSwings Points & Rewards balance and its points log, entry type "comment" like the plugin's own review
- * points). If the plugin already gave points on approval, none are added twice.
+ * Order reviews as the website has them. Customers review a completed order within 30 days; the owner approves them
+ * on the website (wp-admin → Reviews), which publishes them and adds 5 points. The app only shows them, in sync.
  */
 @Controller('reviews')
 export class ReviewsController {
+  private cache: { at: number; rows: Record<string, unknown>[] } | null = null;
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService,
     private readonly woo: WooClient,
   ) {}
+
+  /** Completed orders of the last 60 days (reviews can only be on those), cached for 2 minutes. */
+  private async recentCompleted(): Promise<Record<string, unknown>[]> {
+    if (this.cache && Date.now() - this.cache.at < 120_000) return this.cache.rows;
+    const after = new Date(Date.now() - 60 * 86400_000);
+    const rows: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 15; page++) {
+      const batch = await this.woo.listOrdersCreatedAfter(after, 'completed', page, 100);
+      rows.push(...batch);
+      if (batch.length < 100) break;
+    }
+    this.cache = { at: Date.now(), rows };
+    return rows;
+  }
 
   @Get()
   @RequirePermissions(P.CUSTOMERS_READ)
   async list(@Query(new ZodPipe(reviewListSchema)) q: z.infer<typeof reviewListSchema>) {
-    const rows = await this.woo.listReviews(q.status);
-    const emails = [...new Set(rows.map((r) => String(r.reviewer_email ?? '').toLowerCase()).filter(Boolean))];
-    const customers = emails.length ? await this.prisma.customerReferenceRecord.findMany({ where: { email: { in: emails } }, select: { id: true, email: true, points: true } }) : [];
-    const byEmail = new Map(customers.map((c) => [(c.email ?? '').toLowerCase(), c]));
-    const pending = q.status === 'hold' ? rows.length : (await this.woo.listReviews('hold', 100)).length;
-    const def = await this.prisma.systemSetting.findUnique({ where: { key: 'reviews.defaultPoints' } });
+    const base = (process.env.WOO_BASE_URL ?? '').replace(/\/$/, '');
+    if (!this.woo.configured) return { pending: 0, reviewPoints: REVIEW_POINTS, manageUrl: null, reviews: [] };
+    const rows = (await this.recentCompleted()).map((o) => ({ o, review: orderReview(o.meta_data) })).filter((x) => x.review);
+    const pending = rows.filter((x) => x.review!.status === 'pending').length;
+    const shown = rows.filter((x) => q.status === 'all' || x.review!.status === q.status).sort((a, b) => (b.review!.at ?? '').localeCompare(a.review!.at ?? '')).slice(0, 100);
+    const ids = shown.map((x) => Number(x.o.id));
+    const inApp = new Map((await this.prisma.orderCache.findMany({ where: { wcOrderId: { in: ids } }, select: { id: true, wcOrderId: true, customerRefId: true } })).map((o) => [o.wcOrderId, o]));
     return {
       pending,
-      defaultPoints: typeof def?.value === 'number' ? def.value : 0,
-      reviews: rows.map((r) => {
-        const c = byEmail.get(String(r.reviewer_email ?? '').toLowerCase());
+      reviewPoints: REVIEW_POINTS,
+      manageUrl: base ? base + REVIEWS_ADMIN_URL : null,
+      reviews: shown.map(({ o, review }) => {
+        const b = (o.billing ?? {}) as Record<string, string>;
+        const app = inApp.get(Number(o.id));
         return {
-          id: Number(r.id), status: String(r.status ?? ''), product: strip(r.product_name), productId: Number(r.product_id ?? 0) || null,
-          reviewer: strip(r.reviewer) || null, email: r.reviewer_email ?? null, rating: Number(r.rating ?? 0) || null, review: strip(r.review), date: r.date_created ?? null,
-          verified: !!r.verified, customerId: c?.id ?? null, points: c?.points ?? null,
+          wcOrderId: Number(o.id), orderNumber: String(o.number ?? o.id), orderId: app?.id ?? null, customerId: app?.customerRefId ?? null,
+          customer: `${b.first_name ?? ''} ${b.last_name ?? ''}`.trim() || null, email: b.email || null,
+          status: review!.status, at: review!.at, points: review!.status === 'approved' ? REVIEW_POINTS : review!.status === 'pending' ? REVIEW_POINTS : 0,
+          items: review!.items,
         };
       }),
     };
-  }
-
-  @Post(':id/approve')
-  @HttpCode(200)
-  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
-  async approve(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(approveSchema)) b: z.infer<typeof approveSchema>) {
-    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to WooCommerce is not enabled yet');
-    const review = await this.woo.getReview(id);
-    const email = String(review.reviewer_email ?? '').trim();
-    const account = email ? await this.woo.findCustomerByEmail(email).catch(() => null) : null;
-    const pointsBefore = Number(metaOf(account, 'wps_wpr_points') ?? 0) || 0;
-    if (review.status !== 'approved') await this.woo.setReviewStatus(id, 'approved');
-    let awarded = 0;
-    let note: string | null = null;
-    if (b.points > 0) {
-      if (!account) note = 'No website account with this email: no points given';
-      else {
-        // Re-read: the plugin may have given its own review points when the review was approved.
-        const fresh = await this.woo.getCustomer(Number(account.id));
-        const now = Number(metaOf(fresh, 'wps_wpr_points') ?? 0) || 0;
-        if (now > pointsBefore) note = `The website already gave ${now - pointsBefore} points for this review`;
-        else {
-          const details = metaOf(fresh, 'points_details');
-          const log = details && typeof details === 'object' && !Array.isArray(details) ? { ...(details as Record<string, unknown>) } : {};
-          const d = new Date();
-          const stamp = d.toLocaleString('sv-SE', { timeZone: 'America/Toronto' }).replace('T', ' ');
-          const entries = Array.isArray(log.comment) ? [...(log.comment as unknown[])] : [];
-          entries.push({ comment: b.points, date: stamp });
-          log.comment = entries;
-          await this.woo.updateCustomerMeta(Number(account.id), [{ key: 'wps_wpr_points', value: String(now + b.points) }, { key: 'points_details', value: log }]);
-          awarded = b.points;
-          await this.prisma.customerReferenceRecord.updateMany({ where: { email }, data: { points: now + b.points } });
-        }
-      }
-    }
-    // The amount used last time is offered next time.
-    await this.prisma.systemSetting.upsert({ where: { key: 'reviews.defaultPoints' }, create: { key: 'reviews.defaultPoints', value: b.points }, update: { value: b.points } });
-    await this.audit.record({ actorUserId: u.id, action: 'review.approve', entityType: 'review', entityId: String(id), after: { email: email || null, points: awarded, note } });
-    return { approved: true, awarded, note };
-  }
-
-  /** Marks a review as spam on the website (it can be restored from WordPress → Products → Reviews). */
-  @Post(':id/spam')
-  @HttpCode(200)
-  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
-  async spam(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
-    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to WooCommerce is not enabled yet');
-    await this.woo.setReviewStatus(id, 'spam');
-    await this.audit.record({ actorUserId: u.id, action: 'review.spam', entityType: 'review', entityId: String(id) });
-    return { ok: true };
   }
 }
 

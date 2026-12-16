@@ -261,21 +261,7 @@ private fun CustomerBody(api: OmbApi, me: Me, c: CustomerProfile, web: CustomerW
                 web == null && webError == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("  " + t("Loading from the website…")) }
                 webError != null -> Text(tf("Could not load from the website: %s", webError), color = OmbWarn, style = MaterialTheme.typography.bodySmall)
                 web?.points == null -> Text(t("No website account, so no points."), style = MaterialTheme.typography.bodySmall)
-                else -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Loyalty, null, tint = OmbGreen)
-                        Text("  " + tf("%s points now", web.points), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    }
-                    web.pointsHistory.forEach { h ->
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(pointsLabel(h.type) + (h.orderId?.let { " · #$it" } ?: ""), style = MaterialTheme.typography.bodyMedium)
-                                h.date?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            }
-                            Text((if (h.points > 0) "+" else "") + h.points, fontWeight = FontWeight.SemiBold, color = if (h.points >= 0) OmbGreen else MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
+                else -> LoyaltyPanel(web, onOpenOrder)
             }
         }
 
@@ -285,24 +271,47 @@ private fun CustomerBody(api: OmbApi, me: Me, c: CustomerProfile, web: CustomerW
             reviews.forEachIndexed { i, r ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(r.product ?: "—", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text((r.orderNumber?.let { "#$it · " } ?: "") + (r.product ?: "—"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     (1..5).forEach { s -> Icon(if ((r.rating ?: 0) >= s) Icons.Filled.Star else Icons.Filled.StarBorder, null, Modifier.size(16.dp), tint = Color(0xFFF2B01E)) }
                 }
                 if (r.review.isNotBlank()) Text(r.review, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
-                Text(listOfNotNull(r.date?.take(10), if (r.verified) t("verified buyer") else null, r.status?.takeIf { it != "approved" }?.let { t(it) }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(listOfNotNull(r.date?.let { Fmt.dateTime(it) }, reviewStatusLabel(r.status)).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = if (r.status == "pending" || r.status == "hold") Color(0xFFF57C00) else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        Block(tf("Orders (%s)", c.orders.size)) {
-            if (c.orders.isEmpty()) Text(t("No orders yet."), style = MaterialTheme.typography.bodySmall)
-            c.orders.forEach { o ->
-                Row(Modifier.fillMaxWidth().clickable { onOpenOrder(o.id) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("#${o.wcOrderNumber}", fontWeight = FontWeight.SemiBold)
-                        Text(Fmt.dateTime(o.dateCreated), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val webOrders = web?.orders.orEmpty()
+        var orderFilter by remember { mutableStateOf("all") }
+        val onHold = webOrders.count { it.status == "on-hold" }
+        Block(tf("Orders (%s)", if (webOrders.isNotEmpty()) webOrders.size else c.orders.size)) {
+            if (webOrders.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("all" to t("All"), "on-hold" to tf("On hold · %s", onHold), "open" to t("Open"), "completed" to t("Completed")).forEach { (v, l) ->
+                        FilterChip(selected = orderFilter == v, onClick = { orderFilter = v }, label = { Text(l) })
                     }
-                    StatusChip(o.status, orderStatusLabel(o.status))
-                    Text("  " + Fmt.money(o.total), fontWeight = FontWeight.SemiBold)
+                }
+                val shown = webOrders.filter { o ->
+                    when (orderFilter) {
+                        "all" -> true
+                        "open" -> o.status in setOf("pending", "processing", "on-hold")
+                        else -> o.status == orderFilter
+                    }
+                }
+                if (shown.isEmpty()) Text(t("No orders here."), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                shown.forEachIndexed { i, o ->
+                    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    LoyaltyOrderRow(o) { o.orderId?.let(onOpenOrder) }
+                }
+            } else {
+                if (c.orders.isEmpty()) Text(t("No orders yet."), style = MaterialTheme.typography.bodySmall)
+                c.orders.forEach { o ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpenOrder(o.id) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("#${o.wcOrderNumber}", fontWeight = FontWeight.SemiBold)
+                            Text(Fmt.dateTime(o.dateCreated), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        StatusChip(o.status, orderStatusLabel(o.status))
+                        Text("  " + Fmt.money(o.total), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -338,13 +347,14 @@ private fun BlockDialog(name: String, onDismiss: () -> Unit, onConfirm: (String)
     )
 }
 
-private fun pointsLabel(type: String): String = when (type) {
+private fun pointsLabel(type: String, points: Int = 0): String = when (type) {
     "registration" -> t("Sign-up bonus")
-    "pro_conversion_points" -> t("Points from an order")
-    "points_on_order", "order_points" -> t("Points from an order")
+    "pro_conversion_points", "points_on_order", "order_points" -> t("Earned on an order")
     "referral_points", "reference_details" -> t("Referral")
-    "cart_subtotal_point", "points_deduct", "deduct_points" -> t("Points used")
-    "admin_points" -> t("Changed by admin")
+    "cart_subtotal_point", "points_deduct", "deduct_points" -> t("Used on an order")
+    "order__rewards_points" -> t("Reward")
+    "comment" -> t("Review")
+    "admin_points" -> if (points < 0) t("Taken off by admin") else t("Added by admin")
     else -> type.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
@@ -380,5 +390,92 @@ private fun Info(label: String, value: String?) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(130.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    }
+}
+
+private val PointsPlus = Color(0xFF2E7D32)
+private val PointsPending = Color(0xFFF57C00)
+
+private fun reviewStatusLabel(status: String?): String? = when (status) {
+    null, "" -> null
+    "approved" -> t("Approved")
+    "pending", "hold" -> t("Waiting for approval")
+    "rejected", "spam" -> t("Rejected")
+    else -> t(status)
+}
+
+/** Balance, earned, used and waiting points; what is waiting; the full log with the order each entry belongs to. */
+@Composable
+private fun LoyaltyPanel(web: CustomerWebsite, onOpenOrder: (Int) -> Unit) {
+    var all by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        PointsTile(t("Balance"), "${web.points ?: 0}", OmbGreen, Modifier.weight(1f))
+        PointsTile(t("Earned"), "+${web.earned}", PointsPlus, Modifier.weight(1f))
+        PointsTile(t("Used"), "−${web.spent}", MaterialTheme.colorScheme.error, Modifier.weight(1f))
+        PointsTile(t("To be added"), "+${web.pendingTotal}", PointsPending, Modifier.weight(1f))
+    }
+    if (web.pending.isNotEmpty()) {
+        Text(t("Waiting to be added"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+        web.pending.forEach { p ->
+            Row(Modifier.fillMaxWidth().clickable(enabled = p.orderId != null) { p.orderId?.let(onOpenOrder) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (p.kind == "review") tf("Review of order %s, waiting for approval", p.label.removePrefix("Review ")) else tf("Order %s: added when completed", p.label),
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                )
+                Text("+${p.points}", color = PointsPending, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    Text(t("Points history"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+    val list = if (all) web.pointsHistory else web.pointsHistory.take(12)
+    if (list.isEmpty()) Text(t("No points yet."), style = MaterialTheme.typography.bodySmall)
+    list.forEach { h ->
+        Row(Modifier.fillMaxWidth().clickable(enabled = h.orderId != null) { h.orderId?.let(onOpenOrder) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(pointsLabel(h.type, h.points) + (h.orderNumber?.let { " · #$it" } ?: ""), style = MaterialTheme.typography.bodyMedium)
+                Text(listOfNotNull(h.date?.take(16), h.reason?.takeIf { h.type == "admin_points" || h.type == "order__rewards_points" }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text((if (h.points > 0) "+" else "−") + kotlin.math.abs(h.points), fontWeight = FontWeight.Bold, color = if (h.points >= 0) PointsPlus else MaterialTheme.colorScheme.error)
+        }
+    }
+    if (web.pointsHistory.size > 12) TextButton(onClick = { all = !all }) { Text(if (all) t("Show less") else tf("Show all %s", web.pointsHistory.size)) }
+}
+
+@Composable
+private fun PointsTile(label: String, value: String, color: Color, modifier: Modifier) {
+    Surface(shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.10f), modifier = modifier) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+/** One order with what it did to the points: earned, used (and the discount), waiting; and its review. */
+@Composable
+private fun LoyaltyOrderRow(o: com.omybuds.manager.data.api.LoyaltyOrder, onClick: () -> Unit) {
+    val hold = o.status == "on-hold"
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("#${o.number}", fontWeight = FontWeight.SemiBold, color = if (hold) PointsPending else Color.Unspecified)
+                o.date?.let { Text(it.take(16), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            StatusChip(o.status, orderStatusLabel(o.status))
+            Text("  " + Fmt.money(o.total), fontWeight = FontWeight.SemiBold)
+        }
+        val chips = buildList {
+            o.pointsEarned?.let { add(tf("+%s pts earned", it) to PointsPlus) }
+            o.pointsSpent?.let { add((tf("−%s pts used", it) + (o.pointsDiscount?.let { d -> " (" + tf("%s off", Fmt.money(d)) + ")" } ?: "")) to Color(0xFFC62828)) }
+            o.pointsPending?.let { add(tf("+%s pts when completed", it) to PointsPending) }
+            o.review?.let { r -> add(("★ " + (reviewStatusLabel(r.status) ?: "")) to if (r.status == "approved") PointsPlus else PointsPending) }
+        }
+        if (chips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            chips.forEach { (txt, col) ->
+                Surface(shape = RoundedCornerShape(8.dp), color = col.copy(alpha = 0.12f)) {
+                    Text(txt, color = col, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+            }
+        }
     }
 }

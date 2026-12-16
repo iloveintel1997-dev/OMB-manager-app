@@ -272,7 +272,7 @@ object Guides {
             listOf(
                 "Top: total spent, orders, average order and loyalty points.",
                 "Buttons: call, SMS, WhatsApp, email, map.",
-                "Loyalty points with history, and the product reviews they wrote (read live from the website).",
+                "Points: balance, earned, used, waiting (open orders and reviews), and the history with the order of each entry; orders with points used or earned and their review. All read live from the website.",
                 "All their orders (tap to open) and private notes only staff can see.",
                 "Block customer: for spam orders. Their new orders (same account, phone or email) get no driver and you are alerted. Unblock any time.",
             ),
@@ -301,17 +301,17 @@ object Guides {
         ),
         GuidePage(
             "reviews", "Reviews & points", "Đánh giá & điểm thưởng",
-            "Product reviews from the website: approve them and give the customer loyalty points.",
-            "Đánh giá sản phẩm từ web: duyệt và tặng điểm thưởng cho khách.",
+            "Order reviews from the website, in sync. You approve them on the website; the customer gets 5 points there.",
+            "Đánh giá đơn hàng từ web, đồng bộ theo web. Anh duyệt trên web; khách được cộng 5 điểm ở web.",
             listOf(
-                "Approve publishes the review on the website.",
-                "Enter points to add them to the customer's balance (it shows in their points history). The last amount is remembered.",
-                "Spam hides the review; it can be restored in WordPress → Products → Reviews.",
+                "Waiting / Approved / Rejected follow the website.",
+                "\"Approve on the website\" opens the website's review page.",
+                "Tap a review to open the customer.",
             ),
             listOf(
-                "Duyệt sẽ đăng đánh giá lên web.",
-                "Nhập số điểm để cộng vào tài khoản điểm của khách (hiện trong lịch sử điểm). App nhớ số điểm lần trước.",
-                "Spam sẽ ẩn đánh giá; có thể khôi phục trong WordPress → Products → Reviews.",
+                "Chờ duyệt / Đã duyệt / Từ chối theo đúng web.",
+                "\"Duyệt trên web\" mở trang duyệt đánh giá của web.",
+                "Bấm vào đánh giá để mở khách hàng.",
             ),
         ),
         GuidePage(

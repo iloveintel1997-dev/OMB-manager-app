@@ -1,10 +1,10 @@
 {
-  "versionCode": 22,
-  "versionName": "0.4.5",
-  "file": "omybuds-manager-22.apk",
-  "sha256": "d386dac1168bdcb518d28478dac3c7421b020b8bb7eef358ba47897b5ada659f",
-  "size": 5949994,
-  "notes": "Message the driver with order details after assigning (WhatsApp/SMS, editable). After an address change: switch to the new zone's driver and message them.",
-  "notesVi": "Giao \u0111\u01a1n xong app so\u1ea1n s\u1eb5n tin nh\u1eafn chi ti\u1ebft \u0111\u01a1n \u0111\u1ec3 g\u1eedi t\u00e0i x\u1ebf qua WhatsApp/SMS. S\u1eeda \u0111\u1ecba ch\u1ec9 xong app g\u1ee3i \u00fd t\u00e0i x\u1ebf v\u00f9ng m\u1edbi, \u0111\u1ed5i t\u00e0i x\u1ebf v\u00e0 nh\u1eafn \u0111\u1ecba ch\u1ec9 m\u1edbi.",
-  "publishedAt": "2026-12-16T01:37:36.308826+00:00"
+  "versionCode": 23,
+  "versionName": "0.4.6",
+  "file": "omybuds-manager-23.apk",
+  "sha256": "521347cf5a267ced93cebb5fe118feb6d8f00bffd524c94fc138a4da4655ba76",
+  "size": 5966382,
+  "notes": "Customer page: detailed points (earned, used, waiting, which order) and on-hold orders; reviews follow the website, no point picking.",
+  "notesVi": "Trang kh\u00e1ch h\u00e0ng xem chi ti\u1ebft \u0111i\u1ec3m (nh\u1eadn, d\u00f9ng, ch\u1edd c\u1ed9ng, d\u00f9ng cho \u0111\u01a1n n\u00e0o) v\u00e0 \u0111\u01a1n \u0111ang hold; \u0111\u00e1nh gi\u00e1 \u0111\u1ed3ng b\u1ed9 theo web, b\u1ecf ch\u1ecdn \u0111i\u1ec3m.",
+  "publishedAt": "2026-12-16T02:04:23.861655+00:00"
 }

@@ -16,6 +16,11 @@ describe('WooCommerce REST integration (fake store)', () => {
   const orders = new Map<number, ReturnType<typeof wooOrder>>();
   const variationStock = new Map<number, string>([[601, 'instock']]);
   let failNextPut = false;
+  const reviewed: Record<string, unknown>[] = [
+    { id: 9152, number: '9152', status: 'completed', billing: { first_name: 'Jay', last_name: 'M', email: 'jay@example.com' }, meta_data: [{ key: '_omb_rv_status', value: 'pending' }, { key: '_omb_rv_data', value: { 1: { r: 5, t: 'Very consistent', n: '2 OZ FOR 200', c: 11 } } }, { key: '_omb_rv_time', value: '1797343266' }] },
+    { id: 8808, number: '8808', status: 'completed', billing: { first_name: 'Colby', last_name: 'J', email: 'colby@example.com' }, meta_data: [{ key: '_omb_rv_status', value: 'approved' }, { key: '_omb_rv_data', value: { 2: { r: 4, t: 'Great deal', n: '24K Gold Shatter', c: 12 } } }, { key: '_omb_rv_time', value: '1797377528' }] },
+    { id: 8700, number: '8700', status: 'completed', billing: {}, meta_data: [] },
+  ];
   const reviews = new Map<number, Record<string, unknown>>([[71, { id: 71, status: 'hold', product_id: 501, product_name: 'Strain A', reviewer: 'Rita', reviewer_email: 'rita@example.com', review: '<p>Great &amp; fast</p>', rating: 5, verified: true, date_created: '2026-12-15T10:00:00' }]]);
   const customer = { id: 9001, email: 'rita@example.com', meta_data: [{ key: 'wps_wpr_points', value: '100' }, { key: 'points_details', value: { comment: [{ comment: 10, date: '2026-01-01 10:00:00' }] } }] as { key: string; value: unknown }[] };
 
@@ -31,7 +36,8 @@ describe('WooCommerce REST integration (fake store)', () => {
       calls.push({ method: req.method!, path: path + url.search, body, auth: req.headers.authorization });
       const json = (code: number, v: unknown) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
       let m: RegExpMatchArray | null;
-      if (req.method === 'GET' && path === 'orders') return json(200, [...orders.values()].filter((o) => o.date_modified_gmt > url.searchParams.get('modified_after')!.replace('Z', '').slice(0, 19)));
+      if (req.method === 'GET' && path === 'orders' && url.searchParams.get('modified_after')) return json(200, [...orders.values()].filter((o) => o.date_modified_gmt > url.searchParams.get('modified_after')!.replace('Z', '').slice(0, 19)));
+      if (req.method === 'GET' && path === 'orders') return json(200, url.searchParams.get('page') && url.searchParams.get('page') !== '1' ? [] : reviewed.filter((o) => !url.searchParams.get('status') || o.status === url.searchParams.get('status')));
       if ((m = path.match(/^orders\/(\d+)$/))) {
         const o = orders.get(Number(m[1]));
         if (!o) return json(404, { code: 'woocommerce_rest_shop_order_invalid_id' });
@@ -178,15 +184,13 @@ describe('WooCommerce REST integration (fake store)', () => {
     await h.http().post(`/orders/${o.id}/address`).set(auth(h.tokens.admin)).send({ address1: 'x', city: 'T' }).expect(400);
   });
 
-  it('approves a review and gives the customer points once', async () => {
-    await h.prisma.customerReferenceRecord.create({ data: { email: 'rita@example.com', emailHash: emailHash('rita@example.com', 0), points: 100 } });
-    const list = (await h.http().get('/reviews?status=hold').set(auth(h.tokens.admin)).expect(200)).body;
-    expect(list.pending).toBe(1);
-    expect(list.reviews[0]).toMatchObject({ id: 71, review: 'Great & fast', rating: 5, points: 100 });
-    const a = (await h.http().post('/reviews/71/approve').set(auth(h.tokens.admin)).send({ points: 50 }).expect(200)).body;
-    expect(a).toMatchObject({ approved: true, awarded: 50 });
-    expect(customer.meta_data.find((m) => m.key === 'wps_wpr_points')!.value).toBe('150');
-    expect((customer.meta_data.find((m) => m.key === 'points_details')!.value as { comment: unknown[] }).comment).toHaveLength(2);
-    expect((await h.http().get('/reviews?status=hold').set(auth(h.tokens.admin)).expect(200)).body).toMatchObject({ pending: 0, defaultPoints: 50 });
+  it('shows order reviews as the website has them (approved there, +5 points); the app does not give points', async () => {
+    const list = (await h.http().get('/reviews').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(list).toMatchObject({ pending: 1, reviewPoints: 5 });
+    expect(list.manageUrl).toMatch(/wp-admin\/admin\.php\?page=omb-order-reviews$/);
+    expect(list.reviews).toEqual([expect.objectContaining({ orderNumber: '9152', customer: 'Jay M', status: 'pending', items: [{ product: '2 OZ FOR 200', rating: 5, text: 'Very consistent' }] })]);
+    const all = (await h.http().get('/reviews?status=all').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(all.reviews.map((r: { orderNumber: string }) => r.orderNumber).sort()).toEqual(['8808', '9152']);
+    await h.http().post('/reviews/71/approve').set(auth(h.tokens.admin)).send({ points: 50 }).expect(404);
   });
 });

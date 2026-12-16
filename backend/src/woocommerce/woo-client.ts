@@ -64,6 +64,20 @@ export class WooClient {
     return Array.isArray(rows) ? rows : [];
   }
 
+  /** A customer's orders (raw rows, newest first, any status). */
+  async listCustomerOrders(customerId: number, perPage = 100): Promise<Record<string, unknown>[]> {
+    const qs = new URLSearchParams({ customer: String(customerId), per_page: String(perPage), orderby: 'date', order: 'desc', status: 'any' });
+    const rows = await this.request('GET', `orders?${qs}`);
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+
+  /** Orders created after a date with one status (raw rows, newest first). */
+  async listOrdersCreatedAfter(after: Date, status: string, page: number, perPage = 100): Promise<Record<string, unknown>[]> {
+    const qs = new URLSearchParams({ after: after.toISOString(), dates_are_gmt: 'true', status, per_page: String(perPage), page: String(page), orderby: 'date', order: 'desc' });
+    const rows = await this.request('GET', `orders?${qs}`);
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+
   /** Website customer accounts (all roles), newest first. Raw rows; the caller reads what it needs. */
   async listCustomers(page: number, perPage: number): Promise<Record<string, unknown>[]> {
     const qs = new URLSearchParams({ per_page: String(perPage), page: String(page), role: 'all', orderby: 'id', order: 'asc' });
