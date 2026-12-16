@@ -97,6 +97,9 @@ fun whatsappDigits(raw: String?): String? {
     return if (d.length == 10) "1$d" else d
 }
 
+/** The WhatsApp number to use: the WhatsApp field when it holds a number, else the phone (a blank field used to win). */
+fun whatsappFor(whatsapp: String?, phone: String?): String? = whatsappDigits(whatsapp) ?: whatsappDigits(phone)
+
 fun openWhatsApp(context: Context, number: String?, text: String? = null): Boolean {
     val d = whatsappDigits(number) ?: return false
     val url = "https://wa.me/$d" + (text?.let { "?text=" + Uri.encode(it) } ?: "")
@@ -161,7 +164,7 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
                 items(shown, key = { it.id }) { d ->
                     DriverCard(
                         d, canManage, canAssign, waitingFor = waitingList.count { w -> w.zone != null && d.zones.any { it.id == w.zone.id } },
-                        onWhatsApp = { if (!openWhatsApp(context, d.whatsapp ?: d.phone, tf("Hi %s, ", d.name))) message = t("Add a phone or WhatsApp number for this driver first.") },
+                        onWhatsApp = { if (!openWhatsApp(context, whatsappFor(d.whatsapp, d.phone), tf("Hi %s, ", d.name))) message = t("Add a phone or WhatsApp number for this driver first.") },
                         onCall = { d.phone?.let { dial(context, it) } },
                         onSms = { d.phone?.let { sms(context, it) } },
                         onAssign = { assigningTo = d },
@@ -260,7 +263,7 @@ private fun DriverCard(
 
             // Contact
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ContactButton(t("WhatsApp"), Icons.AutoMirrored.Filled.Chat, WhatsAppGreen, enabled = whatsappDigits(d.whatsapp ?: d.phone) != null, onClick = onWhatsApp, modifier = Modifier.weight(1f))
+                ContactButton(t("WhatsApp"), Icons.AutoMirrored.Filled.Chat, WhatsAppGreen, enabled = whatsappFor(d.whatsapp, d.phone) != null, onClick = onWhatsApp, modifier = Modifier.weight(1f))
                 ContactButton(t("Call"), Icons.Default.Call, OmbGreen, enabled = d.phone != null, onClick = onCall, modifier = Modifier.weight(1f))
                 ContactButton("SMS", Icons.Default.Sms, Color(0xFF2F6FA5), enabled = d.phone != null, onClick = onSms, modifier = Modifier.weight(1f))
             }

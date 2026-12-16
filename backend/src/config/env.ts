@@ -50,6 +50,16 @@ export const envSchema = z.object({
   /** The service-account JSON itself (pasted into hPanel), as an alternative to a file path. */
   FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
 
+  /** Outgoing email (nightly driver stock report). Password typed into hPanel by the owner only. */
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
+  REPORT_EMAIL_TO: z.string().default('omybuds999@gmail.com'),
+  /** Toronto time of the nightly driver stock report. */
+  DRIVER_REPORT_TIME: z.string().regex(/^\d{1,2}:\d{2}$/).default('21:30'),
+
   UPLOAD_DIR: z.string().default('./storage/uploads'),
   GPS_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   TRUST_PROXY: bool.default(true),

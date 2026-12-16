@@ -202,7 +202,7 @@ describe('WooCommerce REST integration (fake store)', () => {
     const list = (await h.http().get('/reviews').set(auth(h.tokens.admin)).expect(200)).body;
     expect(list).toMatchObject({ pending: 3, reviewPoints: 5 });
     expect(list.manageUrl).toMatch(/wp-admin\/admin\.php\?page=omb-order-reviews$/);
-    expect(list.reviews[0]).toEqual(expect.objectContaining({ orderNumber: '9152', customer: 'Jay M', status: 'pending', items: [{ product: '2 OZ FOR 200', rating: 5, text: 'Very consistent' }] }));
+    expect(list.reviews[0]).toEqual(expect.objectContaining({ orderNumber: '9152', customer: 'Jay M', status: 'pending', items: [{ product: '2 OZ FOR 200', rating: 5, text: 'Very consistent', commentId: 11 }] }));
     const all = (await h.http().get('/reviews?status=all').set(auth(h.tokens.admin)).expect(200)).body;
     expect(all.reviews.map((r: { orderNumber: string }) => r.orderNumber).sort()).toEqual(['8808', '9152', '9200', '9300']);
   });
@@ -243,5 +243,27 @@ describe('WooCommerce REST integration (fake store)', () => {
     await h.http().post('/reviews/8808/reject').set(auth(h.tokens.admin)).expect(400);
     const list = (await h.http().get('/reviews?status=rejected').set(auth(h.tokens.admin)).expect(200)).body;
     expect(list.reviews.map((x: { orderNumber: string }) => x.orderNumber)).toEqual(['9300']);
+  });
+
+  it('deletes a customer\'s review (trash on the website), only for that customer\'s own reviews', async () => {
+    const rita = await h.prisma.customerReferenceRecord.create({ data: { wcCustomerId: 9001, emailHash: 'f'.repeat(64), email: 'rita@example.com', displayName: 'Rita R' } });
+    const other = await h.prisma.customerReferenceRecord.create({ data: { emailHash: 'e'.repeat(64), email: 'someone@example.com', displayName: 'Someone' } });
+    await h.http().post(`/customers/${other.id}/reviews/71/delete`).set(auth(h.tokens.admin)).expect(400);
+    const r = (await h.http().post(`/customers/${rita.id}/reviews/71/delete`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(r).toMatchObject({ deleted: true, rejected: false });
+    expect(reviews.get(71)!.status).toBe('trash');
+    await h.http().post(`/customers/${rita.id}/reviews/71/delete`).set(auth(h.tokens.driver)).expect(403);
+  });
+
+  it('filters and sorts customers', async () => {
+    await h.prisma.customerReferenceRecord.updateMany({ where: { email: 'rita@example.com' }, data: { points: 1500, bonusCount: 2, orderCount: 9, totalSpent: 900, city: 'Toronto', lastOrderAt: new Date() } });
+    const get = async (qs: string) => (await h.http().get(`/customers?${qs}`).set(auth(h.tokens.admin)).expect(200)).body.items.map((c: { email: string }) => c.email);
+    expect(await get('minPoints=1000&bonus=yes&city=toronto')).toEqual(['rita@example.com']);
+    expect(await get('bonus=no&account=no')).not.toContain('rita@example.com');
+    expect(await get('minOrders=10')).not.toContain('rita@example.com');
+    expect((await get('sort=points'))[0]).toBe('rita@example.com');
+    expect(await get('orderedWithinDays=7&minSpent=500')).toEqual(['rita@example.com']);
+    const cities = (await h.http().get('/customers/cities').set(auth(h.tokens.admin)).expect(200)).body.cities;
+    expect(cities).toEqual(expect.arrayContaining([expect.objectContaining({ city: 'Toronto' })]));
   });
 });

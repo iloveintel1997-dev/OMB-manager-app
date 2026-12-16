@@ -154,6 +154,7 @@ data class Driver(
     val current: List<DriverJob> = emptyList(),
     /** Driver whose stock sheet this driver uses (works as a pair); null = own sheet. */
     val stockHolderId: Int? = null,
+    val stockPartnerId: Int? = null,
 )
 
 @Serializable data class DriverJob(
@@ -298,7 +299,7 @@ data class Zone(
 @Serializable data class StaffUser(val id: Int, val email: String, val username: String? = null, val displayName: String, val phone: String? = null, val status: String, val lastLoginAt: String? = null, val roles: List<String> = emptyList())
 @Serializable data class StaffUserPage(val items: List<StaffUser>, val total: Int = 0)
 @Serializable data class CreateDriverRequest(val name: String, val phone: String? = null, val email: String? = null, val userId: Int? = null, val zoneIds: List<Int> = emptyList(), val whatsapp: String? = null, val cities: List<String> = emptyList())
-@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null, val shareStockWith: Int? = null)
+@Serializable data class UpdateDriverRequest(val employmentStatus: String? = null, val phone: String? = null, val name: String? = null, val zoneIds: List<Int>? = null, val whatsapp: String? = null, val cities: List<String>? = null, val shareStockWith: Int? = null, val shareMode: String? = null)
 @Serializable data class WebsiteCityDriver(val id: Int, val name: String, val isPrimary: Boolean = false)
 @Serializable data class WebsiteCity(val city: String, val extra: Boolean = false, val zoneId: Int? = null, val drivers: List<WebsiteCityDriver> = emptyList(), val readyDeliveries: Int = 0)
 @Serializable data class WebsiteRegion(val region: String, val cities: List<WebsiteCity>)
@@ -453,6 +454,8 @@ data class StockBlock(
     val phone: String? = null,
     val city: String? = null,
     val points: Int? = null,
+    val bonusCount: Int = 0,
+    val bonusLastAt: String? = null,
     val registeredAt: String? = null,
     val orderCount: Int = 0,
     val totalSpent: String = "0",
@@ -461,6 +464,12 @@ data class StockBlock(
     val blockedAt: String? = null,
     val blockedReason: String? = null,
 )
+@Serializable data class CityCount(val city: String, val count: Int = 0)
+@Serializable data class CityList(val cities: List<CityCount> = emptyList())
+@Serializable data class BonusEntry(val date: String? = null, val points: Int = 1000)
+/** The website's "1,000 points after every 7 completed orders" bonus. */
+@Serializable data class BonusInfo(val count: Int = 0, val points: Int = 0, val lastAt: String? = null, val history: List<BonusEntry> = emptyList(), val completedOrders: Int = 0, val progress: Int = 0, val every: Int = 7, val ready: Boolean = false)
+@Serializable data class ReviewDeleteResult(val deleted: Boolean = false, val rejected: Boolean = false, val wcOrderId: Int? = null)
 @Serializable data class BlockRequest(val reason: String)
 @Serializable data class BlockResult(val id: Int, val blockedAt: String? = null, val blockedReason: String? = null)
 @Serializable data class CustomerBlockFlag(val customerId: Int, val reason: String? = null)
@@ -492,10 +501,11 @@ data class StockBlock(
 @Serializable data class WebAddress(val name: String? = null, val phone: String? = null, val email: String? = null, val address: String? = null)
 @Serializable data class WebAccount(val username: String? = null, val email: String? = null, val registeredAt: String? = null, val billing: WebAddress = WebAddress(), val shipping: WebAddress = WebAddress(), val isPayingCustomer: Boolean = false)
 @Serializable data class PointsEntry(val type: String, val points: Int, val date: String? = null, val orderId: Int? = null, val wcOrderId: Int? = null, val orderNumber: String? = null, val reason: String? = null)
-@Serializable data class CustomerReview(val id: Int, val product: String? = null, val productId: Int? = null, val rating: Int? = null, val review: String = "", val date: String? = null, val status: String? = null, val verified: Boolean = false, val orderNumber: String? = null)
+@Serializable data class CustomerReview(val id: Int, val commentId: Int? = null, val wcOrderId: Int? = null, val product: String? = null, val productId: Int? = null, val rating: Int? = null, val review: String = "", val date: String? = null, val status: String? = null, val verified: Boolean = false, val orderNumber: String? = null)
 @Serializable data class CustomerWebsite(
     val account: WebAccount? = null,
     val points: Int? = null,
+    val bonus: BonusInfo? = null,
     val pointsHistory: List<PointsEntry> = emptyList(),
     val reviews: List<CustomerReview> = emptyList(),
     val earned: Int = 0,
@@ -579,10 +589,14 @@ data class StockBlock(
 @Serializable data class SheetSection(val title: String, val columns: List<String> = emptyList(), val rows: List<SheetRow> = emptyList())
 @Serializable data class SheetTotals(val packs: Int = 0, val products: Int = 0, val low: Int = 0)
 @Serializable data class SheetMove(val id: Int, val type: String, val delta: Int, val product: String, val size: String = "", val note: String? = null, val at: String)
+@Serializable data class SharePartner(val id: Int, val name: String, val holderId: Int = 0, val packs: Int = 0)
+/** NONE = own stock; MERGED = one stock for both; SEPARATE = each keeps their own, shown side by side. */
+@Serializable data class StockShare(val mode: String = "NONE", val partners: List<SharePartner> = emptyList())
 @Serializable data class DriverSheet(
     val driver: ShiftDriver,
     val holder: ShiftDriver,
     val team: List<ShiftDriver> = emptyList(),
+    val share: StockShare = StockShare(),
     val totals: SheetTotals = SheetTotals(),
     val updatedAt: String? = null,
     val googleSheet: GoogleSheetLink? = null,
@@ -592,7 +606,9 @@ data class StockBlock(
 @Serializable data class GoogleSheetLink(val url: String, val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null, val unmatched: List<SheetUnmatched> = emptyList())
 @Serializable data class SheetSyncInfo(val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null)
 @Serializable data class HolderLine(val section: String = "", val wcProductId: Int = 0, val wcVariationId: Int = 0, val name: String, val size: String = "", val qty: Int = 0, val forOrders: Int = 0)
-@Serializable data class HolderStock(val holderId: Int, val team: List<ShiftDriver> = emptyList(), val totals: SheetTotals = SheetTotals(), val googleSheet: SheetSyncInfo? = null, val lines: List<HolderLine> = emptyList())
+@Serializable data class HolderStock(val holderId: Int, val group: Int? = null, val share: StockShare = StockShare(), val team: List<ShiftDriver> = emptyList(), val totals: SheetTotals = SheetTotals(), val googleSheet: SheetSyncInfo? = null, val lines: List<HolderLine> = emptyList())
+@Serializable data class ReportRun(val at: String = "", val from: String = "", val to: String = "", val sentTo: String? = null, val files: Int = 0, val error: String? = null, val scheduled: Boolean = false)
+@Serializable data class DriverReportStatus(val emailConfigured: Boolean = false, val to: String = "", val time: String = "21:30", val timeZone: String = "America/Toronto", val lastNightly: ReportRun? = null, val latest: ReportRun? = null)
 @Serializable data class DriversStock(val holders: List<HolderStock> = emptyList())
 @Serializable data class SheetSyncAll(val results: List<GoogleSheetResult> = emptyList(), val holders: List<HolderStock> = emptyList())
 @Serializable data class OrderAddressRequest(val address1: String, val address2: String? = null, val city: String, val postcode: String? = null, val phone: String? = null)

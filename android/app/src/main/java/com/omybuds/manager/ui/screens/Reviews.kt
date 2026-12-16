@@ -70,7 +70,10 @@ private val Gold = Color(0xFFF2B01E)
 @Composable
 fun ReviewsScreen(api: OmbApi, me: com.omybuds.manager.data.api.Me, onOpenCustomer: (Int) -> Unit) {
     var status by rememberSaveable { mutableStateOf("pending") }
-    val loader = rememberLoader("order-reviews", status) { api.reviews(status) }
+    // Reviews acted on here: shown with their new status at once, whatever the (cached) list still says.
+    var acted by remember { mutableStateOf(mapOf<Int, String>()) }
+    var fresh by remember { mutableStateOf(false) }
+    val loader = rememberLoader("order-reviews", status) { api.reviews(status, fresh = fresh.takeIf { it }) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val canAct = me.can(Perm.ORDERS_UPDATE_STATUS)
@@ -83,17 +86,22 @@ fun ReviewsScreen(api: OmbApi, me: com.omybuds.manager.data.api.Me, onOpenCustom
             message = try {
                 if (approve) {
                     val res = api.approveOrderReview(r.wcOrderId)
+                    acted = acted + (r.wcOrderId to "approved")
                     if (res.already) tf("#%s was already approved.", r.orderNumber) else tf("#%s approved. %s points added on the website.", r.orderNumber, res.points)
                 } else {
                     api.rejectOrderReview(r.wcOrderId)
+                    acted = acted + (r.wcOrderId to "rejected")
                     tf("#%s rejected. No points given.", r.orderNumber)
                 }
             } catch (e: Exception) { e.userMessage() }
             busy = null
+            fresh = true
             loader.reload()
         }
     }
-    LoadView(loader) { data ->
+    LoadView(loader) { loaded ->
+        val shown = loaded.reviews.map { r -> acted[r.wcOrderId]?.let { r.copy(status = it) } ?: r }.filter { status == "all" || it.status == status }
+        val data = loaded.copy(reviews = shown, pending = loaded.pending - loaded.reviews.count { it.status == "pending" && acted[it.wcOrderId] != null && acted[it.wcOrderId] != "pending" })
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = OmbGreen), modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {

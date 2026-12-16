@@ -17,7 +17,7 @@ import { OrderSyncService } from '../synchronization/order-sync.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { refreshSuggestion } from '../deliveries/zones';
 import { orderStockSummary } from '../inventory/driver-packs';
-import { linkSpends, loyaltyOrder, LoyaltyOrder, metaValue, orderReview, pendingPoints, pointsLog, REVIEW_POINTS } from '../customers/loyalty';
+import { bonusProgress, linkSpends, loyaltyOrder, LoyaltyOrder, metaValue, orderReview, pendingPoints, pointsLog, REVIEW_POINTS } from '../customers/loyalty';
 
 /** Statuses staff may request on WooCommerce. Payment-related statuses (pending, failed, refunded) are excluded. */
 export const STAFF_SETTABLE_STATUSES = ['processing', 'on-hold', 'completed', 'cancelled'] as const;
@@ -217,7 +217,18 @@ export class OrdersController {
   }
 }
 
-const customerListSchema = paginationSchema.extend({ q: z.string().max(100).optional(), segment: z.enum(['new', 'returning', 'inactive', 'no_orders', 'blocked']).optional() });
+const intQ = z.coerce.number().int().min(0).max(100_000_000).optional();
+const customerListSchema = paginationSchema.extend({
+  q: z.string().max(100).optional(),
+  segment: z.enum(['new', 'returning', 'inactive', 'no_orders', 'blocked']).optional(),
+  city: z.string().trim().max(120).optional(),
+  minPoints: intQ, maxPoints: intQ, minOrders: intQ, maxOrders: intQ, minSpent: intQ,
+  /** Ordered in the last N days / not ordered for N days. */
+  orderedWithinDays: intQ, notOrderedDays: intQ,
+  account: z.enum(['yes', 'no']).optional(),
+  bonus: z.enum(['yes', 'no']).optional(),
+  sort: z.enum(['recent', 'spent', 'orders', 'points', 'bonus', 'name', 'newest']).default('recent'),
+});
 const blockSchema = z.object({ reason: z.string().trim().min(1).max(255) });
 const customerNoteSchema = z.object({ body: z.string().min(1).max(4000) });
 
@@ -246,11 +257,46 @@ export class CustomersController {
     if (q.segment === 'no_orders') where.orderCount = 0;
     if (q.segment === 'blocked') where.blockedAt = { not: null };
     if (q.segment === 'inactive') where.lastOrderAt = { lt: new Date(Date.now() - 90 * 86400_000) };
+    const and: Prisma.CustomerReferenceRecordWhereInput[] = [];
+    if (q.city) and.push({ id: { in: await idsMatching(this.prisma, 'customer_reference_records', ['city'], q.city) } });
+    if (q.minPoints != null || q.maxPoints != null) and.push({ points: { ...(q.minPoints != null ? { gte: q.minPoints } : {}), ...(q.maxPoints != null ? { lte: q.maxPoints } : {}) } });
+    if (q.minOrders != null || q.maxOrders != null) and.push({ orderCount: { ...(q.minOrders != null ? { gte: q.minOrders } : {}), ...(q.maxOrders != null ? { lte: q.maxOrders } : {}) } });
+    if (q.minSpent != null) and.push({ totalSpent: { gte: q.minSpent } });
+    if (q.orderedWithinDays != null) and.push({ lastOrderAt: { gte: new Date(Date.now() - q.orderedWithinDays * 86400_000) } });
+    if (q.notOrderedDays != null) and.push({ OR: [{ lastOrderAt: { lt: new Date(Date.now() - q.notOrderedDays * 86400_000) } }, { lastOrderAt: null }] });
+    if (q.account) and.push({ wcCustomerId: q.account === 'yes' ? { not: null } : null });
+    if (q.bonus) and.push({ bonusCount: q.bonus === 'yes' ? { gt: 0 } : 0 });
+    if (and.length) where.AND = and;
+    const orderBy: Prisma.CustomerReferenceRecordOrderByWithRelationInput[] = {
+      recent: [{ lastOrderAt: { sort: 'desc', nulls: 'last' } }],
+      spent: [{ totalSpent: 'desc' }],
+      orders: [{ orderCount: 'desc' }],
+      points: [{ points: { sort: 'desc', nulls: 'last' } }],
+      bonus: [{ bonusCount: 'desc' }, { bonusLastAt: { sort: 'desc', nulls: 'last' } }],
+      name: [{ displayName: { sort: 'asc', nulls: 'last' } }],
+      newest: [{ registeredAt: { sort: 'desc', nulls: 'last' } }],
+    }[q.sort] as Prisma.CustomerReferenceRecordOrderByWithRelationInput[];
     const [items, total] = await Promise.all([
-      this.prisma.customerReferenceRecord.findMany({ where, orderBy: [{ lastOrderAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, select: { id: true, wcCustomerId: true, displayName: true, email: true, phone: true, city: true, points: true, registeredAt: true, orderCount: true, totalSpent: true, firstOrderAt: true, lastOrderAt: true, blockedAt: true, blockedReason: true } }),
+      this.prisma.customerReferenceRecord.findMany({ where, orderBy: [...orderBy, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, select: { id: true, wcCustomerId: true, displayName: true, email: true, phone: true, city: true, points: true, bonusCount: true, bonusLastAt: true, registeredAt: true, orderCount: true, totalSpent: true, firstOrderAt: true, lastOrderAt: true, blockedAt: true, blockedReason: true } }),
       this.prisma.customerReferenceRecord.count({ where }),
     ]);
     return { items, total, page: q.page, pageSize: q.pageSize };
+  }
+
+  /** Cities customers live in (for the city filter), most customers first. */
+  @Get('cities')
+  @RequirePermissions(P.CUSTOMERS_READ)
+  async cities() {
+    const rows = await this.prisma.$queryRaw<{ city: string; n: bigint }[]>`SELECT TRIM(city) AS city, COUNT(*) AS n FROM customer_reference_records WHERE city IS NOT NULL AND TRIM(city) <> '' GROUP BY TRIM(city) ORDER BY n DESC LIMIT 60`;
+    // "toronto" and "Toronto " are one city.
+    const merged = new Map<string, { city: string; count: number }>();
+    for (const r of rows) {
+      const k = r.city.toLowerCase();
+      const cur = merged.get(k);
+      if (cur) cur.count += Number(r.n);
+      else merged.set(k, { city: r.city.replace(/\b\w/g, (x) => x.toUpperCase()), count: Number(r.n) });
+    }
+    return { cities: [...merged.values()].sort((a, b) => b.count - a.count) };
   }
 
   @Get(':id')
@@ -305,6 +351,10 @@ export class CustomersController {
     const pending = pendingPoints(orders);
     if (points != null && points !== c.points) await this.prisma.customerReferenceRecord.update({ where: { id }, data: { points } });
     const productReviews = email ? await this.woo.listReviewsByEmail(email).catch(() => []) : [];
+    const bonus = account ? bonusProgress(meta, orders.filter((o) => o.status === 'completed').length) : null;
+    if (bonus && bonus.count !== c.bonusCount) await this.prisma.customerReferenceRecord.update({ where: { id }, data: { bonusCount: bonus.count } });
+    // Order reviews are also product reviews on the website (the same comments): list each once.
+    const orderCommentIds = new Set(orders.flatMap((o) => o.review?.items.map((it) => it.commentId).filter((x): x is number => x != null) ?? []));
     const addr = (a: unknown) => {
       const o = (a ?? {}) as Record<string, string>;
       return { name: `${o.first_name ?? ''} ${o.last_name ?? ''}`.trim() || null, phone: o.phone || null, email: o.email || null, address: [o.address_1, o.address_2, o.city, o.state, o.postcode].filter(Boolean).join(', ') || null };
@@ -318,14 +368,53 @@ export class CustomersController {
       pendingTotal: pending.reduce((a, p) => a + p.points, 0),
       pending: pending.map((p) => ({ ...p, orderId: inApp.get(p.wcOrderId) ?? null })),
       onHold: orders.filter((o) => o.status === 'on-hold').length,
+      bonus,
       pointsHistory: history.slice(0, 100).map((e) => ({ ...e, orderId: e.wcOrderId != null ? inApp.get(e.wcOrderId) ?? null : null })),
       orders: orders.map((o) => ({ ...o, orderId: inApp.get(o.wcOrderId) ?? null })),
       // Order reviews (approved on the website) first, then any product-page reviews.
       reviews: [
-        ...orders.filter((o) => o.review).flatMap((o) => o.review!.items.map((it, i) => ({ id: -(o.wcOrderId * 100 + i), product: it.product, productId: null, rating: it.rating, review: it.text, date: o.review!.at, status: o.review!.status, verified: true, orderNumber: o.number }))),
-        ...productReviews.map((r) => ({ id: Number(r.id), product: r.product_name ?? null, productId: r.product_id ?? null, rating: num(r.rating), review: String(r.review ?? '').replace(/<[^>]+>/g, '').trim(), date: r.date_created ?? null, status: r.status ?? null, verified: !!r.verified, orderNumber: null })),
+        ...orders.filter((o) => o.review).flatMap((o) => o.review!.items.map((it, i) => ({ id: it.commentId ?? -(o.wcOrderId * 100 + i), commentId: it.commentId, wcOrderId: o.wcOrderId, product: it.product, productId: null, rating: it.rating, review: it.text, date: o.review!.at, status: o.review!.status, verified: true, orderNumber: o.number }))),
+        ...productReviews
+          .filter((r) => !orderCommentIds.has(Number(r.id)) && r.status !== 'trash' && r.status !== 'spam')
+          .map((r) => ({ id: Number(r.id), commentId: Number(r.id), wcOrderId: null, product: r.product_name ?? null, productId: r.product_id ?? null, rating: num(r.rating), review: String(r.review ?? '').replace(/<[^>]+>/g, '').trim(), date: r.date_created ?? null, status: r.status ?? null, verified: !!r.verified, orderNumber: null })),
       ],
     };
+  }
+
+  /**
+   * Deletes a review the customer wrote (not valid, spam…): it goes to the website's trash and leaves the product
+   * page. A review of an order still waiting for approval is rejected as on the website (no points). Points already
+   * given for an approved review stay.
+   */
+  @Post(':id/reviews/:commentId/delete')
+  @HttpCode(200)
+  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
+  async deleteReview(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Param('commentId', new ZodPipe(z.coerce.number().int().positive())) commentId: number) {
+    const c = await this.prisma.customerReferenceRecord.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException();
+    if (!this.woo.configured || !this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to the website is not enabled');
+    const r = await this.woo.getReview(commentId).catch(() => null);
+    if (!r) throw new NotFoundException('Review not found on the website');
+    const email = String(r.reviewer_email ?? '').trim().toLowerCase();
+    if (!c.email || email !== c.email.trim().toLowerCase()) throw new BadRequestException("This review was not written by this customer");
+    // The order whose review holds this comment, if any.
+    let order: Record<string, unknown> | null = null;
+    if (c.wcCustomerId) {
+      for (const o of await this.woo.listCustomerOrders(c.wcCustomerId).catch(() => [])) {
+        const rv = orderReview(o.meta_data);
+        if (rv?.items.some((it) => it.commentId === commentId)) { order = o; break; }
+      }
+    }
+    let rejected = false;
+    if (order && orderReview(order.meta_data)?.status === 'pending') {
+      await rejectReviewOnSite(this.woo, order);
+      rejected = true;
+    } else {
+      await this.woo.setReviewStatus(commentId, 'trash');
+      if (order) await this.woo.addOrderNote(Number(order.id), `Customer review of ${String(r.product_name ?? 'a product')} deleted (not valid).`).catch(() => undefined);
+    }
+    await this.audit.record({ actorUserId: u.id, action: 'review.delete', entityType: 'customer', entityId: id, after: { commentId, wcOrderId: order ? Number(order.id) : null, rejected } });
+    return { deleted: true, rejected, wcOrderId: order ? Number(order.id) : null };
   }
 
   /**
@@ -365,7 +454,15 @@ export class CustomersController {
   }
 }
 
-const reviewListSchema = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'all']).default('pending') });
+const reviewListSchema = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'all']).default('pending'), fresh: z.coerce.boolean().optional() });
+
+/** Rejects an order review the way the website's Reviews page does: comments to the trash, no points, order noted. */
+export async function rejectReviewOnSite(woo: WooClient, o: Record<string, unknown>) {
+  const wcOrderId = Number(o.id);
+  for (const it of orderReview(o.meta_data)?.items ?? []) if (it.commentId) await woo.setReviewStatus(it.commentId, 'trash').catch(() => undefined);
+  await woo.updateOrderMeta(wcOrderId, [{ key: '_omb_rv_status', value: 'rejected' }, { key: '_omb_rv_done', value: String(Math.floor(Date.now() / 1000)) }]);
+  await woo.addOrderNote(wcOrderId, 'Customer review rejected.').catch(() => undefined);
+}
 
 /** "2026-12-16 03:58:58am": the date format the points plugin writes, in site time (Toronto). */
 export function siteStamp(d: Date): string {
@@ -474,17 +571,15 @@ export class ReviewsController {
     const r = await this.pendingReview(wcOrderId);
     if (r.status === 'rejected') return { wcOrderId, status: 'rejected', already: true };
     if (r.status !== 'pending') throw new BadRequestException('This review was already ' + r.status);
-    for (const c of r.commentIds) await this.woo.setReviewStatus(c, 'trash').catch(() => undefined);
-    await this.woo.updateOrderMeta(wcOrderId, [{ key: '_omb_rv_status', value: 'rejected' }, { key: '_omb_rv_done', value: String(Math.floor(Date.now() / 1000)) }]);
-    await this.woo.addOrderNote(wcOrderId, 'Customer review rejected.').catch(() => undefined);
+    await rejectReviewOnSite(this.woo, r.o);
     this.cache = null;
     await this.audit.record({ actorUserId: u.id, action: 'review.reject', entityType: 'order', entityId: wcOrderId, after: { comments: r.commentIds.length } });
     return { wcOrderId, status: 'rejected', already: false };
   }
 
   /** Completed orders of the last 60 days (reviews can only be on those), cached for 2 minutes. */
-  private async recentCompleted(): Promise<Record<string, unknown>[]> {
-    if (this.cache && Date.now() - this.cache.at < 120_000) return this.cache.rows;
+  private async recentCompleted(fresh = false): Promise<Record<string, unknown>[]> {
+    if (!fresh && this.cache && Date.now() - this.cache.at < 120_000) return this.cache.rows;
     const after = new Date(Date.now() - 60 * 86400_000);
     const rows: Record<string, unknown>[] = [];
     for (let page = 1; page <= 15; page++) {
@@ -501,7 +596,7 @@ export class ReviewsController {
   async list(@Query(new ZodPipe(reviewListSchema)) q: z.infer<typeof reviewListSchema>) {
     const base = (process.env.WOO_BASE_URL ?? '').replace(/\/$/, '');
     if (!this.woo.configured) return { pending: 0, reviewPoints: REVIEW_POINTS, manageUrl: null, reviews: [] };
-    const rows = (await this.recentCompleted()).map((o) => ({ o, review: orderReview(o.meta_data) })).filter((x) => x.review);
+    const rows = (await this.recentCompleted(!!q.fresh)).map((o) => ({ o, review: orderReview(o.meta_data) })).filter((x) => x.review);
     const pending = rows.filter((x) => x.review!.status === 'pending').length;
     const shown = rows.filter((x) => q.status === 'all' || x.review!.status === q.status).sort((a, b) => (b.review!.at ?? '').localeCompare(a.review!.at ?? '')).slice(0, 100);
     const ids = shown.map((x) => Number(x.o.id));

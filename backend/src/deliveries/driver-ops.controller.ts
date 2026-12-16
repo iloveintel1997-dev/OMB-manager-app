@@ -6,7 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser, CurrentUser, RequirePermissions } from '../common/auth-context';
 import { P } from '../common/permissions';
 import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
-import { packBalances, packsForOrders, sizeRank, trackedLines } from '../inventory/driver-packs';
+import { packBalances, packsForOrders, shareOf, sizeRank, trackedLines } from '../inventory/driver-packs';
 import { loadCatalog, shortSize } from '../inventory/driver-catalog';
 import { applyCustomLines, applySheetLines, buildSheetLines, googleSheetId, SheetSyncError, sortLines, syncGoogleSheet } from '../inventory/driver-sheet-sync';
 import { computeShift, currentShiftStart } from './driver-shift';
@@ -111,8 +111,15 @@ export class DriverOpsController {
   @Get('drivers/inventory/overview')
   @RequirePermissions(P.DRIVERS_READ)
   async overview() {
-    const drivers = await this.prisma.driver.findMany({ where: { employmentStatus: { not: 'TERMINATED' } }, select: { id: true, stockHolderId: true }, orderBy: { name: 'asc' } });
-    const holderIds = [...new Set(drivers.map((d) => d.stockHolderId ?? d.id))];
+    const drivers = await this.prisma.driver.findMany({ where: { employmentStatus: { not: 'TERMINATED' } }, select: { id: true, stockHolderId: true, stockPartnerId: true }, orderBy: { name: 'asc' } });
+    // Separate-stock teams: sheets of one team are listed together (same `group`).
+    const leads = new Set(drivers.filter((d) => d.stockPartnerId != null).map((d) => d.stockPartnerId!));
+    const groupOf = new Map<number, number>();
+    for (const d of drivers) {
+      const team = d.stockPartnerId ?? (leads.has(d.id) ? d.id : null);
+      if (team != null) groupOf.set(d.stockHolderId ?? d.id, team);
+    }
+    const holderIds = [...new Set(drivers.map((d) => d.stockHolderId ?? d.id))].sort((a, b) => (groupOf.get(a) ?? a) - (groupOf.get(b) ?? b));
     const out = [];
     for (const h of holderIds) {
       const v = await this.sheetView(h);
@@ -122,7 +129,7 @@ export class DriverOpsController {
         ),
       );
       if (!lines.length && !v.googleSheet) continue;
-      out.push({ holderId: h, team: v.team, totals: v.totals, googleSheet: v.googleSheet ? { checkedAt: v.googleSheet.checkedAt, changedAt: v.googleSheet.changedAt, error: v.googleSheet.error } : null, lines });
+      out.push({ holderId: h, group: groupOf.get(h) ?? null, share: v.share, team: v.team, totals: v.totals, googleSheet: v.googleSheet ? { checkedAt: v.googleSheet.checkedAt, changedAt: v.googleSheet.changedAt, error: v.googleSheet.error } : null, lines });
     }
     return { holders: out };
   }
@@ -411,10 +418,25 @@ export class DriverOpsController {
     const last = await this.prisma.driverPackMovement.findFirst({ where: { holderDriverId: holderId }, orderBy: { id: 'desc' }, select: { createdAt: true } });
     const recent = await this.prisma.driverPackMovement.findMany({ where: { holderDriverId: holderId }, orderBy: { id: 'desc' }, take: 25 });
     const names = new Map(catalog.map((p) => [p.wcProductId, p]));
+    const share = await shareOf(this.prisma, d.id);
+    // Separate stock: how much each teammate carries, so the page can point at their stock.
+    const partners = [];
+    for (const p of share.partners) {
+      const pd = await this.prisma.driver.findUnique({ where: { id: p.id }, select: { stockHolderId: true } });
+      const ph = pd?.stockHolderId ?? p.id;
+      if (share.mode !== 'SEPARATE') { partners.push({ ...p, holderId: holderId, packs: packs }); continue; }
+      const on = await trackedLines(this.prisma, [ph]);
+      const pb = await packBalances(this.prisma, ph);
+      let pk = 0;
+      for (const k of on) pk += Math.max(0, pb.get(k.split(':').slice(1).join(':')) ?? 0);
+      for (const c of await this.prisma.driverCustomLine.findMany({ where: { holderDriverId: ph }, select: { quantity: true } })) pk += Math.max(0, c.quantity);
+      partners.push({ ...p, holderId: ph, packs: pk });
+    }
     return {
       driver: { id: d.id, name: d.name },
       holder: { id: holderId, name: holder?.name ?? d.name },
       team,
+      share: { mode: share.mode, partners },
       totals: { packs, products: catalog.length + customProducts, low },
       updatedAt: last?.createdAt.toISOString() ?? null,
       googleSheet: holder?.sheetUrl

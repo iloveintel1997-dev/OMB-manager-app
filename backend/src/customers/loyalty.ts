@@ -61,7 +61,7 @@ export type LoyaltyOrder = {
   pointsEarned: number | null; pointsSpent: number | null; pointsDiscount: string | null;
   /** Points the order will give when it is completed (open orders only). */
   pointsPending: number | null;
-  review: { status: string; at: string | null; items: { product: string; rating: number | null; text: string }[] } | null;
+  review: { status: string; at: string | null; items: { product: string; rating: number | null; text: string; commentId: number | null }[] } | null;
 };
 
 /** A website order (raw REST row) with its points and review. */
@@ -91,7 +91,7 @@ export function orderReview(meta: unknown): LoyaltyOrder['review'] {
   const status = metaValue(meta, '_omb_rv_status');
   if (typeof status !== 'string' || !status) return null;
   const data = metaValue(meta, '_omb_rv_data');
-  const items = data && typeof data === 'object' ? Object.values(data as Record<string, Record<string, unknown>>).map((d) => ({ product: String(d?.n ?? ''), rating: num(d?.r), text: String(d?.t ?? '') })) : [];
+  const items = data && typeof data === 'object' ? Object.values(data as Record<string, Record<string, unknown>>).map((d) => ({ product: String(d?.n ?? ''), rating: num(d?.r), text: String(d?.t ?? ''), commentId: num(d?.c) })) : [];
   const t = num(metaValue(meta, '_omb_rv_time'));
   return { status, at: t ? new Date(t * 1000).toISOString() : null, items };
 }
@@ -126,4 +126,34 @@ export function pendingPoints(orders: LoyaltyOrder[]): { label: string; points: 
     if (o.review?.status === 'pending') out.push({ kind: 'review', label: `Review #${o.number}`, points: REVIEW_POINTS, wcOrderId: o.wcOrderId });
   }
   return out;
+}
+
+/** The "1,000 points after every 7 completed orders" bonus (site snippet #64, claimed by the customer). */
+export const BONUS7_ORDERS = 7;
+export const BONUS7_POINTS = 1000;
+const BONUS7_OLD_KEYS = ['reward_every_7_orders', 'omybuds_every_7_orders'];
+
+/** Times the customer got the 7-order bonus, newest first (dates in site time). */
+export function bonusHistory(details: unknown): { date: string | null; points: number }[] {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return [];
+  const d = details as Record<string, unknown>;
+  const out: { date: string | null; points: number }[] = [];
+  for (const e of Array.isArray(d.order__rewards_points) ? (d.order__rewards_points as Record<string, unknown>[]) : []) {
+    if (e && num(e.order__rewards_points) === BONUS7_POINTS) out.push({ date: wpsDate(e.date), points: BONUS7_POINTS });
+  }
+  for (const k of BONUS7_OLD_KEYS) for (const e of Array.isArray(d[k]) ? (d[k] as Record<string, unknown>[]) : []) out.push({ date: wpsDate(e?.date), points: BONUS7_POINTS });
+  return out.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+}
+
+/**
+ * Progress to the next bonus, as the website counts it: completed orders since the last claimed bonus
+ * (user meta _omybuds_last_reward_order; without it, 7 orders per bonus already given). Ready = the customer can claim it.
+ */
+export function bonusProgress(meta: unknown, completedOrders: number) {
+  const history = bonusHistory(metaValue(meta, 'points_details'));
+  const raw = metaValue(meta, '_omybuds_last_reward_order');
+  let base = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : history.length * BONUS7_ORDERS;
+  if (base > completedOrders) base = completedOrders;
+  const done = completedOrders - base;
+  return { count: history.length, points: history.length * BONUS7_POINTS, lastAt: history[0]?.date ?? null, history, completedOrders, progress: Math.min(done, BONUS7_ORDERS), every: BONUS7_ORDERS, ready: done >= BONUS7_ORDERS };
 }

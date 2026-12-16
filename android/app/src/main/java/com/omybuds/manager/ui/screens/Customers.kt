@@ -1,5 +1,9 @@
 package com.omybuds.manager.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Tune
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -103,7 +107,14 @@ fun CustomersScreen(api: OmbApi, onReviews: () -> Unit = {}, onOpen: (Int) -> Un
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     var segment by rememberSaveable { mutableStateOf<String?>(null) }
-    val loader = rememberLoader(submitted, segment) { api.customers(submitted.ifBlank { null }, pageSize = 100, segment = segment) }
+    var filter by remember { mutableStateOf(CustomerFilter()) }
+    var editingFilter by remember { mutableStateOf(false) }
+    val loader = rememberLoader(submitted, segment, filter.toString()) {
+        api.customers(
+            submitted.ifBlank { null }, pageSize = 100, segment = segment, city = filter.city, minPoints = filter.minPoints, minOrders = filter.minOrders, maxOrders = filter.maxOrders,
+            minSpent = filter.minSpent, orderedWithinDays = filter.orderedWithinDays, notOrderedDays = filter.notOrderedDays, account = filter.account, bonus = filter.bonus, sort = filter.sort,
+        )
+    }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             query, { query = it }, singleLine = true, placeholder = { Text(t("Search name, phone or email")) },
@@ -114,6 +125,13 @@ fun CustomersScreen(api: OmbApi, onReviews: () -> Unit = {}, onOpen: (Int) -> Un
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
         )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val active = filter.activeCount()
+            FilterChip(
+                selected = active > 0, onClick = { editingFilter = true },
+                label = { Text(if (active > 0) tf("Filters · %s", active) else t("Filters")) },
+                leadingIcon = { Icon(Icons.Filled.Tune, null, Modifier.size(18.dp)) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OmbAccent.copy(alpha = 0.35f)),
+            )
             SEGMENTS.forEach { (key, label) ->
                 FilterChip(selected = segment == key, onClick = { segment = key }, label = { Text(t(label)) },
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OmbGreen, selectedLabelColor = Color.White))
@@ -129,6 +147,70 @@ fun CustomersScreen(api: OmbApi, onReviews: () -> Unit = {}, onOpen: (Int) -> Un
             }
         }
     }
+    if (editingFilter) CustomerFilterDialog(api, filter, onDismiss = { editingFilter = false }) { filter = it; editingFilter = false }
+}
+
+/** Customer list filters (all optional). */
+data class CustomerFilter(
+    val city: String? = null, val minPoints: Int? = null, val minOrders: Int? = null, val maxOrders: Int? = null, val minSpent: Int? = null,
+    val orderedWithinDays: Int? = null, val notOrderedDays: Int? = null, val account: String? = null, val bonus: String? = null, val sort: String = "recent",
+) {
+    fun activeCount() = listOf(city, minPoints, minOrders ?: maxOrders, minSpent, orderedWithinDays ?: notOrderedDays, account, bonus).count { it != null } + if (sort != "recent") 1 else 0
+}
+
+@Composable
+private fun FilterGroup(title: String, content: @Composable () -> Unit) {
+    Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+}
+
+@Composable
+private fun CustomerFilterDialog(api: OmbApi, current: CustomerFilter, onDismiss: () -> Unit, onApply: (CustomerFilter) -> Unit) {
+    var f by remember { mutableStateOf(current) }
+    val cities = rememberLoader("customer-cities") { api.customerCities().cities }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Filter customers")) },
+        text = {
+            Column(Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState())) {
+                FilterGroup(t("Sort by")) {
+                    listOf("recent" to "Last order", "spent" to "Most spent", "orders" to "Most orders", "points" to "Most points", "bonus" to "Most 1,000 bonuses", "newest" to "Newest account", "name" to "Name").forEach { (v, l) ->
+                        FilterChip(f.sort == v, onClick = { f = f.copy(sort = v) }, label = { Text(t(l)) })
+                    }
+                }
+                FilterGroup(t("City")) {
+                    FilterChip(f.city == null, onClick = { f = f.copy(city = null) }, label = { Text(t("Any")) })
+                    ((cities.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()).take(30).forEach { c ->
+                        FilterChip(f.city.equals(c.city, true), onClick = { f = f.copy(city = c.city) }, label = { Text("${c.city} · ${c.count}") })
+                    }
+                }
+                FilterGroup(t("Points")) {
+                    listOf(null to "Any", 100 to "100+", 500 to "500+", 1000 to "1,000+", 2000 to "2,000+").forEach { (v, l) -> FilterChip(f.minPoints == v, onClick = { f = f.copy(minPoints = v) }, label = { Text(t(l)) }) }
+                }
+                FilterGroup(t("1,000-point bonus (every 7 orders)")) {
+                    listOf(null to "Any", "yes" to "Received at least once", "no" to "Never received").forEach { (v, l) -> FilterChip(f.bonus == v, onClick = { f = f.copy(bonus = v) }, label = { Text(t(l)) }) }
+                }
+                FilterGroup(t("Orders")) {
+                    listOf(Triple(null, null, "Any"), Triple(1, 1, "1"), Triple(2, 6, "2–6"), Triple(7, null, "7+"), Triple(14, null, "14+")).forEach { (mn, mx, l) ->
+                        FilterChip(f.minOrders == mn && f.maxOrders == mx, onClick = { f = f.copy(minOrders = mn, maxOrders = mx) }, label = { Text(t(l)) })
+                    }
+                }
+                FilterGroup(t("Spent")) {
+                    listOf(null to "Any", 200 to "$200+", 500 to "$500+", 1000 to "$1,000+", 3000 to "$3,000+").forEach { (v, l) -> FilterChip(f.minSpent == v, onClick = { f = f.copy(minSpent = v) }, label = { Text(t(l)) }) }
+                }
+                FilterGroup(t("Last order")) {
+                    listOf(Triple(null, null, "Any"), Triple(7, null, "Last 7 days"), Triple(30, null, "Last 30 days"), Triple(null, 30, "None for 30+ days"), Triple(null, 60, "None for 60+ days"), Triple(null, 90, "None for 90+ days")).forEach { (w, n, l) ->
+                        FilterChip(f.orderedWithinDays == w && f.notOrderedDays == n, onClick = { f = f.copy(orderedWithinDays = w, notOrderedDays = n) }, label = { Text(t(l)) })
+                    }
+                }
+                FilterGroup(t("Website account")) {
+                    listOf(null to "Any", "yes" to "Has an account", "no" to "Guest only").forEach { (v, l) -> FilterChip(f.account == v, onClick = { f = f.copy(account = v) }, label = { Text(t(l)) }) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(f) }) { Text(t("Apply")) } },
+        dismissButton = { TextButton(onClick = { onApply(CustomerFilter()) }) { Text(t("Clear all")) } },
+    )
 }
 
 @Composable
@@ -157,6 +239,7 @@ private fun CustomerCard(c: CustomerRow, onClick: () -> Unit) {
                         Text(tf("%s pts", p), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = OmbGreen, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                     }
                 }
+                if (c.bonusCount > 0) Text(tf("1,000 bonus ×%s", c.bonusCount), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8860B), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -265,18 +348,51 @@ private fun CustomerBody(api: OmbApi, me: Me, c: CustomerProfile, web: CustomerW
             }
         }
 
+        web?.bonus?.let { b -> Block(t("1,000-point bonus (every 7 orders)")) { BonusPanel(b) } }
+
+        var deleted by remember { mutableStateOf(setOf<Int>()) }
+        var deleting by remember { mutableStateOf<com.omybuds.manager.data.api.CustomerReview?>(null) }
         Block(t("Reviews")) {
-            val reviews = web?.reviews.orEmpty()
+            val reviews = web?.reviews.orEmpty().filter { it.commentId == null || it.commentId !in deleted }
             if (web != null && reviews.isEmpty()) Text(t("No reviews from this customer."), style = MaterialTheme.typography.bodySmall)
             reviews.forEachIndexed { i, r ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text((r.orderNumber?.let { "#$it · " } ?: "") + (r.product ?: "—"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     (1..5).forEach { s -> Icon(if ((r.rating ?: 0) >= s) Icons.Filled.Star else Icons.Filled.StarBorder, null, Modifier.size(16.dp), tint = Color(0xFFF2B01E)) }
+                    if (r.commentId != null && r.status != "rejected" && me.can(Perm.ORDERS_UPDATE_STATUS)) IconButton(onClick = { deleting = r }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Delete, t("Delete review"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    }
                 }
                 if (r.review.isNotBlank()) Text(r.review, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
                 Text(listOfNotNull(r.date?.let { Fmt.dateTime(it) }, reviewStatusLabel(r.status)).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = if (r.status == "pending" || r.status == "hold") Color(0xFFF57C00) else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        deleting?.let { r ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { deleting = null },
+                title = { Text(t("Delete this review?")) },
+                text = {
+                    Text(
+                        (if (r.status == "pending") t("It is still waiting for approval: it will be rejected, no points.") else t("It is removed from the website (moved to the trash). Points already given stay.")) +
+                            "\n\n" + (r.product ?: "") + (if (r.review.isNotBlank()) ": " + r.review.take(140) else ""),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val cid = r.commentId ?: return@TextButton
+                        deleting = null
+                        scope.launch {
+                            message = try {
+                                val res = api.deleteCustomerReview(c.id, cid)
+                                deleted = deleted + cid
+                                if (res.rejected) t("Review rejected and removed. No points given.") else t("Review deleted from the website.")
+                            } catch (e: Exception) { e.userMessage() }
+                        }
+                    }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { deleting = null }) { Text(t("Keep")) } },
+            )
         }
 
         val webOrders = web?.orders.orEmpty()
@@ -352,7 +468,8 @@ private fun pointsLabel(type: String, points: Int = 0): String = when (type) {
     "pro_conversion_points", "points_on_order", "order_points" -> t("Earned on an order")
     "referral_points", "reference_details" -> t("Referral")
     "cart_subtotal_point", "points_deduct", "deduct_points" -> t("Used on an order")
-    "order__rewards_points" -> t("Reward")
+    "order__rewards_points" -> if (points == 1000) t("1,000 bonus (7 orders)") else t("Reward")
+    "reward_every_7_orders", "omybuds_every_7_orders" -> t("1,000 bonus (7 orders)")
     "comment" -> t("Review")
     "admin_points" -> if (points < 0) t("Taken off by admin") else t("Added by admin")
     else -> type.replace('_', ' ').replaceFirstChar { it.uppercase() }
@@ -478,4 +595,25 @@ private fun LoyaltyOrderRow(o: com.omybuds.manager.data.api.LoyaltyOrder, onClic
             }
         }
     }
+}
+
+/** The 7-order bonus: how many times, progress to the next one and whether the customer can claim it now. */
+@Composable
+private fun BonusPanel(b: com.omybuds.manager.data.api.BonusInfo) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tf("Received %s times · %s points", b.count, "%,d".format(b.points)), fontWeight = FontWeight.SemiBold)
+            b.lastAt?.let { Text(tf("Last on %s", Fmt.dateTime(it)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (b.ready) Surface(shape = RoundedCornerShape(50), color = Color(0xFFFFF3E0)) {
+            Text(t("Ready to claim"), color = Color(0xFFE65100), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+        }
+    }
+    Text(tf("Next bonus: %s of %s completed orders", b.progress, b.every), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    LinearProgressIndicator(progress = { b.progress.toFloat() / b.every.coerceAtLeast(1) }, color = Color(0xFFB8860B), modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(6.dp).clip(RoundedCornerShape(3.dp)))
+    Text(
+        if (b.ready) t("The customer has 7 completed orders since the last bonus: they can claim 1,000 points on the website (cart or My account).") else tf("%s completed orders in total.", b.completedOrders),
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+    )
+    if (b.history.size > 1) Text(t("History: ") + b.history.joinToString(", ") { it.date?.take(10) ?: "—" }, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
 }

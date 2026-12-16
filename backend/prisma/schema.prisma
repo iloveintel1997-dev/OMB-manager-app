@@ -166,6 +166,9 @@ model Driver {
   employmentStatus EmploymentStatus        @default(ACTIVE) @map("employment_status")
   /// Drivers who work as a pair share one stock sheet: this points at the driver who holds it (null = own stock).
   stockHolderId    Int?                    @map("stock_holder_id")
+  /// Drivers who work together but keep separate stock: points at the team's first driver (null = no team).
+  /// Each keeps their own sheet; a delivery comes off the driver's own sheet first, then a teammate's.
+  stockPartnerId   Int?                    @map("stock_partner_id")
   /// Link to the driver's Google Sheet (stock holder only); the app reads it every 30 minutes.
   sheetUrl         String?                 @map("sheet_url") @db.VarChar(500)
   sheetHash        String?                 @map("sheet_hash") @db.VarChar(64)
@@ -482,6 +485,9 @@ model CustomerReferenceRecord {
   /// Website account: registration date and loyalty points (Points and Rewards plugin), refreshed by the import.
   registeredAt   DateTime? @map("registered_at")
   points         Int?
+  /// "1,000 points after 7 orders" bonuses received (from the points history), refreshed by the import.
+  bonusCount     Int       @default(0) @map("bonus_count")
+  bonusLastAt    DateTime? @map("bonus_last_at")
   /// Blocked by the owner for spam orders: their new orders get no driver suggestion and cannot be assigned.
   blockedAt      DateTime? @map("blocked_at")
   blockedReason  String?   @map("blocked_reason") @db.VarChar(255)
@@ -496,6 +502,8 @@ model CustomerReferenceRecord {
   segments       CustomerSegmentMember[]
 
   @@index([lastOrderAt])
+  @@index([points])
+  @@index([totalSpent])
   @@map("customer_reference_records")
 }
 

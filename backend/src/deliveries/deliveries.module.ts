@@ -64,8 +64,10 @@ const driverUpdateSchema = z.object({
   zoneIds: z.array(z.number().int().positive()).max(50).optional(),
   /** Replaces the website cities this driver covers (together with zoneIds). */
   cities: z.array(z.string().trim().min(1).max(120)).max(60).optional(),
-  /** Work as a pair: use this driver's stock sheet (null or 0 = own sheet). */
+  /** Work as a pair with this driver (null or 0 = no sharing). */
   shareStockWith: z.number().int().min(0).nullable().optional(),
+  /** MERGED = one stock sheet for both (default, as before); SEPARATE = each keeps their own stock, shown side by side. */
+  shareMode: z.enum(['MERGED', 'SEPARATE']).optional(),
 });
 const compensationSchema = z.object({ type: z.enum(['PER_DELIVERY', 'HOURLY', 'FLAT', 'BONUS', 'DEDUCTION']), amount: z.string().regex(/^\d+(\.\d{1,2})?$/), periodDate: z.iso.date(), deliveryJobId: z.number().int().positive().optional(), note: z.string().max(255).optional() });
 
@@ -458,7 +460,7 @@ export class DeliveriesController {
         data: {
           name: b.name,
           phone: b.phone,
-          whatsapp: b.whatsapp,
+          whatsapp: b.whatsapp === undefined ? undefined : b.whatsapp?.trim() || null,
           email: b.email,
           userId: b.userId,
           profile: { create: { assignedArea: b.assignedArea } },
@@ -476,23 +478,53 @@ export class DeliveriesController {
   }
 
   /**
-   * Pairs share one stock sheet. The sheet belongs to one driver (the holder); partners point at it. Sharing with a
-   * driver who already shares with someone else joins that holder's sheet; partners of this driver follow along.
+   * How two drivers share stock.
+   * MERGED: one stock sheet for both. The sheet belongs to one driver (the holder); partners point at it, and all their
+   *   deliveries come off it. Joining someone who already shares joins that holder's sheet.
+   * SEPARATE: each keeps their own sheet (and Google Sheet). They are a team: a delivery comes off the driver's own
+   *   sheet, or a teammate's when only the teammate has that product. The app shows both stocks side by side.
+   * null: no sharing; the driver goes back to their own sheet.
    */
-  private async setStockHolder(tx: Prisma.TransactionClient, id: number, withId: number | null) {
+  private async setStockShare(tx: Prisma.TransactionClient, id: number, withId: number | null, mode: 'MERGED' | 'SEPARATE') {
+    const me = await tx.driver.findUnique({ where: { id }, select: { id: true, stockHolderId: true, stockPartnerId: true, sheetUrl: true } });
+    if (!me) throw new NotFoundException('Unknown driver');
+    // Leaving a separate-stock team: if this driver led it, the next driver leads it.
+    const leaveTeam = async () => {
+      if (me.stockPartnerId != null) await tx.driver.update({ where: { id }, data: { stockPartnerId: null } });
+      const followers = await tx.driver.findMany({ where: { stockPartnerId: id }, select: { id: true }, orderBy: { id: 'asc' } });
+      if (followers.length) {
+        const lead = followers[0].id;
+        await tx.driver.update({ where: { id: lead }, data: { stockPartnerId: null } });
+        if (followers.length > 1) await tx.driver.updateMany({ where: { id: { in: followers.slice(1).map((f) => f.id) } }, data: { stockPartnerId: lead } });
+      }
+    };
     if (withId == null) {
-      await tx.driver.update({ where: { id }, data: { stockHolderId: null } });
+      await leaveTeam();
+      if (me.stockHolderId != null) await tx.driver.update({ where: { id }, data: { stockHolderId: null } });
       return;
     }
-    const other = await tx.driver.findUnique({ where: { id: withId }, select: { id: true, stockHolderId: true, employmentStatus: true } });
+    const other = await tx.driver.findUnique({ where: { id: withId }, select: { id: true, stockHolderId: true, stockPartnerId: true, employmentStatus: true } });
     if (!other || other.employmentStatus === 'TERMINATED') throw new BadRequestException('Unknown driver to share stock with');
+    if (mode === 'SEPARATE') {
+      // Back to an own sheet (if merged before), then join the partner's team.
+      if (me.stockHolderId != null) await tx.driver.update({ where: { id }, data: { stockHolderId: null } });
+      const root = other.stockPartnerId ?? other.id;
+      if (root === id) return; // already leading this team
+      await leaveTeam();
+      // A driver merged into someone else's sheet joins through that sheet's holder.
+      const lead = other.stockHolderId != null && other.stockPartnerId == null ? other.stockHolderId : root;
+      if (lead === id) return;
+      await tx.driver.update({ where: { id }, data: { stockPartnerId: lead } });
+      return;
+    }
     const holder = other.stockHolderId ?? other.id;
     if (holder === id) return; // already the sheet everyone uses
-    const own = await tx.driverPackMovement.count({ where: { holderDriverId: id } });
-    if (own) {
-      const left = await tx.driverPackMovement.groupBy({ by: ['wcProductId', 'wcVariationId'], where: { holderDriverId: id }, _sum: { quantityDelta: true } });
-      if (left.some((l) => (l._sum.quantityDelta ?? 0) !== 0)) throw new BadRequestException('This driver still has stock on their own sheet. Remove it (or move it to the partner) first.');
+    const left = await tx.driverPackMovement.groupBy({ by: ['wcProductId', 'wcVariationId'], where: { holderDriverId: id }, _sum: { quantityDelta: true } });
+    const customs = await tx.driverCustomLine.count({ where: { holderDriverId: id, quantity: { not: 0 } } });
+    if (me.stockHolderId == null && (left.some((l) => (l._sum.quantityDelta ?? 0) !== 0) || customs || me.sheetUrl)) {
+      throw new BadRequestException('This driver has their own stock (or Google Sheet). Choose "Keep separate stock", or empty their sheet first to use one shared sheet.');
     }
+    await leaveTeam();
     await tx.driver.updateMany({ where: { stockHolderId: id }, data: { stockHolderId: holder } });
     await tx.driver.update({ where: { id }, data: { stockHolderId: holder } });
   }
@@ -514,7 +546,7 @@ export class DeliveriesController {
         data: {
           name: b.name,
           phone: b.phone,
-          whatsapp: b.whatsapp,
+          whatsapp: b.whatsapp === undefined ? undefined : b.whatsapp?.trim() || null,
           email: b.email,
           employmentStatus: b.employmentStatus,
           profile: { upsert: { create: { assignedArea: b.assignedArea ?? null, notes: b.notes ?? null }, update: { assignedArea: b.assignedArea, notes: b.notes } } },
@@ -523,7 +555,7 @@ export class DeliveriesController {
       });
       const zoneIds = b.zoneIds || b.cities ? [...(b.zoneIds ?? []), ...(await zonesForCities(tx, b.cities ?? []))] : undefined;
       if (zoneIds) await setDriverZones(tx, id, zoneIds);
-      if (b.shareStockWith !== undefined) await this.setStockHolder(tx, id, b.shareStockWith && b.shareStockWith !== id ? b.shareStockWith : null);
+      if (b.shareStockWith !== undefined) await this.setStockShare(tx, id, b.shareStockWith && b.shareStockWith !== id ? b.shareStockWith : null, b.shareMode ?? 'MERGED');
       await this.audit.record({ actorUserId: u.id, action: 'driver.update', entityType: 'driver', entityId: id, before, after: { ...d, zoneIds, cities: b.cities } }, tx);
       return d;
     });

@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { holderOf, manualStockSummary, packKey, trackedLines } from './driver-packs';
+import { manualStockSummary, packKey, sheetHoldersFor, trackedLines } from './driver-packs';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -143,7 +143,7 @@ export class ManualSalesController {
     if (b.deliverLater && !b.driverId) throw new BadRequestException('Choose the driver who delivers it');
     if (b.lines.some((l) => l.wcProductId < 0) && !b.driverId) throw new BadRequestException("Items from a driver's sheet need that driver");
     const products = await this.prisma.productCache.findMany({ where: { wcProductId: { in: [...new Set(b.lines.filter((l) => l.wcProductId > 0).map((l) => l.wcProductId))] } }, include: { variations: true } });
-    const holder = b.driverId ? await holderOf(this.prisma, b.driverId) : null;
+    const holders = b.driverId ? await sheetHoldersFor(this.prisma, b.driverId) : [];
     const sale = await this.prisma.$transaction(async (tx) => {
       const costOf = await loadCostLookup(tx, b.lines.filter((l) => l.wcProductId > 0).map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })), new Date());
       const prepared: {
@@ -155,7 +155,7 @@ export class ManualSalesController {
         if (l.wcProductId < 0 || l.wcVariationId < 0) {
           // An "Other items" line of the driver's sheet (papers, pipes…): no website price, the owner types it.
           const c = await tx.driverCustomLine.findUnique({ where: { id: -(l.wcVariationId < 0 ? l.wcVariationId : l.wcProductId) } });
-          if (!c || c.holderDriverId !== holder) throw new BadRequestException("This item is not on the driver's sheet");
+          if (!c || !holders.includes(c.holderDriverId)) throw new BadRequestException("This item is not on the driver's sheet");
           const lineTotal = l.lineTotal ? dec(l.lineTotal) : dec(0);
           prepared.push({
             wcProductId: l.wcProductId, wcVariationId: -c.id, name: c.size && c.size !== 'Qty' ? `${c.name} · ${c.size}` : c.name, quantity: l.quantity, grams: null,
@@ -256,19 +256,21 @@ export class ManualSalesController {
    * the sheet; everything else leaves the main stock. Each line is posted once (references are unique).
    */
   private async takeStock(tx: Prisma.TransactionClient, sale: Prisma.ManualSaleGetPayload<{ include: { lines: true } }>, actor: number) {
-    const holder = sale.driverId ? await holderOf(tx, sale.driverId) : null;
-    const onSheet = holder != null ? await trackedLines(tx, [holder]) : new Set<string>();
+    const holders = sale.driverId ? await sheetHoldersFor(tx, sale.driverId) : [];
+    const onSheet = holders.length ? await trackedLines(tx, holders) : new Set<string>();
     const note = `Phone order M${sale.id}${sale.customerName ? ` (${sale.customerName})` : ''}`;
     for (const line of sale.lines) {
       const ref = `pack:manual:${sale.id}:line:${line.id}`;
       if (line.wcProductId < 0 || line.wcVariationId < 0) {
-        if (holder == null) continue;
         const c = await tx.driverCustomLine.findUnique({ where: { id: -line.wcVariationId } });
+        const holder = c && holders.includes(c.holderDriverId) ? c.holderDriverId : holders[0];
+        if (holder == null) continue;
         const done = await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, type: 'SALE', quantityDelta: -line.quantity, reference: ref, actorUserId: actor, note }], skipDuplicates: true });
         if (done.count && c && c.holderDriverId === holder) await tx.driverCustomLine.update({ where: { id: c.id }, data: { quantity: { decrement: line.quantity } } });
         continue;
       }
-      if (holder != null && !line.grams && onSheet.has(packKey(holder, line.wcProductId, line.wcVariationId))) {
+      const holder = line.grams ? undefined : holders.find((h) => onSheet.has(packKey(h, line.wcProductId, line.wcVariationId)));
+      if (holder != null) {
         await tx.driverPackMovement.createMany({ data: [{ holderDriverId: holder, wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, type: 'SALE', quantityDelta: -line.quantity, reference: ref, actorUserId: actor, note }], skipDuplicates: true });
         continue;
       }

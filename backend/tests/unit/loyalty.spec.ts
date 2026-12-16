@@ -1,4 +1,4 @@
-import { linkSpends, loyaltyOrder, pendingPoints, pointsLog, wpsDate } from '../../src/customers/loyalty';
+import { bonusProgress, linkSpends, loyaltyOrder, pendingPoints, pointsLog, wpsDate } from '../../src/customers/loyalty';
 
 /** Paul: follow each customer's points in detail, as the website keeps them (samples from omybuds.com). */
 describe('loyalty points from the website', () => {
@@ -36,5 +36,13 @@ describe('loyalty points from the website', () => {
       { kind: 'order', label: '#9300 (on-hold)', points: 172, wcOrderId: 9300 },
       { kind: 'review', label: 'Review #9082', points: 5, wcOrderId: 9082 },
     ]);
+  });
+
+  it('counts the 1,000-point bonus after 7 orders as the website does', () => {
+    const details = { order__rewards_points: [{ order__rewards_points: 1000, date: '2026-07-01 04:51:27pm' }, { order__rewards_points: 5, date: '2026-12-01 01:00:00am', reason: 'Review for order #1' }], reward_every_7_orders: [{ reward_every_7_orders: 1000, date: '2026-05-01 05:43:59am' }] };
+    const meta = [{ key: 'points_details', value: details }];
+    expect(bonusProgress(meta, 17)).toMatchObject({ count: 2, points: 2000, lastAt: '2026-07-01 16:51:27', completedOrders: 17, progress: 3, ready: false });
+    expect(bonusProgress([...meta, { key: '_omybuds_last_reward_order', value: '7' }], 15)).toMatchObject({ progress: 7, ready: true });
+    expect(bonusProgress([], 3)).toMatchObject({ count: 0, progress: 3, ready: false });
   });
 });

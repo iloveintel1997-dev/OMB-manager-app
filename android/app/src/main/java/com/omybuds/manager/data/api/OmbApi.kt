@@ -26,8 +26,10 @@ interface OmbApi {
     @GET("orders/{id}") suspend fun order(@Path("id") id: Int): OrderDetail
     @POST("orders/{id}/notes") suspend fun addOrderNote(@Path("id") id: Int, @Body body: NoteRequest): JsonObject
     @GET("drivers/inventory/overview") suspend fun driversStock(): DriversStock
+    @GET("reports/driver-stock") suspend fun driverReportStatus(): DriverReportStatus
+    @POST("reports/driver-stock/send") suspend fun sendDriverReport(): ReportRun
     @POST("drivers/inventory/google-sheets/sync") suspend fun syncAllSheets(): SheetSyncAll
-    @GET("reviews") suspend fun reviews(@Query("status") status: String): ReviewList
+    @GET("reviews") suspend fun reviews(@Query("status") status: String, @Query("fresh") fresh: Boolean? = null): ReviewList
     @POST("reviews/{wcOrderId}/approve") suspend fun approveOrderReview(@Path("wcOrderId") wcOrderId: Int): ReviewActionResult
     @POST("reviews/{wcOrderId}/reject") suspend fun rejectOrderReview(@Path("wcOrderId") wcOrderId: Int): ReviewActionResult
     @POST("orders/{id}/address") suspend fun changeOrderAddress(@Path("id") id: Int, @Body body: OrderAddressRequest): OrderAddressResult
@@ -89,7 +91,14 @@ interface OmbApi {
     @POST("inventory/website-sync") suspend fun stockWebsiteSync(): QueuedResult
     @POST("inventory/adjustments") suspend fun adjust(@Header("Idempotency-Key") key: String, @Body body: AdjustmentRequest): JsonObject
 
-    @GET("customers") suspend fun customers(@Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50, @Query("segment") segment: String? = null): Page<CustomerRow>
+    @GET("customers") suspend fun customers(
+        @Query("q") q: String?, @Query("page") page: Int = 1, @Query("pageSize") pageSize: Int = 50, @Query("segment") segment: String? = null,
+        @Query("city") city: String? = null, @Query("minPoints") minPoints: Int? = null, @Query("minOrders") minOrders: Int? = null, @Query("maxOrders") maxOrders: Int? = null,
+        @Query("minSpent") minSpent: Int? = null, @Query("orderedWithinDays") orderedWithinDays: Int? = null, @Query("notOrderedDays") notOrderedDays: Int? = null,
+        @Query("account") account: String? = null, @Query("bonus") bonus: String? = null, @Query("sort") sort: String? = null,
+    ): Page<CustomerRow>
+    @GET("customers/cities") suspend fun customerCities(): CityList
+    @POST("customers/{id}/reviews/{commentId}/delete") suspend fun deleteCustomerReview(@Path("id") id: Int, @Path("commentId") commentId: Int): ReviewDeleteResult
     @GET("customers/{id}") suspend fun customer(@Path("id") id: Int): CustomerProfile
     @GET("customers/{id}/website") suspend fun customerWebsite(@Path("id") id: Int): CustomerWebsite
     @POST("customers/{id}/block") suspend fun blockCustomer(@Path("id") id: Int, @Body body: BlockRequest): BlockResult

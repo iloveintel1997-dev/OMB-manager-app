@@ -3,6 +3,7 @@ import { auth, createHarness, Harness, signedWebhook, tick } from './harness';
 import { wooOrder } from '../fixtures/woo';
 import { ProductSyncService } from '../../src/synchronization/product-sync.service';
 import { googleSheetId, syncGoogleSheet } from '../../src/inventory/driver-sheet-sync';
+import { buildDriverStockReport, torontoClock } from '../../src/reports/driver-stock-report';
 
 /**
  * Paul / Cat: every driver has their own inventory, like their spreadsheets (packs per product and size). The owner
@@ -150,6 +151,38 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     expect((await sheet(h.driverIds.driver2)).sections).toEqual([]);
   });
 
+  it('two drivers can keep separate stock as a team: own sheet first, then the teammate\'s', async () => {
+    await h.http().patch(`/drivers/${h.driverIds.driver2}`).set(auth(h.tokens.admin)).send({ shareStockWith: h.driverIds.driver, shareMode: 'SEPARATE' }).expect(200);
+    // driver2 keeps an own sheet with only the 1 oz size.
+    await post(`/drivers/${h.driverIds.driver2}/inventory/add`, { wcProductId: 1200, lines: [{ wcVariationId: 1203, quantity: 4 }] }).expect(200);
+    const s2 = (await sheet(h.driverIds.driver2)) as Sheet & { share: { mode: string; partners: { id: number; packs: number; holderId: number }[] } };
+    expect(s2.holder.id).toBe(h.driverIds.driver2);
+    expect(s2.share.mode).toBe('SEPARATE');
+    expect(s2.share.partners).toEqual([expect.objectContaining({ id: h.driverIds.driver, holderId: h.driverIds.driver, packs: (await sheet()).totals.packs })]);
+    expect(((await sheet()) as unknown as { share: { mode: string } }).share.mode).toBe('SEPARATE');
+    const first = cell(await sheet(), 1200, 1201)!.qty!;
+    await signedWebhook(h, 'order.created', wooOrder({ id: 7509, payment: 'bacs', created: now(), lines: [{ id: 75091, productId: 1200, variationId: 1201, qty: 1, subtotal: '75.00' }, { id: 75092, productId: 1200, variationId: 1203, qty: 1, subtotal: '260.00' }] })).expect(200);
+    await tick(h);
+    const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 7509 } } });
+    await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver2 }).expect(200);
+    const pool = await onHand(poolId);
+    await deliver(job.id, 'team');
+    // 1 oz from driver2's own sheet, 1/4 oz from the teammate's sheet; nothing from the main stock.
+    expect(cell(await sheet(h.driverIds.driver2), 1200, 1203)).toMatchObject({ qty: 3 });
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: first - 1 });
+    expect(await onHand(poolId)).toBe(pool);
+    const ov = (await h.http().get('/drivers/inventory/overview').set(auth(h.tokens.admin)).expect(200)).body as { holders: { holderId: number; group: number | null }[] };
+    const groups = ov.holders.filter((x) => x.holderId === h.driverIds.driver || x.holderId === h.driverIds.driver2).map((x) => x.group);
+    expect(groups).toEqual([h.driverIds.driver, h.driverIds.driver]);
+    // One shared sheet is refused while driver2 still has own stock.
+    await h.http().patch(`/drivers/${h.driverIds.driver2}`).set(auth(h.tokens.admin)).send({ shareStockWith: h.driverIds.driver, shareMode: 'MERGED' }).expect(400);
+    await post(`/drivers/${h.driverIds.driver2}/inventory/remove`, { wcProductId: 1200, wcVariationId: 1203 }).expect(200);
+    await h.http().patch(`/drivers/${h.driverIds.driver2}`).set(auth(h.tokens.admin)).send({ shareStockWith: 0 }).expect(200);
+    expect(((await sheet()) as unknown as { share: { mode: string } }).share.mode).toBe('NONE');
+    // Put the teammate's pack back so the next tests start from the same counts.
+    await post(`/drivers/${h.driverIds.driver}/inventory/adjust`, { wcProductId: 1200, wcVariationId: 1201, delta: 1 }).expect(200);
+  });
+
   it('imports the driver\'s spreadsheet: preview first, then set the counts', async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Josh');
@@ -277,5 +310,27 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     expect(calls).toBe(3);
     await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet`, { url: null }).expect(200);
     expect((await sheet() as unknown as { googleSheet: unknown }).googleSheet).toBeNull();
+  });
+
+  it('nightly stock report: one Excel per driver sheet with sold / now, and its deliveries', async () => {
+    const reports = await buildDriverStockReport(h.prisma, new Date(Date.now() - 86400_000), new Date());
+    const mine = reports.find((r) => r.holderId === h.driverIds.driver)!;
+    expect(mine).toBeDefined();
+    expect(mine.filename).toMatch(/^Stock-.+-\d{4}-\d{2}-\d{2}\.xlsx$/);
+    expect(mine.sold).toBeGreaterThan(0);
+    expect(mine.deliveries).toBeGreaterThan(0);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(mine.file as unknown as ArrayBuffer);
+    const ws = wb.getWorksheet('Stock')!;
+    expect(ws.getRow(4).values).toEqual(expect.arrayContaining(['Product', 'Size', 'Start', 'Sold', 'Now', 'In open orders']));
+    const tangilope = ws.getRows(5, ws.rowCount - 4)!.find((r) => r.getCell(2).value === 'Tangilope' && r.getCell(3).value === '1/4 oz')!;
+    expect(Number(tangilope.getCell(8).value)).toBe(cell(await sheet(), 1200, 1201)!.qty);
+    expect(wb.getWorksheet('Deliveries')!.rowCount).toBeGreaterThan(1);
+    // Without email settings the run is recorded with a clear error, nothing is thrown.
+    const st = (await h.http().post('/reports/driver-stock/send').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(st).toMatchObject({ sentTo: null, error: expect.stringMatching(/Email is not set up/) });
+    expect((await h.http().get('/reports/driver-stock').set(auth(h.tokens.admin)).expect(200)).body).toMatchObject({ emailConfigured: false, to: 'omybuds999@gmail.com', time: '21:30' });
+    await h.http().post('/reports/driver-stock/send').set(auth(h.tokens.driver)).expect(403);
+    expect(torontoClock(new Date('2026-12-17T02:30:00Z'))).toEqual({ date: '2026-12-16', minutes: 21 * 60 + 30 });
   });
 });

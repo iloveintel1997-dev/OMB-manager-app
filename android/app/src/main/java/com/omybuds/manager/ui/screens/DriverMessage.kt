@@ -84,7 +84,7 @@ fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onDismiss: () -
                     else -> {
                         Text(t("Check or change the message, then send it."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp))
-                        val wa = whatsapp ?: phone
+                        val wa = whatsappFor(whatsapp, phone)
                         if (wa == null && phone == null) Text(t("This driver has no phone number. Add it in Drivers → Edit."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(

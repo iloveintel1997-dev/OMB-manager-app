@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import com.omybuds.manager.data.api.CatalogProduct
 import com.omybuds.manager.data.api.Driver
 import com.omybuds.manager.data.api.DriverSheet
+import com.omybuds.manager.data.api.SharePartner
+import com.omybuds.manager.data.api.StockShare
 import com.omybuds.manager.data.api.GoogleSheetLink
 import com.omybuds.manager.data.api.GoogleSheetLinkRequest
 import com.omybuds.manager.data.api.GoogleSheetResult
@@ -166,7 +168,10 @@ private data class CellEdit(val row: SheetRow, val cell: SheetCell)
  * import the driver's Excel file and pair two drivers on one sheet.
  */
 @Composable
-fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Boolean = false, allDrivers: List<Driver> = emptyList(), onPaired: () -> Unit = {}) {
+fun DriverSheetView(api: OmbApi, pageDriverId: Int?, canEdit: Boolean, canPair: Boolean = false, allDrivers: List<Driver> = emptyList(), onPaired: () -> Unit = {}) {
+    // Separate stock in a team: the page can show a teammate's stock too (chips at the top).
+    var shownId by rememberSaveable(pageDriverId) { mutableStateOf(pageDriverId) }
+    val driverId = shownId
     val loader = rememberLoader("sheet", driverId) { if (driverId == null) api.mySheet() else api.driverSheet(driverId) }
     var q by rememberSaveable { mutableStateOf("") }
     var section by rememberSaveable { mutableStateOf<String?>(null) }
@@ -235,18 +240,19 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
-            if (canPair && driverId != null) item {
-                val partners = sheet.team.filter { it.id != driverId }
-                Surface(onClick = { pairing = true }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Group, null, tint = OmbGreen, modifier = Modifier.size(20.dp))
-                        Text(
-                            "  " + if (partners.isEmpty()) t("Own stock (not shared)") else tf("Shared stock with %s", partners.joinToString(", ") { it.name }),
-                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-                        )
-                        Text(t("Change"), color = OmbGreen, style = MaterialTheme.typography.labelLarge)
+            if (sheet.share.mode == "SEPARATE") item {
+                val people = (listOf(SharePartner(sheet.driver.id, sheet.driver.name, sheet.holder.id, sheet.totals.packs)) + sheet.share.partners).sortedBy { it.id != pageDriverId }
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text(t("Separate stock, same team. Whose stock:"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        people.forEach { p ->
+                            FilterChip(selected = p.id == driverId, onClick = { if (pageDriverId != null) shownId = p.id }, label = { Text(tf("%s · %s packs", p.name, if (p.id == driverId) sheet.totals.packs else p.packs)) })
+                        }
                     }
                 }
+            }
+            if (canPair && pageDriverId != null && driverId == pageDriverId) item {
+                ShareCard(sheet.share, onChange = { pairing = true })
             }
             message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
             if (sheet.sections.isNotEmpty()) item {
@@ -319,13 +325,17 @@ fun DriverSheetView(api: OmbApi, driverId: Int?, canEdit: Boolean, canPair: Bool
                 busy = false
             }
         }
-        if (pairing && driverId != null) PairDialog(driverId, sheet, allDrivers, onDismiss = { pairing = false }) { partner ->
+        if (pairing && pageDriverId != null) PairDialog(pageDriverId, sheet, allDrivers, onDismiss = { pairing = false }) { partner, mode ->
             pairing = false
             busy = true
             scope.launch {
                 message = try {
-                    api.updateDriver(driverId, UpdateDriverRequest(shareStockWith = partner ?: 0)); loader.reload(); onPaired()
-                    if (partner == null) t("This driver now has their own stock.") else t("Stock is now shared.")
+                    api.updateDriver(pageDriverId, UpdateDriverRequest(shareStockWith = partner ?: 0, shareMode = mode)); loader.reload(); onPaired()
+                    when {
+                        partner == null -> t("This driver now has their own stock, not shared.")
+                        mode == "SEPARATE" -> t("Team set: each keeps their own stock; deliveries use the teammate's stock when the driver has none.")
+                        else -> t("Stock is now one shared stock for both.")
+                    }
                 } catch (e: Exception) { e.userMessage() }
                 busy = false
             }
@@ -663,26 +673,74 @@ private fun ImportPreviewDialog(r: SheetImportResult, onDismiss: () -> Unit, onA
 }
 
 @Composable
-private fun PairDialog(driverId: Int, sheet: DriverSheet, all: List<Driver>, onDismiss: () -> Unit, onPick: (Int?) -> Unit) {
-    val current = sheet.holder.id.takeIf { it != driverId }
+private fun PairDialog(driverId: Int, sheet: DriverSheet, all: List<Driver>, onDismiss: () -> Unit, onPick: (Int?, String?) -> Unit) {
+    val me = all.find { it.id == driverId }
+    var partner by remember { mutableStateOf(sheet.share.partners.firstOrNull()?.id) }
+    var mode by remember { mutableStateOf(if (sheet.share.mode == "SEPARATE") "SEPARATE" else "MERGED") }
+    val others = all.filter { it.id != driverId && it.employmentStatus != "TERMINATED" }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("Shared stock")) },
+        title = { Text(tf("Share stock: %s", me?.name ?: sheet.driver.name)) },
         text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(t("Drivers who work as a pair use one stock sheet. Their deliveries all come off it."), style = MaterialTheme.typography.bodySmall)
-                Surface(onClick = { onPick(null) }, shape = RoundedCornerShape(10.dp), color = if (current == null) OmbGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), modifier = Modifier.fillMaxWidth()) {
-                    Text(t("Own stock (not shared)"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(12.dp))
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(t("1. Work together with"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(partner == null, onClick = { partner = null }, label = { Text(t("Nobody")) })
+                    others.forEach { d -> FilterChip(partner == d.id, onClick = { partner = d.id }, label = { Text(d.name) }) }
                 }
-                all.filter { it.id != driverId && it.employmentStatus != "TERMINATED" }.forEach { d ->
-                    val sel = current == d.id || (d.stockHolderId != null && d.stockHolderId == current)
-                    Surface(onClick = { onPick(d.id) }, shape = RoundedCornerShape(10.dp), color = if (sel) OmbGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), modifier = Modifier.fillMaxWidth()) {
-                        Text(tf("Share with %s", d.name), modifier = Modifier.padding(12.dp))
-                    }
+                if (partner != null) {
+                    val pn = others.find { it.id == partner }?.name ?: ""
+                    Text(t("2. How they share"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                    ModeOption(
+                        selected = mode == "MERGED", title = t("One shared stock"),
+                        body = tf("%s and %s use one stock sheet. Every delivery by either of them comes off it. Use it when they carry one bag together.", me?.name ?: "", pn),
+                    ) { mode = "MERGED" }
+                    ModeOption(
+                        selected = mode == "SEPARATE", title = t("Keep separate stock"),
+                        body = tf("Each keeps their own stock (and Google Sheet), shown separately. A delivery comes off the driver's own stock; if they don't have that product, off %s's.", pn),
+                    ) { mode = "SEPARATE" }
+                } else {
+                    Text(t("The driver uses their own stock only."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = { TextButton(onClick = { onPick(partner, if (partner == null) null else mode) }) { Text(t("Save")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     )
+}
+
+@Composable
+private fun ModeOption(selected: Boolean, title: String, body: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, shape = RoundedCornerShape(12.dp),
+        color = if (selected) OmbGreen.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = if (selected) androidx.compose.foundation.BorderStroke(1.5.dp, OmbGreen) else null,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text((if (selected) "● " else "○ ") + title, fontWeight = FontWeight.Bold, color = if (selected) OmbGreen else MaterialTheme.colorScheme.onSurface)
+            Text(body, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+/** How this driver shares stock, in plain words, with a button to change it. */
+@Composable
+private fun ShareCard(share: StockShare, onChange: () -> Unit) {
+    val names = share.partners.joinToString(", ") { it.name }
+    val (title, body) = when (share.mode) {
+        "MERGED" -> tf("One shared stock with %s", names) to t("Both use this one stock. Every delivery by either of them comes off it.")
+        "SEPARATE" -> tf("Same team as %s, separate stock", names) to t("Each keeps their own stock. A delivery comes off the driver's own stock first, then the teammate's.")
+        else -> t("Own stock (not shared)") to t("Tap Change to share with another driver.")
+    }
+    Surface(onClick = onChange, shape = RoundedCornerShape(14.dp), color = if (share.mode == "NONE") MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f) else OmbGreen.copy(alpha = 0.1f), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Group, null, tint = OmbGreen, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(body, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(t("Change"), color = OmbGreen, style = MaterialTheme.typography.labelLarge)
+        }
+    }
 }

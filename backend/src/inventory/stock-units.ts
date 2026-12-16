@@ -1,7 +1,7 @@
 import { Prisma } from '../generated/prisma/client';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { RELEASED_STATUSES } from '../woocommerce/order-mapper';
-import { syncPackLine, trackedLines, holderOf, packKey } from './driver-packs';
+import { syncPackLine, trackedLines, sheetHoldersFor, packKey } from './driver-packs';
 
 type Tx = Prisma.TransactionClient;
 
@@ -151,14 +151,14 @@ export async function reservedByItem(tx: Tx | Prisma.DefaultPrismaClient): Promi
   if (!lines.length) return new Map();
   // Lines that the assigned driver carries on their own sheet do not hold main stock.
   const driverIds = [...new Set(lines.map((l) => l.order.deliveryJob?.driverId).filter((x): x is number => x != null))];
-  const holders = new Map<number, number>();
-  for (const id of driverIds) holders.set(id, await holderOf(tx, id));
-  const onSheets = driverIds.length ? await trackedLines(tx, [...new Set(holders.values())]) : new Set<string>();
+  const holders = new Map<number, number[]>();
+  for (const id of driverIds) holders.set(id, await sheetHoldersFor(tx, id));
+  const onSheets = driverIds.length ? await trackedLines(tx, [...new Set([...holders.values()].flat())]) : new Set<string>();
   const items = await tx.inventoryItem.findMany({ where: { OR: lines.map((l) => ({ wcProductId: l.wcProductId, wcVariationId: l.wcVariationId })) }, include: { pool: true } });
   const out = new Map<number, number>();
   for (const l of lines) {
     const drv = l.order.deliveryJob?.driverId;
-    if (drv != null && onSheets.has(packKey(holders.get(drv)!, l.wcProductId, l.wcVariationId))) continue;
+    if (drv != null && holders.get(drv)!.some((h) => onSheets.has(packKey(h, l.wcProductId, l.wcVariationId)))) continue;
     const it = items.find((i) => i.wcProductId === l.wcProductId && i.wcVariationId === l.wcVariationId);
     if (!it) continue;
     const pooled = it.pool && it.gramsPerUnit;

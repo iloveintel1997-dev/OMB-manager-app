@@ -1,3 +1,5 @@
+import { bonusHistory } from '../customers/loyalty';
+import { reportMinutes, runDriverStockReport, torontoClock } from '../reports/driver-stock-report';
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
@@ -87,6 +89,11 @@ export class SyncQueueService {
     if (Date.now() < deadline) {
       const linked = await this.prisma.driver.count({ where: { sheetUrl: { not: null } } });
       if (linked) await this.enqueueJob('SYNC_DRIVER_SHEETS', {}, { dedupeKey: `driver-sheets:${Math.floor(now.getTime() / 1_800_000)}`, priority: 6 });
+    }
+    // Nightly driver stock report by email (9:30 PM Toronto): queued once per Toronto day, any time until midnight.
+    if (Date.now() < deadline) {
+      const clock = torontoClock(now);
+      if (clock.minutes >= reportMinutes()) await this.enqueueJob('DRIVER_STOCK_REPORT', { date: clock.date }, { dedupeKey: `driver-stock-report:${clock.date}`, priority: 7 });
     }
     const webhookSetup = Date.now() < deadline ? await this.ensureWebhooks(now) : null;
 
@@ -263,6 +270,11 @@ export class SyncQueueService {
         if (bad.length) this.log.warn(`driver sheets: ${bad.map((x) => `#${x.holderId} ${x.error}`).join('; ')}`);
         return;
       }
+      case 'DRIVER_STOCK_REPORT': {
+        const r = await runDriverStockReport(this.prisma, { scheduled: true });
+        if (r.error) this.log.warn(`driver stock report: ${r.error}`);
+        return;
+      }
       case 'SYNC_WEBSITE_CITIES':
         await syncWebsiteCities(this.prisma);
         return;
@@ -305,7 +317,11 @@ export class SyncQueueService {
         const pointsRaw = meta.find((m) => m.key === 'wps_wpr_points')?.value;
         const points = pointsRaw != null && pointsRaw !== '' && Number.isFinite(Number(pointsRaw)) ? Math.round(Number(pointsRaw)) : null;
         const name = `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || `${billing.first_name ?? ''} ${billing.last_name ?? ''}`.trim() || null;
+        const bonus = bonusHistory(meta.find((m) => m.key === 'points_details')?.value);
+        const bonusAt = bonus[0]?.date ? new Date(bonus[0].date.replace(' ', 'T') + 'Z') : null;
         const data = {
+          bonusCount: bonus.length,
+          bonusLastAt: bonusAt && !Number.isNaN(bonusAt.getTime()) ? bonusAt : null,
           email: email.slice(0, 191),
           ...(billing.phone ? { phone: billing.phone.slice(0, 40) } : {}),
           ...((shipping.city || billing.city) ? { city: (shipping.city || billing.city).slice(0, 120) } : {}),

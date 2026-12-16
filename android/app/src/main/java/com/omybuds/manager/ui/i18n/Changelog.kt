@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            25, "0.4.8",
+            en = listOf(
+                "Shared driver stock is clearer: when two drivers work together, choose \"One shared stock\" or \"Keep separate stock\". With separate stock each keeps their own sheet, the page shows whose stock you are looking at, and a delivery comes off the driver's own stock first, then the teammate's.",
+                "Nightly stock report: every day at 9:30 PM Toronto time, one Excel file per driver (start, added, taken off, sold, now, and each delivery) is e-mailed to the admin. Inventory → Drivers' stock shows the last run and has Send now.",
+                "Customers: filters (city, points, orders, spent, last order, account, 1,000 bonus) and sorting; the 1,000-point bonus (every 7 orders): times received, progress and ready to claim; delete a customer's review that is not valid.",
+                "Fixes: WhatsApp to a driver works when their WhatsApp field is empty (uses the phone); an approved or rejected review leaves the list at once.",
+            ),
+            vi = listOf(
+                "Share kho tài xế rõ ràng hơn: khi 2 tài xế làm chung, chọn \"Gộp chung một kho\" hoặc \"Giữ kho riêng\". Kho riêng: mỗi người giữ kho của mình, trang hiển thị rõ đang xem kho của ai; giao đơn trừ kho của chính tài xế trước, thiếu thì trừ kho người cùng nhóm.",
+                "Báo cáo kho mỗi tối: 9:30 tối giờ Toronto, mỗi tài xế một file Excel (đầu kỳ, thêm, bớt, đã bán, còn lại, từng đơn đã giao) gửi email cho admin. Kho hàng → Kho tài xế có trạng thái lần gửi gần nhất và nút Gửi ngay.",
+                "Khách hàng: bộ lọc (thành phố, điểm, số đơn, chi tiêu, đơn gần nhất, tài khoản, thưởng 1.000) và sắp xếp; thưởng 1.000 điểm (mỗi 7 đơn): số lần đã nhận, tiến độ, đủ điều kiện nhận; xóa đánh giá không hợp lệ của khách.",
+                "Sửa lỗi: nhắn WhatsApp cho tài xế khi ô WhatsApp trống (dùng số điện thoại); duyệt hoặc từ chối đánh giá thì biến mất khỏi danh sách ngay.",
+            ),
+        ),
+        ReleaseNotes(
             24, "0.4.7",
             en = listOf(
                 "Reviews: Approve and Reject are back in the app, with no points to choose. Approving runs the website's own approval: the review is published and the customer gets 5 points once, exactly as on the website. Reject sends it to the trash with no points.",

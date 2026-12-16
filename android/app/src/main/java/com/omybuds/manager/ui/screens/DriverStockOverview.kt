@@ -138,6 +138,7 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
                 val lines = h.lines.filter { (q.isBlank() || it.name.contains(q, ignoreCase = true)) && (!lowOnly || isLow(it)) }
                 if ((q.isBlank() && !lowOnly) || lines.isNotEmpty()) HolderCard(h, lines, lowOnly) { onOpenDriver(h.holderId) }
             }
+            if (canEdit) item { NightlyReportCard(api) }
             item { Spacer(Modifier.height(24.dp)) }
         }
     }
@@ -154,6 +155,11 @@ private fun HolderCard(h: HolderStock, lines: List<HolderLine>, lowOnly: Boolean
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(h.team.joinToString(" & ") { it.name }, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        when {
+                            h.team.size > 1 -> t("One shared stock")
+                            h.share.mode == "SEPARATE" -> tf("Own stock · team with %s", h.share.partners.joinToString(", ") { it.name })
+                            else -> null
+                        }?.let { Text(it, color = Color(0xFFB9F6CA), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         val sheet = h.googleSheet
                         Text(
                             when {
@@ -197,6 +203,41 @@ internal fun CountPill(size: String, qty: Int, forOrders: Int) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(size.replace("1/4", "¼").replace("1/2", "½").replace("1/8", "⅛"), color = fg.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
             Text(" $qty", color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** The nightly stock report e-mailed to the admin (9:30 PM Toronto): where it goes, the last run, "Send now". */
+@Composable
+private fun NightlyReportCard(api: OmbApi) {
+    val loader = rememberLoader("driver-report-status") { api.driverReportStatus() }
+    var sending by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val st = (loader.state as? com.omybuds.manager.ui.components.Load.Ok)?.value ?: return
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(t("Nightly stock report"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Text(tf("Every day at %s Toronto time: one Excel file per driver (sold, added, left) e-mailed to %s.", st.time, st.to), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+            if (!st.emailConfigured) Text(t("E-mail is not set up yet on the server, so nothing can be sent."), color = StockColors.Short, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+            st.latest?.let { r ->
+                Text(
+                    if (r.error == null) tf("Last sent %s to %s (%s files).", Fmt.dateTime(r.at), r.sentTo ?: "", r.files) else tf("Last try %s failed: %s", Fmt.dateTime(r.at), r.error),
+                    style = MaterialTheme.typography.labelSmall, color = if (r.error == null) MaterialTheme.colorScheme.onSurfaceVariant else StockColors.Out, modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            result?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp)) }
+            TextButton(enabled = !sending, onClick = {
+                sending = true
+                scope.launch {
+                    result = try {
+                        val r = api.sendDriverReport()
+                        loader.reload()
+                        if (r.error == null) tf("Sent to %s: %s files.", r.sentTo ?: "", r.files) else t(r.error)
+                    } catch (e: Exception) { e.userMessage() }
+                    sending = false
+                }
+            }) { Text(if (sending) t("Sending…") else t("Send now")) }
         }
     }
 }

@@ -1,4 +1,7 @@
-import { Controller, Get, Module, Query, Res } from '@nestjs/common';
+import { Controller, Get, HttpCode, Module, Post, Query, Res } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { env } from '../config/env';
+import { LAST_RUN_KEY, LATEST_RUN_KEY, mailConfigured, runDriverStockReport } from './driver-stock-report';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuthUser, CurrentUser, hasPermission, RequirePermissions } from '../common/auth-context';
@@ -105,5 +108,31 @@ export class ReportsController {
   }
 }
 
-@Module({ providers: [ReportService], controllers: [ReportsController] })
+/** Nightly driver stock report: status and "send now". */
+@Controller('reports/driver-stock')
+export class DriverStockReportController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async status() {
+    const [last, latest] = await Promise.all([LAST_RUN_KEY, LATEST_RUN_KEY].map((key) => this.prisma.systemSetting.findUnique({ where: { key } })));
+    return { emailConfigured: mailConfigured(), to: env().REPORT_EMAIL_TO, time: env().DRIVER_REPORT_TIME, timeZone: 'America/Toronto', lastNightly: last?.value ?? null, latest: latest?.value ?? null };
+  }
+
+  /** Sends the report now (period: since the last nightly report). Does not move the nightly period. */
+  @Post('send')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async send(@CurrentUser() u: AuthUser) {
+    const run = await runDriverStockReport(this.prisma, { scheduled: false });
+    await this.audit.record({ actorUserId: u.id, action: 'report.driver_stock.send', entityType: 'report', entityId: 'driver-stock', after: { sentTo: run.sentTo, files: run.files, error: run.error } });
+    return run;
+  }
+}
+
+@Module({ providers: [ReportService], controllers: [ReportsController, DriverStockReportController] })
 export class ReportsModule {}

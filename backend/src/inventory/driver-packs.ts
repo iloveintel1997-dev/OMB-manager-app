@@ -24,6 +24,39 @@ export async function holderOf(db: Db, driverId: number): Promise<number> {
   return d?.stockHolderId ?? driverId;
 }
 
+export type ShareMode = 'NONE' | 'MERGED' | 'SEPARATE';
+
+/**
+ * The sheets a driver delivers from, in order: their own (or the shared one when merged), then the sheets of
+ * teammates who keep separate stock. A delivered line comes off the first sheet that has it.
+ */
+export async function sheetHoldersFor(db: Db, driverId: number): Promise<number[]> {
+  const d = await db.driver.findUnique({ where: { id: driverId }, select: { id: true, stockHolderId: true, stockPartnerId: true } });
+  if (!d) return [driverId];
+  const own = d.stockHolderId ?? d.id;
+  const out = [own];
+  const root = d.stockPartnerId ?? (await db.driver.count({ where: { stockPartnerId: d.id } }) ? d.id : null);
+  if (root == null) return out;
+  const mates = await db.driver.findMany({ where: { OR: [{ id: root }, { stockPartnerId: root }], employmentStatus: { not: 'TERMINATED' } }, select: { id: true, stockHolderId: true }, orderBy: { id: 'asc' } });
+  for (const m of mates) {
+    const h = m.stockHolderId ?? m.id;
+    if (!out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
+/** How a driver shares stock: merged into one sheet, separate sheets in a team, or not at all. */
+export async function shareOf(db: Db, driverId: number): Promise<{ mode: ShareMode; partners: { id: number; name: string }[] }> {
+  const d = await db.driver.findUnique({ where: { id: driverId }, select: { id: true, stockHolderId: true, stockPartnerId: true } });
+  if (!d) return { mode: 'NONE', partners: [] };
+  const holder = d.stockHolderId ?? d.id;
+  const merged = await db.driver.findMany({ where: { OR: [{ id: holder }, { stockHolderId: holder }], id: { not: d.id }, employmentStatus: { not: 'TERMINATED' } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  if (merged.length) return { mode: 'MERGED', partners: merged };
+  const root = d.stockPartnerId ?? d.id;
+  const team = await db.driver.findMany({ where: { OR: [{ id: root }, { stockPartnerId: root }], id: { not: d.id }, employmentStatus: { not: 'TERMINATED' } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  return team.length ? { mode: 'SEPARATE', partners: team } : { mode: 'NONE', partners: [] };
+}
+
 /** Balances per (product, variation) for one holder. */
 export async function packBalances(db: Db, holderId: number): Promise<Map<string, number>> {
   const rows = await db.driverPackMovement.groupBy({ by: ['wcProductId', 'wcVariationId'], where: { holderDriverId: holderId }, _sum: { quantityDelta: true } });
@@ -64,8 +97,11 @@ export async function syncPackLine(
   tx: Prisma.TransactionClient,
   a: { ref: string; driverId: number | null; wcProductId: number; wcVariationId: number; packs: number; at: Date; label: string },
 ): Promise<boolean> {
-  const holder = a.driverId != null ? await holderOf(tx, a.driverId) : null;
-  const onSheet = holder != null && (await trackedLines(tx, [holder], a.at)).has(packKey(holder, a.wcProductId, a.wcVariationId));
+  // The driver's own sheet first, then a teammate's (separate stock); the first that has the line gives it.
+  const candidates = a.driverId != null ? await sheetHoldersFor(tx, a.driverId) : [];
+  const tracked = candidates.length ? await trackedLines(tx, candidates, a.at) : new Set<string>();
+  const holder = candidates.find((h) => tracked.has(packKey(h, a.wcProductId, a.wcVariationId))) ?? candidates[0] ?? null;
+  const onSheet = holder != null && tracked.has(packKey(holder, a.wcProductId, a.wcVariationId));
   const posted = await postedForLine(tx, `${a.ref}:`);
   const holders = new Set<number>([...posted.keys(), ...(holder != null ? [holder] : [])]);
   for (const h of holders) {
