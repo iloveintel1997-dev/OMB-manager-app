@@ -4,6 +4,7 @@ import { wooOrder } from '../fixtures/woo';
 import { ProductSyncService } from '../../src/synchronization/product-sync.service';
 import { SyncQueueService } from '../../src/synchronization/sync-queue.service';
 import { todayToronto } from '../../src/reports/daily-report';
+import { loadCatalog } from '../../src/inventory/driver-catalog';
 
 /**
  * Paul, 2026-12-17: one main stock kept by the admin (drivers' sheets are out of the app); deliveries take from it;
@@ -88,7 +89,12 @@ describe('One main stock and the daily report (e2e)', () => {
     expect(flowers.columns).toEqual(['1/2 oz', '1/4 oz']);
     const kush = flowers.rows.find((r: { wcProductId: number }) => r.wcProductId === 2200);
     expect(kush).toMatchObject({ pool: 'GRAM', counted: true });
-    const body = { mode: 'count', entries: [{ wcProductId: 2200, wcVariationId: 2201, qty: 4 }, { wcProductId: 2200, wcVariationId: 2202, qty: 1 }] };
+    expect(kush.cells.map((c: { column: string }) => c.column)).toEqual(flowers.columns); // every box can be written in
+    // A size the website does not sell still goes into a weight pool (1 in "1 oz" = 28 g); a strain column does not.
+    const odd = (await h.http().post('/inventory/grid').set(auth(h.tokens.admin)).set('Idempotency-Key', 'grid-000000').send({ mode: 'receive', entries: [{ wcProductId: 2200, column: '1 oz', qty: 1 }, { wcProductId: 2200, column: 'Hybrid', qty: 1 }] }).expect(200)).body;
+    expect(odd.lines).toEqual([expect.objectContaining({ itemId: poolId, result: '2.75', detail: '1 × 1 oz' })]);
+    expect(odd.errors).toHaveLength(1);
+    const body = { mode: 'count', entries: [{ wcProductId: 2200, wcVariationId: 2201, qty: 4 }, { wcProductId: 2200, column: '1/2 oz', qty: 1 }] };
     const preview = (await h.http().post('/inventory/grid').set(auth(h.tokens.admin)).set('Idempotency-Key', 'grid-000001').send(body).expect(200)).body;
     expect(preview.lines).toEqual([expect.objectContaining({ itemId: poolId, size: 'All sizes', result: '1.5', unit: 'oz' })]); // 4 × 7 g + 14 g = 42 g
     expect(await onHand(poolId)).toBe(490);
@@ -104,17 +110,21 @@ describe('One main stock and the daily report (e2e)', () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(tpl.body);
     expect(wb.worksheets.map((w) => w.name)).toEqual(['Count now', 'Received']);
+    // Tables sit in two blocks side by side; each block has its own hidden key column.
     const fill = (ws: ExcelJS.Worksheet, key: string, column: string, v: number | string) => {
-      let header: string[] = [];
+      const header = new Map<number, string[]>();
       ws.eachRow((row) => {
-        if (row.getCell(1).value === 'h') header = (row.values as unknown[]).slice(3).map((x) => String(x ?? ''));
-        if (row.getCell(1).value === key) row.getCell(3 + header.indexOf(column)).value = v;
+        for (let k = 1; k <= ws.columnCount; k++) {
+          if (row.getCell(k).value === 'h') header.set(k, (row.values as unknown[]).slice(k + 2).map((x) => String(x ?? '')));
+          if (row.getCell(k).value === key) row.getCell(k + 2 + header.get(k)!.indexOf(column)).value = v;
+        }
       });
     };
     fill(wb.getWorksheet('Count now')!, 'p:2200', '1/4 oz', 8); // 56 g
     fill(wb.getWorksheet('Received')!, 'p:2100', 'Qty', 5);
     const count = wb.getWorksheet('Count now')!;
-    count.eachRow((row) => { if (row.getCell(1).value === 'p:2200') row.getCell(2).value = 'Day Kush (renamed by hand)'; });
+    count.eachRow((row) => { for (let k = 1; k <= count.columnCount; k++) if (row.getCell(k).value === 'p:2200') row.getCell(k + 1).value = 'Day Kush (renamed by hand)'; });
+    expect(count.columns.filter((c) => c.hidden).length).toBeGreaterThanOrEqual(1);
     count.addRow(['', 'Something typed by hand', 3]);
     const bad = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
     const preview = (await h.http().post('/inventory/template/import').set(auth(h.tokens.admin)).send({ fileBase64: bad }).expect(200)).body;
@@ -129,6 +139,15 @@ describe('One main stock and the daily report (e2e)', () => {
     expect(await onHand(vapeId)).toBe(15);
     await h.http().post('/inventory/template/import').set(auth(h.tokens.admin)).send({ fileBase64: good, apply: true }).expect(200);
     expect(await onHand(vapeId)).toBe(15);
+  });
+
+  it('a product sits under its main category whatever order the website lists them in', async () => {
+    const mk = (id: number, categories: string[]) => h.prisma.productCache.create({ data: { wcProductId: id, name: `Gummies ${id}`, slug: `g-${id}`, type: 'simple', status: 'publish', manageStock: false, stockStatus: 'instock', categories, dateModified: new Date('2026-12-01') } });
+    await mk(2301, ['Edibles', 'Gummies &amp; Candies']);
+    await mk(2302, ['Gummies &amp; Candies', 'Edibles']); // like OH! 3000mg on the website
+    await mk(2303, ['Hot Deals', 'Edibles']);
+    const sections = (await loadCatalog(h.prisma)).filter((c) => c.wcProductId > 2300).map((c) => c.section);
+    expect(sections).toEqual(['Edibles', 'Edibles', 'Edibles']);
   });
 
   it('9:15 PM reminder counts the orders still open', async () => {

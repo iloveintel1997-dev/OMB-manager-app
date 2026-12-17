@@ -23,6 +23,10 @@ export function shortSize(option: string): string {
   return s.replace(/\s*oz\b/i, ' oz').replace(/(\d)\s*g\b/i, '$1g').replace(/^(\d+)-(\d+) oz$/, '$1/$2 oz');
 }
 
+const PROMO = /^(uncategori[sz]ed|sales?|.*deals?|hot.*|new.*|best.*|featured|flash.*|clearance|specials?)$/i;
+const decode = (s: string) => s.replace(/&amp;/g, '&');
+const catsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string').map(decode) : []);
+
 /** Products that can go on a driver's sheet: the same products as Inventory (bundles / deals left out). */
 export async function loadCatalog(db: Db, productIds?: number[]): Promise<CatalogEntry[]> {
   const products = await db.productCache.findMany({
@@ -30,9 +34,14 @@ export async function loadCatalog(db: Db, productIds?: number[]): Promise<Catalo
     include: { variations: { select: { wcVariationId: true, attributes: true } } },
     orderBy: { name: 'asc' },
   });
+  // A product often has a main category (Edibles) and a sub-category (Gummies & Candies) in any order. The main one is
+  // the category most products share; promotional ones (Sales, Hot deals…) never name a section.
+  const all = productIds ? await db.productCache.findMany({ where: { status: { in: ['publish', 'private'] } }, select: { categories: true } }) : products;
+  const freq = new Map<string, number>();
+  for (const x of all) for (const c of catsOf(x.categories)) freq.set(c, (freq.get(c) ?? 0) + 1);
   return products.map((p) => {
-    const cats = Array.isArray(p.categories) ? (p.categories as unknown[]).filter((c): c is string => typeof c === 'string') : [];
-    const cat = cats.find((c) => c.toLowerCase() !== 'uncategorized') ?? 'Other';
+    const cats = catsOf(p.categories).filter((c) => !PROMO.test(c));
+    const cat = cats.sort((a, b) => (freq.get(b) ?? 0) - (freq.get(a) ?? 0) || a.localeCompare(b))[0] ?? 'Other';
     return {
       wcProductId: p.wcProductId,
       name: p.name,

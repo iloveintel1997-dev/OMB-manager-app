@@ -41,7 +41,7 @@ type Item = Prisma.InventoryItemGetPayload<object>;
 const importSchema = z.object({ fileBase64: z.string().min(10).max(8_000_000), apply: z.boolean().default(false) });
 const gridSchema = z.object({
   mode: z.enum(['count', 'receive']),
-  entries: z.array(z.object({ wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0), qty: z.number().min(0).max(100000) })).max(3000),
+  entries: z.array(z.object({ wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0).nullish(), column: z.string().max(40).nullish(), qty: z.number().min(0).max(100000) })).max(3000),
   apply: z.boolean().default(false),
 });
 

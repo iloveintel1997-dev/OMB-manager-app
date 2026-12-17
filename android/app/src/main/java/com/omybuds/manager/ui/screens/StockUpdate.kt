@@ -73,8 +73,15 @@ import java.util.UUID
 private val SectionPink = Color(0xFFD9A6BA)
 private val HeaderTint = Color(0xFFF3E5EB)
 private val BoxFill = Color(0xFFFFF8E1)
-private val NoSize = Color(0xFFE9E9E9)
+private val OffSite = Color(0xFFF6F4F2)
 private val CellW = 54.dp
+
+/** Box width: 4 sizes fit next to the name on a 360 dp phone; more columns get narrower boxes. */
+private fun cellWidth(columns: Int) = when {
+    columns <= 3 -> 56.dp
+    columns == 4 -> 50.dp
+    else -> 44.dp
+}
 
 /** "1/4 oz" → "¼ oz" so four sizes fit on a phone. */
 private fun shortCol(s: String) = s.replace("1/4", "¼").replace("1/2", "½").replace("1/8", "⅛")
@@ -101,9 +108,9 @@ private fun ModeSwitch(mode: String, onPick: (String) -> Unit) {
 
 /** A small number box like a spreadsheet cell. */
 @Composable
-private fun PackBox(value: String, hint: String?, onChange: (String) -> Unit) {
+private fun PackBox(value: String, hint: String?, width: androidx.compose.ui.unit.Dp, onSite: Boolean = true, onChange: (String) -> Unit) {
     Box(
-        Modifier.width(CellW).height(40.dp).padding(2.dp).background(if (value.isNotEmpty()) Color(0xFFFFE082) else BoxFill, RoundedCornerShape(6.dp))
+        Modifier.width(width).height(42.dp).padding(2.dp).background(if (value.isNotEmpty()) Color(0xFFFFE082) else if (onSite) BoxFill else OffSite, RoundedCornerShape(6.dp))
             .border(1.dp, if (value.isNotEmpty()) Color(0xFFF57C00) else Color(0xFFD7CCC8), RoundedCornerShape(6.dp)),
         contentAlignment = Alignment.Center,
     ) {
@@ -118,7 +125,7 @@ private fun PackBox(value: String, hint: String?, onChange: (String) -> Unit) {
 }
 
 /**
- * "Update stock" (Paul, 2026-12-17): the main stock laid out like the drivers' sheets. One table per category,
+ * "Update stock" (Paul, 2026-12-17): the main stock laid out like the admin's stock sheet. One table per category,
  * products as rows, sizes as columns; write packs in the boxes. Count now = what is really there; Received = new
  * packs added. Review shows every change before anything is saved.
  */
@@ -134,7 +141,8 @@ fun StockUpdateScreen(api: OmbApi, onDone: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    fun entries() = values.filterValues { it.isNotEmpty() }.map { (k, v) -> k.split(":").let { GridEntry(it[0].toInt(), it[1].toInt(), v.toInt()) } }
+    // Key "productId|column": every box of a row can be written in, also sizes the website does not list.
+    fun entries() = values.filterValues { it.isNotEmpty() }.map { (k, v) -> GridEntry(k.substringBefore('|').toInt(), k.substringAfter('|'), v.toInt()) }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -155,7 +163,7 @@ fun StockUpdateScreen(api: OmbApi, onDone: () -> Unit) {
                 grid.sections.forEach { s -> FilterChip(section == s.title, { section = s.title }, label = { Text(s.title) }) }
             }
             val shown = grid.sections.filter { section == null || it.title == section }
-                .map { s -> s.copy(rows = s.rows.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }) }
+                .map { s -> s.copy(rows = s.rows.filter { matchesWords(it.name, query) }) }
                 .filter { it.rows.isNotEmpty() }
             LazyColumn(Modifier.weight(1f)) {
                 shown.forEach { s ->
@@ -165,7 +173,7 @@ fun StockUpdateScreen(api: OmbApi, onDone: () -> Unit) {
                         }
                         Row(Modifier.fillMaxWidth().background(HeaderTint).padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(t("PRODUCT"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                            s.columns.forEach { c -> Text(shortCol(t(c)), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(CellW)) }
+                            s.columns.forEach { c -> Text(shortCol(t(c)), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(cellWidth(s.columns.size))) }
                         }
                     }
                     items(s.rows, key = { "r-${s.title}-${it.wcProductId}" }) { r -> GridRowView(r, s.columns, mode, values) }
@@ -214,6 +222,7 @@ fun StockUpdateScreen(api: OmbApi, onDone: () -> Unit) {
 
 @Composable
 private fun GridRowView(r: GridRow, columns: List<String>, mode: String, values: MutableMap<String, String>) {
+    val w = cellWidth(columns.size)
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp)) {
             Text(r.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -224,15 +233,20 @@ private fun GridRowView(r: GridRow, columns: List<String>, mode: String, values:
             }
             now?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = if (!r.counted) Color(0xFFF57C00) else MaterialTheme.colorScheme.onSurfaceVariant) }
         }
+        // Every box is open (Paul, 2026-12-17): a size the website does not list is just shown lighter.
         columns.forEach { c ->
             val cell = r.cells.find { it.column == c }
-            if (cell == null) Box(Modifier.width(CellW).height(40.dp).padding(2.dp).background(NoSize, RoundedCornerShape(6.dp)))
-            else {
-                val k = "${r.wcProductId}:${cell.wcVariationId}"
-                PackBox(values[k].orEmpty(), if (mode == "count") cell.now?.toString() else null) { v -> if (v.isEmpty()) values.remove(k) else values[k] = v }
-            }
+            val k = "${r.wcProductId}|$c"
+            PackBox(values[k].orEmpty(), if (mode == "count") cell?.now?.toString() else null, w, onSite = cell?.onSite != false) { v -> if (v.isEmpty()) values.remove(k) else values[k] = v }
         }
     }
+}
+
+/** Every word typed must be in the name, in any order ("3000 gummies" finds "OH! Cannabis 3000mg THC Gummies"). */
+internal fun matchesWords(name: String, query: String): Boolean {
+    val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val n = name.lowercase()
+    return words.all { n.contains(it) }
 }
 
 /** The entry card on Inventory: open the sheet-like update, or the step-by-step help. */
@@ -244,7 +258,7 @@ fun StockUpdateCard(onUpdate: () -> Unit, onHelp: () -> Unit, modifier: Modifier
                 Icon(Icons.Default.EditNote, null, tint = OmbGreen, modifier = Modifier.size(26.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(t("Update stock"), fontWeight = FontWeight.Bold)
-                    Text(t("Like the drivers' sheet: sizes as columns, write the packs."), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("Like your stock sheet: sizes as columns, write the packs."), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -306,7 +320,7 @@ private fun MiniTable(filled: Map<String, String>) {
 fun StockHelpScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(t("The app keeps ONE main stock. You count it or add new packs; deliveries take it off by themselves."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Step(1, t("Open \"Update stock\""), t("Inventory tab → green card \"Update stock\". It looks like the drivers' sheet: one table per category, sizes as columns.")) {
+        Step(1, t("Open \"Update stock\""), t("Inventory tab → green card \"Update stock\". It looks like your stock sheet: one table per category, sizes as columns. Names are the website names, so orders take from the right line.")) {
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.EditNote, null, tint = OmbGreen); Spacer(Modifier.width(8.dp)); MiniButton(t("Update stock")) }
         }
         Step(2, t("Choose what you are entering"), t("\"Count now\" = how many packs are really there now (after counting). \"Received\" = only the new packs that just arrived; they are added.")) {
@@ -315,7 +329,7 @@ fun StockHelpScreen() {
         Step(3, t("Find the product"), t("Type part of the name in the search box, or tap a category (Flowers, Edibles, Concentrates…). Names come from the website, so they are always the same.")) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("All", "Flowers", "Edibles", "Vapes").forEach { c -> Surface(shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBDBDBD))) { Text(t(c), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) } } }
         }
-        Step(4, t("Write the packs in the boxes"), t("One box per size. Flower sizes add up into one stock in ounces: 2 × 1 oz + 1 × ½ oz + 2 × ¼ oz = 3 oz. When counting a product, fill every size you have; an empty size on that row counts as 0. Products you leave empty are not changed. Grey boxes = size not sold.")) {
+        Step(4, t("Write the packs in the boxes"), t("One box per size. Flower sizes add up into one stock in ounces: 2 × 1 oz + 1 × ½ oz + 2 × ¼ oz = 3 oz. When counting a product, fill every size you have; an empty size on that row counts as 0. Products you leave empty are not changed. Every box can be written in.")) {
             MiniTable(mapOf("1 oz" to "2", "½ oz" to "1", "¼ oz" to "2"))
         }
         Step(5, t("Review & save"), t("Tap \"Review & save\". The app shows every line before → after. Check it, then tap \"Save to stock\". Nothing changes before that.")) {

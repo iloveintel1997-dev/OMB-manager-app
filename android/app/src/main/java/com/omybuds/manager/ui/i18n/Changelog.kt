@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            30, "0.6.2",
+            en = listOf(
+                "Update stock: every box can be written in, also sizes the website does not list (flower in any weight, gummies / vapes in any strain).",
+                "Products are grouped under their main category (e.g. OH! 3000mg Gummies is now under Edibles). Names are the website names, so orders take from the right line.",
+                "Search finds every word in any order (\"3000 gummies\").",
+                "Excel template laid out like the admin's stock sheet: two blocks of tables side by side, nothing locked.",
+            ),
+            vi = listOf(
+                "Cập nhật kho: ô nào cũng nhập được, kể cả size website không liệt kê (hoa theo mọi trọng lượng, gummies / vape theo mọi loại).",
+                "Sản phẩm xếp theo danh mục chính (vd. OH! 3000mg Gummies giờ nằm trong Edibles). Tên hàng là tên trên website nên đơn hàng trừ đúng dòng.",
+                "Tìm kiếm khớp từng chữ, không cần đúng thứ tự (\"3000 gummies\").",
+                "File Excel mẫu giống file kho của quản trị: 2 khối bảng cạnh nhau, không khoá ô nào.",
+            ),
+        ),
+        ReleaseNotes(
             29, "0.6.1",
             en = listOf(
                 "Inventory → \"Update stock\": the stock laid out like the drivers' sheets (one table per category, sizes as columns). Write packs as \"Count now\" or \"Received\", review, save. Flower sizes add up into ounces.",

@@ -690,11 +690,11 @@ data class StockBlock(
 @Serializable data class StockImportRequest(val fileBase64: String, val apply: Boolean = false)
 @Serializable data class StockImportLine(val row: Int = 0, val itemId: Int, val product: String = "", val size: String = "", val unit: String = "", val now: String = "", val action: String = "count", val amount: Double = 0.0, val result: String = "", val detail: String = "")
 // Stock laid out like the drivers' sheets: categories, products as rows, sizes as columns (packs).
-@Serializable data class GridCell(val wcVariationId: Int, val column: String, val now: Int? = null)
+@Serializable data class GridCell(val wcVariationId: Int? = null, val column: String, val now: Int? = null, val onSite: Boolean = true)
 @Serializable data class GridRow(val wcProductId: Int, val name: String, val pool: String? = null, val now: String? = null, val counted: Boolean = false, val cells: List<GridCell> = emptyList())
 @Serializable data class GridSection(val title: String, val columns: List<String> = emptyList(), val rows: List<GridRow> = emptyList())
 @Serializable data class StockGrid(val sections: List<GridSection> = emptyList())
-@Serializable data class GridEntry(val wcProductId: Int, val wcVariationId: Int, val qty: Int)
+@Serializable data class GridEntry(val wcProductId: Int, val column: String, val qty: Int)
 @Serializable data class GridRequest(val mode: String, val entries: List<GridEntry>, val apply: Boolean = false)
 @Serializable data class OrdersAttention(val waitingForDriver: Int = 0, val phoneWaiting: Int = 0, val total: Int = 0, val latestAt: String? = null)
 @Serializable data class StockImportError(val row: Int, val text: String)

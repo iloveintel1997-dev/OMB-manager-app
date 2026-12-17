@@ -1,10 +1,10 @@
 {
-  "versionCode": 29,
-  "versionName": "0.6.1",
-  "file": "omybuds-manager-29.apk",
-  "sha256": "a9e5425462019c6ec18b5fe2238b87ef9c66dd04ad9066771ada483a817d3ac9",
+  "versionCode": 30,
+  "versionName": "0.6.2",
+  "file": "omybuds-manager-30.apk",
+  "sha256": "071d926cdf34a5b6a09c294743f848a9c2c193d58abbe8f6d4e67b9f056c0343",
   "size": 6113834,
-  "notes": "Sheet-like Update stock screen and Excel template; illustrated Inventory guide; red dot on Orders tab.",
-  "notesVi": "C\u1eadp nh\u1eadt kho d\u1ea1ng b\u1ea3ng gi\u1ed1ng sheet t\u00e0i x\u1ebf; file Excel m\u1eabu m\u1edbi; h\u01b0\u1edbng d\u1eabn c\u00f3 h\u00ecnh cho trang Kho; ch\u1ea5m \u0111\u1ecf \u1edf tab \u0110\u01a1n h\u00e0ng.",
-  "publishedAt": "2026-12-17T09:58:57.214432+00:00"
+  "notes": "Update stock: every box editable; products under their main category; Excel like the admin's sheet.",
+  "notesVi": "C\u1eadp nh\u1eadt kho: \u00f4 n\u00e0o c\u0169ng nh\u1eadp \u0111\u01b0\u1ee3c; s\u1ea3n ph\u1ea9m x\u1ebfp \u0111\u00fang danh m\u1ee5c (c\u00f3 Gummies 3000mg); file Excel gi\u1ed1ng file qu\u1ea3n tr\u1ecb.",
+  "publishedAt": "2026-12-17T10:21:33.124974+00:00"
 }
