@@ -102,6 +102,8 @@ import com.omybuds.manager.data.api.UpdateDriverRequest
 import com.omybuds.manager.data.api.userMessage
 import com.omybuds.manager.data.auth.Perm
 import com.omybuds.manager.data.auth.can
+import com.omybuds.manager.ui.components.DriverAvatar
+import com.omybuds.manager.ui.components.driverColor
 import com.omybuds.manager.ui.components.EmptyBox
 import com.omybuds.manager.ui.components.Load
 import com.omybuds.manager.ui.components.LoadView
@@ -145,10 +147,8 @@ fun DriverDetailScreen(api: OmbApi, me: Me, driverId: Int, startTab: Int = 0, on
 
 @Composable
 private fun DriverHeader(d: Driver) {
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(if (d.employmentStatus == "ACTIVE") OmbGreen else Color.Gray), contentAlignment = Alignment.Center) {
-            Text(d.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        }
+    Row(Modifier.fillMaxWidth().background(driverColor(d.id).copy(alpha = 0.10f)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        DriverAvatar(d.id, d.name, 44.dp, dimmed = d.employmentStatus != "ACTIVE")
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(d.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(

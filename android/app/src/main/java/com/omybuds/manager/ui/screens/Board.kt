@@ -87,6 +87,8 @@ import com.omybuds.manager.data.api.ZoneDriversRequest
 import com.omybuds.manager.data.api.userMessage
 import com.omybuds.manager.data.auth.Perm
 import com.omybuds.manager.data.auth.can
+import com.omybuds.manager.ui.components.DriverAvatar
+import com.omybuds.manager.ui.components.driverColor
 import com.omybuds.manager.ui.components.EmptyBox
 import com.omybuds.manager.ui.components.LoadView
 import com.omybuds.manager.ui.components.rememberLoader
@@ -208,8 +210,8 @@ private fun DeliveryCard(d: StaffDelivery, canAssign: Boolean, onOpen: () -> Uni
                     Spacer(Modifier.width(8.dp))
                     val driver = d.driver
                     if (driver != null) {
-                        Box(Modifier.size(26.dp).clip(CircleShape).background(OmbGreen), contentAlignment = Alignment.Center) { Text(driver.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
-                        Text(" " + driver.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        DriverAvatar(driver.id, driver.name, 26.dp)
+                        Text(" " + driver.name, fontWeight = FontWeight.SemiBold, color = driverColor(driver.id), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         driver.phone?.let { ph -> IconButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(ph))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Call, t("Call driver"), tint = OmbGreen) } }
                     } else {
                         Icon(Icons.Filled.Person, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -221,7 +223,7 @@ private fun DeliveryCard(d: StaffDelivery, canAssign: Boolean, onOpen: () -> Uni
                     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (d.driver == null && suggested != null) Button(
                             onClick = { onAssign(suggested.id, suggested.name) },
-                            colors = ButtonDefaults.buttonColors(containerColor = OmbGreen), modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = driverColor(suggested.id)), modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Filled.Star, null, Modifier.size(16.dp), tint = OmbAccent)
                             Text(" " + tf("Give to %s", suggested.name.substringBefore(' ')), maxLines = 1, overflow = TextOverflow.Ellipsis)

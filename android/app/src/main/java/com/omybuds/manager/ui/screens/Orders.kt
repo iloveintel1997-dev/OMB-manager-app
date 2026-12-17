@@ -83,6 +83,8 @@ import com.omybuds.manager.data.api.OrderSummary
 import com.omybuds.manager.data.api.userMessage
 import com.omybuds.manager.data.auth.Perm
 import com.omybuds.manager.data.auth.can
+import com.omybuds.manager.ui.components.DriverAvatar
+import com.omybuds.manager.ui.components.driverColor
 import com.omybuds.manager.ui.components.EmptyBox
 import com.omybuds.manager.ui.components.KeyValue
 import com.omybuds.manager.ui.components.LoadView
@@ -260,7 +262,7 @@ private fun OrderRow(o: OrderSummary, onClick: () -> Unit) {
                     Text(" " + deliveryLabel(d.status), color = deliveryColor(d.status), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
                     when {
-                        d.driver != null -> DriverPill(d.driver.name)
+                        d.driver != null -> DriverPill(d.driver.id, d.driver.name)
                         d.suggestedDriver != null -> Text(tf("Suggested: %s", d.suggestedDriver.name), style = MaterialTheme.typography.labelMedium, color = OmbWarn)
                         d.status == "READY" -> Text(t("No driver yet"), style = MaterialTheme.typography.labelMedium, color = OmbWarn)
                     }
@@ -272,13 +274,11 @@ private fun OrderRow(o: OrderSummary, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DriverPill(name: String) {
-    Surface(shape = RoundedCornerShape(50), color = OmbGreen.copy(alpha = 0.1f)) {
+private fun DriverPill(id: Int, name: String) {
+    Surface(shape = RoundedCornerShape(50), color = driverColor(id).copy(alpha = 0.12f)) {
         Row(Modifier.padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(20.dp).clip(CircleShape).background(OmbGreen), contentAlignment = Alignment.Center) {
-                Text(name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-            }
-            Text(" $name", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OmbGreen)
+            DriverAvatar(id, name, 22.dp)
+            Text(" $name", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = driverColor(id))
         }
     }
 }
@@ -397,9 +397,9 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
         SectionCard(t("Delivery")) {
             if (job == null) Text(t("No delivery job yet.")) else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(44.dp).clip(CircleShape).background(if (job.driver != null) OmbGreen else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                        if (job.driver != null) Text(job.driver.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        else Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (job.driver != null) DriverAvatar(job.driver.id, job.driver.name, 44.dp)
+                    else Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(job.driver?.let { tf("Driver: %s", it.name) } ?: t("No driver assigned"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -630,9 +630,7 @@ fun AssignDialog(api: OmbApi, zone: com.omybuds.manager.data.api.ZoneRef?, sugge
                             val star = d.id == suggestedId
                             Surface(onClick = { onPick(d.id) }, shape = RoundedCornerShape(12.dp), color = if (star) OmbAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(34.dp).clip(CircleShape).background(OmbGreen), contentAlignment = Alignment.Center) {
-                                        Text(d.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
-                                    }
+                                    DriverAvatar(d.id, d.name, 36.dp)
                                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                         Text((if (star) "★ " else "") + d.name, fontWeight = FontWeight.SemiBold)
                                         Text(tf("%s active deliveries", d.activeDeliveries) + if (star) " · " + t("suggested") else if (inZone) " · " + t("covers this zone") else "", style = MaterialTheme.typography.labelSmall)

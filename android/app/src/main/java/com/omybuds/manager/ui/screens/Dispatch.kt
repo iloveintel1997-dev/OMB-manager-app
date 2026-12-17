@@ -1,5 +1,17 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.components.driverColor
+import com.omybuds.manager.ui.components.DriverAvatar
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.animation.AnimatedVisibility
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -126,6 +138,9 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Driver?>(null) }
     var assigningTo by remember { mutableStateOf<Driver?>(null) }
+    var assignOrder by remember { mutableStateOf<StaffDelivery?>(null) }
+    var expanded by rememberSaveable { mutableStateOf(listOf<Int>()) }
+    var showAllWaiting by rememberSaveable { mutableStateOf(false) }
     val messenger = rememberDriverMessenger(api)
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -160,10 +175,26 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
                     }
                 }
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
+                if (canAssign && waitingList.isNotEmpty()) item {
+                    WaitingOrders(
+                        waitingList, list, showAll = showAllWaiting, onToggleAll = { showAllWaiting = !showAllWaiting }, onOpenOrder = onOpenOrder,
+                        onGive = { job, driver ->
+                            scope.launch {
+                                message = try {
+                                    api.assign(job.id, AssignRequest(driver.id)); drivers.reload()
+                                    messenger.show(job.id, driver.id)
+                                    tf("Order #%s assigned to %s.", job.order.wcOrderNumber, driver.name)
+                                } catch (e: Exception) { e.userMessage() }
+                            }
+                        },
+                        onChoose = { assignOrder = it },
+                    )
+                }
                 if (shown.isEmpty()) item { EmptyBox(t("No drivers yet")) }
                 items(shown, key = { it.id }) { d ->
                     DriverCard(
                         d, canManage, canAssign, waitingFor = waitingList.count { w -> w.zone != null && d.zones.any { it.id == w.zone.id } },
+                        expanded = d.id in expanded, onToggle = { expanded = if (d.id in expanded) expanded - d.id else expanded + d.id },
                         onWhatsApp = { if (!openWhatsApp(context, whatsappFor(d.whatsapp, d.phone), tf("Hi %s, ", d.name))) message = t("Add a phone or WhatsApp number for this driver first.") },
                         onCall = { d.phone?.let { dial(context, it) } },
                         onSms = { d.phone?.let { sms(context, it) } },
@@ -207,6 +238,18 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
             scope.launch { message = try { api.updateDriver(d.id, req); drivers.reload(); zones.reload(); tf("%s saved.", req.name ?: d.name) } catch (e: Exception) { e.userMessage() } }
         }
     }
+    assignOrder?.let { job ->
+        AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { assignOrder = null }) { driverId ->
+            assignOrder = null
+            scope.launch {
+                message = try {
+                    api.assign(job.id, AssignRequest(driverId)); drivers.reload()
+                    messenger.show(job.id, driverId)
+                    tf("Order #%s assigned.", job.order.wcOrderNumber)
+                } catch (e: Exception) { e.userMessage() }
+            }
+        }
+    }
     assigningTo?.let { d ->
         QuickAssignDialog(d, waitingList, onDismiss = { assigningTo = null }) { job, notify ->
             assigningTo = null
@@ -231,96 +274,173 @@ private fun MiniStat(label: String, value: String, color: Color, modifier: Modif
     }
 }
 
+/**
+ * One driver. Folded (default): their colour, name, what they carry now and one "Give order" button. Tap the card to
+ * unfold contact buttons, numbers, stock, shift, zones and the full list of orders.
+ */
 @Composable
 private fun DriverCard(
-    d: Driver, canManage: Boolean, canAssign: Boolean, waitingFor: Int,
+    d: Driver, canManage: Boolean, canAssign: Boolean, waitingFor: Int, expanded: Boolean, onToggle: () -> Unit,
     onWhatsApp: () -> Unit, onCall: () -> Unit, onSms: () -> Unit, onAssign: () -> Unit, onEdit: () -> Unit,
     onOpenOrder: (Int) -> Unit, onSendJob: (DriverJob) -> Unit,
     shift: com.omybuds.manager.data.api.DriverShiftRow? = null, onOpen: (Int) -> Unit = {},
 ) {
     val active = d.employmentStatus == "ACTIVE"
+    val color = if (active) driverColor(d.id) else Color.Gray
     val stateColor = when { !active -> Color.Gray; d.activeDeliveries > 0 -> Color(0xFF2F6FA5); else -> Color(0xFF1E8E4E) }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
-        Column(Modifier.padding(14.dp)) {
-            Row(Modifier.clickable { onOpen(0) }, verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (active) OmbGreen else Color.Gray), contentAlignment = Alignment.Center) {
-                        Text(d.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(if (expanded) 3.dp else 1.dp),
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(6.dp).fillMaxHeight().background(color))
+            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)) {
+                Row(Modifier.clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        DriverAvatar(d.id, d.name, 46.dp, dimmed = !active)
+                        Box(Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(stateColor))
                     }
-                    Box(Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(stateColor))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(d.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(
+                                when { !active -> t("Inactive"); d.activeDeliveries > 0 -> tf("Delivering %s orders", d.activeDeliveries); else -> t("Free") },
+                                shift?.stockPacks?.takeIf { it > 0 }?.let { tf("%s packs", it) },
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = stateColor, fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (d.zones.isEmpty()) t("No delivery zone yet") else d.zones.take(3).joinToString(", ") { it.name } + if (d.zones.size > 3) " +${d.zones.size - 3}" else "",
+                            style = MaterialTheme.typography.labelSmall, color = if (d.zones.isEmpty()) OmbError else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (expanded) t("Less") else t("More"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(d.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        when { !active -> t("Inactive"); d.activeDeliveries > 0 -> tf("Delivering %s orders", d.activeDeliveries); else -> t("Free") } +
-                            (d.phone?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall, color = stateColor,
-                    )
-                    if (d.userId == null) Text(t("No app login (admin assigns deliveries for them)"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (canManage) IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, t("Edit")) }
-            }
 
-            // Contact
-            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ContactButton(t("WhatsApp"), Icons.AutoMirrored.Filled.Chat, WhatsAppGreen, enabled = whatsappFor(d.whatsapp, d.phone) != null, onClick = onWhatsApp, modifier = Modifier.weight(1f))
-                ContactButton(t("Call"), Icons.Default.Call, OmbGreen, enabled = d.phone != null, onClick = onCall, modifier = Modifier.weight(1f))
-                ContactButton("SMS", Icons.Default.Sms, Color(0xFF2F6FA5), enabled = d.phone != null, onClick = onSms, modifier = Modifier.weight(1f))
-            }
-
-            // Numbers
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Num(d.activeDeliveries.toString(), t("Delivering"))
-                Num(d.deliveredLast24h.toString(), t("Last 24 h"))
-                Num(d.delivered.toString(), t("Delivered"))
-                Num(d.failed.toString(), t("Failed"), if (d.failed > 0) OmbError else null)
-            }
-
-            // The driver's own stock sheet and this shift (orders done, cash and EMT to settle).
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(onClick = { onOpen(0) }, shape = RoundedCornerShape(12.dp), color = OmbGreen.copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Inventory2, null, tint = OmbGreen, modifier = Modifier.size(22.dp))
-                        Column(Modifier.padding(start = 8.dp)) {
-                            Text(t("Inventory"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                            Text(tf("%s packs", shift?.stockPacks ?: 0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Folded: the orders as small chips (tap one to open it).
+                if (!expanded && d.current.isNotEmpty()) {
+                    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        d.current.forEach { j ->
+                            val c = StepColors[j.status] ?: Color(0xFF2F6FA5)
+                            Surface(onClick = { onOpenOrder(j.orderId) }, shape = RoundedCornerShape(50), color = c.copy(alpha = 0.12f)) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(c))
+                                    Text(" #${j.orderNumber}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = c)
+                                }
+                            }
                         }
                     }
                 }
-                Surface(onClick = { onOpen(1) }, shape = RoundedCornerShape(12.dp), color = Color(0xFF2F6FA5).copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.History, null, tint = Color(0xFF2F6FA5), modifier = Modifier.size(22.dp))
-                        Column(Modifier.padding(start = 8.dp)) {
-                            Text(tf("Shift · %s orders", shift?.delivered ?: 0), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                            Text(tf("Cash %s · EMT %s", Fmt.money(shift?.cash ?: "0"), Fmt.money(shift?.emt ?: "0")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                AnimatedVisibility(expanded) {
+                    Column {
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ContactButton(t("WhatsApp"), Icons.AutoMirrored.Filled.Chat, WhatsAppGreen, enabled = whatsappFor(d.whatsapp, d.phone) != null, onClick = onWhatsApp, modifier = Modifier.weight(1f))
+                            ContactButton(t("Call"), Icons.Default.Call, OmbGreen, enabled = d.phone != null, onClick = onCall, modifier = Modifier.weight(1f))
+                            ContactButton("SMS", Icons.Default.Sms, Color(0xFF2F6FA5), enabled = d.phone != null, onClick = onSms, modifier = Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            Num(d.activeDeliveries.toString(), t("Delivering"))
+                            Num(d.deliveredLast24h.toString(), t("Last 24 h"))
+                            Num(d.delivered.toString(), t("Delivered"))
+                            Num(d.failed.toString(), t("Failed"), if (d.failed > 0) OmbError else null)
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(onClick = { onOpen(0) }, shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Inventory2, null, tint = color, modifier = Modifier.size(22.dp))
+                                    Column(Modifier.padding(start = 8.dp)) {
+                                        Text(t("Inventory"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                        Text(tf("%s packs", shift?.stockPacks ?: 0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            Surface(onClick = { onOpen(1) }, shape = RoundedCornerShape(12.dp), color = Color(0xFF2F6FA5).copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.History, null, tint = Color(0xFF2F6FA5), modifier = Modifier.size(22.dp))
+                                    Column(Modifier.padding(start = 8.dp)) {
+                                        Text(tf("Shift · %s orders", shift?.delivered ?: 0), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                        Text(tf("Cash %s · EMT %s", Fmt.money(shift?.cash ?: "0"), Fmt.money(shift?.emt ?: "0")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                        if (d.zones.isNotEmpty()) Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            d.zones.forEach { z ->
+                                Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.10f)) {
+                                    Text((if (z.isPrimary) "★ " else "") + z.name, style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                }
+                            }
+                        }
+                        if (d.userId == null) Text(t("No app login (admin assigns deliveries for them)"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                        if (d.current.isNotEmpty()) {
+                            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                            Text(tf("Carrying now · %s", d.current.size), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            d.current.forEach { j -> CurrentJobCard(j, onOpen = { onOpenOrder(j.orderId) }, onSend = { onSendJob(j) }) }
+                        }
+                        if (canManage) TextButton(onClick = onEdit, modifier = Modifier.padding(top = 4.dp)) {
+                            Icon(Icons.Default.Edit, null, Modifier.size(16.dp)); Text(" " + t("Edit driver"))
+                        }
+                    }
+                }
+
+                if (canAssign && active) {
+                    FilledTonalButton(
+                        onClick = onAssign, modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = color.copy(alpha = 0.14f), contentColor = color),
+                    ) {
+                        Icon(Icons.Default.AssignmentInd, null, Modifier.size(18.dp))
+                        Text(" " + t("Give an order") + if (waitingFor > 0) " · " + tf("%s waiting in their zones", waitingFor) else "", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Orders waiting for a driver, on top of the driver list: one tap gives an order to its suggested driver (in that
+ * driver's colour) and opens the message to them; "Other" picks anyone.
+ */
+@Composable
+private fun WaitingOrders(
+    waiting: List<StaffDelivery>, drivers: List<Driver>, showAll: Boolean, onToggleAll: () -> Unit, onOpenOrder: (Int) -> Unit,
+    onGive: (StaffDelivery, Driver) -> Unit, onChoose: (StaffDelivery) -> Unit,
+) {
+    val sorted = waiting.sortedBy { it.order.dateCreated }
+    val shown = if (showAll) sorted else sorted.take(3)
+    Card(
+        shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AssignmentInd, null, tint = OmbWarn, modifier = Modifier.size(20.dp))
+                Text(" " + tf("Waiting for a driver · %s", waiting.size), fontWeight = FontWeight.Bold, color = Color(0xFF5D4037), modifier = Modifier.weight(1f))
+            }
+            shown.forEach { w ->
+                val suggested = w.suggestedDriver?.let { s -> drivers.find { it.id == s.id } }
+                Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Row(Modifier.clickable { if (w.order.id > 0) onOpenOrder(w.order.id) }, verticalAlignment = Alignment.CenterVertically) {
+                            Text("#${w.order.wcOrderNumber}", fontWeight = FontWeight.Bold)
+                            Text("  " + (w.zone?.name ?: t("No zone")), style = MaterialTheme.typography.labelMedium, color = if (w.zone != null) OmbGreen else OmbWarn, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(Fmt.money(w.order.total), fontWeight = FontWeight.Bold, color = OmbGreen)
+                        }
+                        Text(listOfNotNull(w.order.customerName, since(w.order.dateCreated)?.let { tf("%s ago", it) }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (suggested != null) Button(
+                                onClick = { onGive(w, suggested) }, colors = ButtonDefaults.buttonColors(containerColor = driverColor(suggested.id)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = Modifier.weight(1f),
+                            ) { Text(tf("Give to %s", suggested.name), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold) }
+                            OutlinedButton(onClick = { onChoose(w) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = if (suggested == null) Modifier.weight(1f) else Modifier) {
+                                Text(if (suggested == null) t("Choose driver") else t("Other"), maxLines = 1)
+                            }
                         }
                     }
                 }
             }
-
-            // Zones
-            Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (d.zones.isEmpty()) Text(t("No delivery zone yet: tap Edit to choose zones."), color = OmbError, style = MaterialTheme.typography.bodySmall)
-                d.zones.forEach { z ->
-                    Surface(shape = RoundedCornerShape(50), color = OmbAccent.copy(alpha = 0.18f)) {
-                        Text((if (z.isPrimary) "★ " else "") + z.name, style = MaterialTheme.typography.labelMedium, color = OmbGreen, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                    }
-                }
-            }
-
-            // Orders the driver has now, with a clear step-by-step status.
-            if (d.current.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                Text(tf("Carrying now · %s", d.current.size), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                d.current.forEach { j -> CurrentJobCard(j, onOpen = { onOpenOrder(j.orderId) }, onSend = { onSendJob(j) }) }
-            }
-
-            if (canAssign && active) {
-                FilledTonalButton(onClick = onAssign, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                    Icon(Icons.Default.AssignmentInd, null, Modifier.size(18.dp))
-                    Text(" " + t("Give an order") + if (waitingFor > 0) " · " + tf("%s waiting in their zones", waitingFor) else "")
-                }
-            }
+            if (sorted.size > 3) TextButton(onClick = onToggleAll) { Text(if (showAll) t("Show less") else tf("Show all %s", sorted.size)) }
         }
     }
 }
@@ -350,7 +470,12 @@ private fun QuickAssignDialog(d: Driver, waiting: List<StaffDelivery>, onDismiss
     val sorted = waiting.sortedWith(compareBy({ it.suggestedDriver?.id != d.id }, { !inZone(it) }, { it.order.dateCreated }))
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tf("Give an order to %s", d.name)) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DriverAvatar(d.id, d.name, 32.dp)
+                Text("  " + tf("Give an order to %s", d.name), color = driverColor(d.id), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (sorted.isEmpty()) Text(t("No orders are waiting for a driver."))

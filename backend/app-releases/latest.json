@@ -1,10 +1,10 @@
 {
-  "versionCode": 25,
-  "versionName": "0.4.8",
-  "file": "omybuds-manager-25.apk",
-  "sha256": "51b62a87caf7a85338814438349ca4c01d685767c507facc8916d96d44ed00bb",
-  "size": 6064682,
-  "notes": "Driver stock sharing (one shared or separate stock), nightly stock report by e-mail, customer filters, 1,000-point bonus, delete reviews, driver WhatsApp fix.",
-  "notesVi": "Share kho t\u00e0i x\u1ebf (g\u1ed9p chung ho\u1eb7c kho ri\u00eang), b\u00e1o c\u00e1o kho 9:30 t\u1ed1i g\u1eedi email, b\u1ed9 l\u1ecdc kh\u00e1ch h\u00e0ng, th\u01b0\u1edfng 1.000 \u0111i\u1ec3m, x\u00f3a \u0111\u00e1nh gi\u00e1, s\u1eeda l\u1ed7i WhatsApp t\u00e0i x\u1ebf.",
-  "publishedAt": "2026-12-16T08:35:10.031903+00:00"
+  "versionCode": 26,
+  "versionName": "0.4.9",
+  "file": "omybuds-manager-26.apk",
+  "sha256": "cdedc3bcca12adeda8a8b3362f1b29942760ecf37bb0095ee634276020357577",
+  "size": 6081066,
+  "notes": "Each driver has a colour, folded driver cards, waiting orders on top with one-tap assign.",
+  "notesVi": "M\u1ed7i t\u00e0i x\u1ebf m\u1ed9t m\u00e0u ri\u00eang, th\u1ebb t\u00e0i x\u1ebf thu g\u1ecdn, \u0111\u01a1n ch\u1edd t\u00e0i x\u1ebf hi\u1ec7n \u0111\u1ea7u trang v\u1edbi n\u00fat giao nhanh.",
+  "publishedAt": "2026-12-17T01:32:07.912123+00:00"
 }

@@ -10,6 +10,17 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            26, "0.4.9",
+            en = listOf(
+                "Drivers: each driver has their own colour everywhere (driver list, orders, assign lists). Driver cards are folded: name, status, zones and their orders as small chips; tap a card to open contact buttons, numbers, stock, shift and zones.",
+                "Assigning: orders waiting for a driver are on top of the Drivers list, each with one button to give it to the suggested driver (then the message to the driver opens) or choose another.",
+            ),
+            vi = listOf(
+                "Tài xế: mỗi tài xế có một màu riêng ở mọi nơi (danh sách tài xế, đơn hàng, danh sách giao đơn). Thẻ tài xế được thu gọn: tên, trạng thái, khu vực và các đơn đang giữ; bấm vào thẻ mới mở nút gọi/nhắn, số liệu, kho, ca làm và khu vực.",
+                "Giao đơn: đơn đang chờ tài xế hiện ngay đầu trang Tài xế, mỗi đơn có nút giao luôn cho tài xế được gợi ý (rồi mở tin nhắn cho tài xế) hoặc chọn người khác.",
+            ),
+        ),
+        ReleaseNotes(
             25, "0.4.8",
             en = listOf(
                 "Shared driver stock is clearer: when two drivers work together, choose \"One shared stock\" or \"Keep separate stock\". With separate stock each keeps their own sheet, the page shows whose stock you are looking at, and a delivery comes off the driver's own stock first, then the teammate's.",
