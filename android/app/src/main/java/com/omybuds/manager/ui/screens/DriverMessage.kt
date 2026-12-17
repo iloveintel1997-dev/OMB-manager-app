@@ -1,5 +1,10 @@
 package com.omybuds.manager.ui.screens
 
+import com.omybuds.manager.ui.components.driverColor
+import com.omybuds.manager.ui.components.DriverAvatar
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +50,35 @@ class DriverMessenger {
     fun show(jobId: Int, driverId: Int? = null) { target = jobId to driverId }
 }
 
+/** An assignment waiting for the owner's "yes". */
+class AssignConfirm {
+    internal var pending by mutableStateOf<PendingAssign?>(null)
+    /** Asks "Give order #[orderNumber] to [driverName]?" and runs [onYes] only after Yes. */
+    fun ask(orderNumber: String, driverId: Int, driverName: String, onYes: () -> Unit) { pending = PendingAssign(orderNumber, driverId, driverName, onYes) }
+}
+internal data class PendingAssign(val orderNumber: String, val driverId: Int, val driverName: String, val onYes: () -> Unit)
+
+/** Call once per screen; then wrap every assign in `confirm.ask(...) { ... }` so a wrong tap gives nothing away. */
+@Composable
+fun rememberAssignConfirm(): AssignConfirm {
+    val c = remember { AssignConfirm() }
+    c.pending?.let { p ->
+        AlertDialog(
+            onDismissRequest = { c.pending = null },
+            icon = { DriverAvatar(p.driverId, p.driverName, 48.dp) },
+            title = { Text(tf("Give order #%s to %s?", p.orderNumber, p.driverName), textAlign = TextAlign.Center) },
+            text = { Text(t("After you confirm, the message with the order details opens so you can add a note and send it to the driver."), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) },
+            confirmButton = {
+                Button(onClick = { c.pending = null; p.onYes() }, colors = ButtonDefaults.buttonColors(containerColor = driverColor(p.driverId))) {
+                    Text(tf("Yes, give to %s", p.driverName), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { c.pending = null }) { Text(t("Cancel")) } },
+        )
+    }
+    return c
+}
+
 /** Call once per screen; then `messenger.show(jobId, driverId)` after assigning opens the message to send. */
 @Composable
 fun rememberDriverMessenger(api: OmbApi): DriverMessenger {
@@ -66,30 +100,48 @@ fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onDismiss: () -
     var whatsapp by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var customerNote by remember { mutableStateOf<String?>(null) }
+    var driverNote by remember { mutableStateOf("") }
+    var orderNumber by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(jobId, driverId) {
         try {
             val m = api.driverMessage(jobId, driverId)
             text = m.text; name = m.driver?.name; phone = m.driver?.phone; whatsapp = m.driver?.whatsapp
+            customerNote = m.customerNote?.takeIf { it.isNotBlank() }; orderNumber = m.orderNumber
         } catch (e: Exception) { error = e.userMessage() }
         loading = false
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(name?.let { tf("Message %s", it) } ?: t("Message the driver")) },
+        title = { Text(name?.let { n -> orderNumber?.let { tf("Order #%s → %s", it, n) } ?: tf("Message %s", n) } ?: t("Message the driver")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     loading -> CircularProgressIndicator(Modifier.size(28.dp))
                     error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
                     else -> {
-                        Text(t("Check or change the message, then send it."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp))
+                        // 1. What the customer wrote on the order (or that they wrote nothing).
+                        Surface(shape = RoundedCornerShape(12.dp), color = if (customerNote != null) Color(0xFFFFF3E0) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(if (customerNote != null) t("⚠ Customer note on this order") else t("No note from the customer"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, color = if (customerNote != null) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant)
+                                customerNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp)); Text(t("It is already in the message."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                        }
+                        // 2. The owner's own note for the driver, added at the end of the message.
+                        OutlinedTextField(
+                            driverNote, { driverNote = it }, label = { Text(t("Note for the driver (optional)")) },
+                            placeholder = { Text(t("e.g. call before arriving, collect cash, bring change")) }, minLines = 2, modifier = Modifier.fillMaxWidth(),
+                        )
+                        // 3. The message itself, editable.
+                        Text(t("Message (you can edit it):"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp))
+                        val finalText = text.trimEnd() + if (driverNote.isNotBlank()) "\n\n" + t("Note for you: ") + driverNote.trim() else ""
                         val wa = whatsappFor(whatsapp, phone)
                         if (wa == null && phone == null) Text(t("This driver has no phone number. Add it in Drivers → Edit."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 enabled = wa != null && text.isNotBlank(),
-                                onClick = { if (openWhatsApp(context, wa, text)) onDismiss() else error = t("WhatsApp could not be opened.") },
+                                onClick = { if (openWhatsApp(context, wa, finalText)) onDismiss() else error = t("WhatsApp could not be opened.") },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color.White),
                                 modifier = Modifier.weight(1f),
                             ) { Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.size(18.dp)); Text(" WhatsApp", fontWeight = FontWeight.Bold) }
@@ -99,7 +151,7 @@ fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onDismiss: () -
                                     val ok = runCatching {
                                         context.startActivity(
                                             android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:" + android.net.Uri.encode(phone)))
-                                                .putExtra("sms_body", text).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                .putExtra("sms_body", finalText).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
                                         )
                                     }.isSuccess
                                     if (ok) onDismiss() else error = t("Messages could not be opened.")

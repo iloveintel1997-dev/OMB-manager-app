@@ -640,7 +640,12 @@ data class StockBlock(
 @Serializable data class CrashReport(val version: String, val device: String, val screen: String, val at: String, val trace: String)
 
 @Serializable data class DriverContact(val id: Int, val name: String, val phone: String? = null, val whatsapp: String? = null)
-@Serializable data class DriverMessage(val driver: DriverContact? = null, val text: String = "")
+@Serializable data class DriverMessage(
+    val driver: DriverContact? = null,
+    val text: String = "",
+    val customerNote: String? = null,
+    val orderNumber: String? = null,
+)
 
 // Order reviews as the website has them (approved on the website, +5 points there).
 @Serializable data class OrderReviewLine(val product: String = "", val rating: Int? = null, val text: String = "")

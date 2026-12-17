@@ -142,6 +142,7 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
     var expanded by rememberSaveable { mutableStateOf(listOf<Int>()) }
     var showAllWaiting by rememberSaveable { mutableStateOf(false) }
     val messenger = rememberDriverMessenger(api)
+    val confirm = rememberAssignConfirm()
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -179,13 +180,13 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
                     WaitingOrders(
                         waitingList, list, showAll = showAllWaiting, onToggleAll = { showAllWaiting = !showAllWaiting }, onOpenOrder = onOpenOrder,
                         onGive = { job, driver ->
-                            scope.launch {
+                            confirm.ask(job.order.wcOrderNumber, driver.id, driver.name) { scope.launch {
                                 message = try {
                                     api.assign(job.id, AssignRequest(driver.id)); drivers.reload()
                                     messenger.show(job.id, driver.id)
                                     tf("Order #%s assigned to %s.", job.order.wcOrderNumber, driver.name)
                                 } catch (e: Exception) { e.userMessage() }
-                            }
+                            } }
                         },
                         onChoose = { assignOrder = it },
                     )
@@ -239,27 +240,27 @@ fun DriverDispatchList(api: OmbApi, canManage: Boolean, canAssign: Boolean, onOp
         }
     }
     assignOrder?.let { job ->
-        AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { assignOrder = null }) { driverId ->
+        AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { assignOrder = null }) { driverId, driverName ->
             assignOrder = null
-            scope.launch {
+            confirm.ask(job.order.wcOrderNumber, driverId, driverName) { scope.launch {
                 message = try {
                     api.assign(job.id, AssignRequest(driverId)); drivers.reload()
                     messenger.show(job.id, driverId)
                     tf("Order #%s assigned.", job.order.wcOrderNumber)
                 } catch (e: Exception) { e.userMessage() }
-            }
+            } }
         }
     }
     assigningTo?.let { d ->
         QuickAssignDialog(d, waitingList, onDismiss = { assigningTo = null }) { job, notify ->
             assigningTo = null
-            scope.launch {
+            confirm.ask(job.order.wcOrderNumber, d.id, d.name) { scope.launch {
                 message = try {
                     api.assign(job.id, AssignRequest(d.id)); drivers.reload()
                     if (notify) messenger.show(job.id, d.id)
                     tf("Order #%s assigned to %s.", job.order.wcOrderNumber, d.name)
                 } catch (e: Exception) { e.userMessage() }
-            }
+            } }
         }
     }
 }
@@ -408,39 +409,43 @@ private fun WaitingOrders(
     onGive: (StaffDelivery, Driver) -> Unit, onChoose: (StaffDelivery) -> Unit,
 ) {
     val sorted = waiting.sortedBy { it.order.dateCreated }
-    val shown = if (showAll) sorted else sorted.take(3)
+    val shown = if (showAll) sorted else sorted.take(2)
     Card(
         shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.AssignmentInd, null, tint = OmbWarn, modifier = Modifier.size(20.dp))
                 Text(" " + tf("Waiting for a driver · %s", waiting.size), fontWeight = FontWeight.Bold, color = Color(0xFF5D4037), modifier = Modifier.weight(1f))
             }
             shown.forEach { w ->
                 val suggested = w.suggestedDriver?.let { s -> drivers.find { it.id == s.id } }
-                Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Column(Modifier.padding(10.dp)) {
+                Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Row(Modifier.clickable { if (w.order.id > 0) onOpenOrder(w.order.id) }, verticalAlignment = Alignment.CenterVertically) {
                             Text("#${w.order.wcOrderNumber}", fontWeight = FontWeight.Bold)
                             Text("  " + (w.zone?.name ?: t("No zone")), style = MaterialTheme.typography.labelMedium, color = if (w.zone != null) OmbGreen else OmbWarn, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(Fmt.money(w.order.total), fontWeight = FontWeight.Bold, color = OmbGreen)
                         }
-                        Text(listOfNotNull(w.order.customerName, since(w.order.dateCreated)?.let { tf("%s ago", it) }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(listOfNotNull(w.order.customerName, since(w.order.dateCreated)?.let { tf("%s ago", it) }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val small = Modifier.weight(1f).height(34.dp)
+                            val pad = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             if (suggested != null) Button(
-                                onClick = { onGive(w, suggested) }, colors = ButtonDefaults.buttonColors(containerColor = driverColor(suggested.id)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = Modifier.weight(1f),
-                            ) { Text(tf("Give to %s", suggested.name), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold) }
-                            OutlinedButton(onClick = { onChoose(w) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = if (suggested == null) Modifier.weight(1f) else Modifier) {
-                                Text(if (suggested == null) t("Choose driver") else t("Other"), maxLines = 1)
+                                onClick = { onGive(w, suggested) }, colors = ButtonDefaults.buttonColors(containerColor = driverColor(suggested.id)), contentPadding = pad, modifier = small,
+                            ) { Text("★ " + suggested.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge) }
+                            else Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = small) {
+                                Box(contentAlignment = Alignment.Center) { Text(t("No suggestion"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                            OutlinedButton(onClick = { onChoose(w) }, contentPadding = pad, modifier = small) {
+                                Text(t("Other driver"), maxLines = 1, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
                 }
             }
-            if (sorted.size > 3) TextButton(onClick = onToggleAll) { Text(if (showAll) t("Show less") else tf("Show all %s", sorted.size)) }
+            if (sorted.size > 2) TextButton(onClick = onToggleAll, contentPadding = PaddingValues(horizontal = 4.dp)) { Text(if (showAll) t("Show less") else tf("Show all %s", sorted.size)) }
         }
     }
 }

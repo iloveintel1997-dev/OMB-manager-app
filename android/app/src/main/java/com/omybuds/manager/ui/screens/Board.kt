@@ -141,6 +141,7 @@ fun DeliveryBoard(api: OmbApi, me: Me, onOpenOrder: (Int) -> Unit) {
     val scope = rememberCoroutineScope()
     var assignFor by remember { mutableStateOf<StaffDelivery?>(null) }
     val messenger = rememberDriverMessenger(api)
+    val confirm = rememberAssignConfirm()
     var message by remember { mutableStateOf<String?>(null) }
     val canAssign = me.can(Perm.DELIVERIES_ASSIGN)
 
@@ -165,16 +166,16 @@ fun DeliveryBoard(api: OmbApi, me: Me, onOpenOrder: (Int) -> Unit) {
             }
             items(page.items, key = { it.id }) { d ->
                 DeliveryCard(d, canAssign, onOpen = { if (d.order.id > 0) onOpenOrder(d.order.id) }, onChoose = { assignFor = d }) { driverId, name ->
-                    scope.launch { message = try { api.assign(d.id, AssignRequest(driverId)); loader.reload(); messenger.show(d.id, driverId); tf("Assigned to %s. The driver was notified.", name) } catch (e: Exception) { e.userMessage() } }
+                    confirm.ask(d.order.wcOrderNumber, driverId, name) { scope.launch { message = try { api.assign(d.id, AssignRequest(driverId)); loader.reload(); messenger.show(d.id, driverId); tf("Assigned to %s. The driver was notified.", name) } catch (e: Exception) { e.userMessage() } } }
                 }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
     }
     assignFor?.let { job ->
-        AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { assignFor = null }) { driverId ->
+        AssignDialog(api, job.zone, job.suggestedDriver?.id, onDismiss = { assignFor = null }) { driverId, driverName ->
             assignFor = null
-            scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); loader.reload(); messenger.show(job.id, driverId); t("Driver assigned and notified.") } catch (e: Exception) { e.userMessage() } }
+            confirm.ask(job.order.wcOrderNumber, driverId, driverName) { scope.launch { message = try { api.assign(job.id, AssignRequest(driverId)); loader.reload(); messenger.show(job.id, driverId); t("Driver assigned and notified.") } catch (e: Exception) { e.userMessage() } } }
         }
     }
 }

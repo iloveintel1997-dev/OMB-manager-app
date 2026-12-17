@@ -1,10 +1,10 @@
 {
-  "versionCode": 26,
-  "versionName": "0.4.9",
-  "file": "omybuds-manager-26.apk",
-  "sha256": "cdedc3bcca12adeda8a8b3362f1b29942760ecf37bb0095ee634276020357577",
-  "size": 6081066,
-  "notes": "Each driver has a colour, folded driver cards, waiting orders on top with one-tap assign.",
-  "notesVi": "M\u1ed7i t\u00e0i x\u1ebf m\u1ed9t m\u00e0u ri\u00eang, th\u1ebb t\u00e0i x\u1ebf thu g\u1ecdn, \u0111\u01a1n ch\u1edd t\u00e0i x\u1ebf hi\u1ec7n \u0111\u1ea7u trang v\u1edbi n\u00fat giao nhanh.",
-  "publishedAt": "2026-12-17T01:32:07.912123+00:00"
+  "versionCode": 27,
+  "versionName": "0.5.0",
+  "file": "omybuds-manager-27.apk",
+  "sha256": "94f9afb6457d5ec802394def7f0dc69d4f24e93b81ae98d6b6c445127f6e5261",
+  "size": 6097450,
+  "notes": "Assign asks to confirm; driver message shows customer note and has a note box; Orders grouped by day, simpler rows.",
+  "notesVi": "Giao \u0111\u01a1n c\u00f3 x\u00e1c nh\u1eadn; tin nh\u1eafn t\u00e0i x\u1ebf c\u00f3 ghi ch\u00fa; trang \u0110\u01a1n h\u00e0ng chia theo ng\u00e0y, g\u1ecdn h\u01a1n.",
+  "publishedAt": "2026-12-17T02:07:47.201108+00:00"
 }

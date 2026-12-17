@@ -308,7 +308,12 @@ export class DeliveriesController {
     if (!job) throw new NotFoundException('Unknown delivery');
     const driverId = q.driverId ?? job.driverId;
     const driver = driverId ? await this.prisma.driver.findUnique({ where: { id: driverId }, select: { id: true, name: true, phone: true, whatsapp: true } }) : null;
-    return { driver, text: buildDriverMessage(job.order, job.zone?.name ?? null, driver?.name ?? null) };
+    return {
+      driver,
+      text: buildDriverMessage(job.order, job.zone?.name ?? null, driver?.name ?? null),
+      customerNote: job.order.customerNote?.trim() || null,
+      orderNumber: job.order.wcOrderNumber,
+    };
   }
 
   /** Recomputes the zone and suggested driver (e.g. after editing zones). Assigns nothing. */

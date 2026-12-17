@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            27, "0.5.0",
+            en = listOf(
+                "Assigning asks first: every time you give an order to a driver (order page, Drivers, Delivery board) the app asks \"Give order #… to …?\". Nothing happens until you tap Yes.",
+                "Message to the driver: shows clearly whether the customer left a note, and has a box to add your own note for the driver before you send it.",
+                "Drivers tab: the waiting-orders box is smaller, with two equal buttons: the suggested driver and Other driver.",
+                "Orders tab: grouped by day. Today is on top with its count, total and how many orders still wait; older days fold away. Each order is two short lines with a colour stripe. Tap the search icon to search.",
+            ),
+            vi = listOf(
+                "Giao đơn có xác nhận: mỗi lần giao đơn cho tài xế (trang đơn, trang Tài xế, bảng Giao hàng) app hỏi \"Giao đơn #… cho …?\". Chỉ khi bấm Đúng mới giao.",
+                "Tin nhắn cho tài xế: hiện rõ khách có ghi chú hay không, và có ô để bạn thêm ghi chú cho tài xế trước khi gửi.",
+                "Trang Tài xế: khung đơn chờ nhỏ gọn hơn, 2 nút bằng nhau: tài xế được gợi ý và Tài xế khác.",
+                "Trang Đơn hàng: chia theo ngày. Hôm nay ở trên cùng kèm số đơn, tổng tiền và số đơn còn chờ; các ngày cũ được thu gọn. Mỗi đơn chỉ 2 dòng với vạch màu. Bấm biểu tượng kính lúp để tìm.",
+            ),
+        ),
+        ReleaseNotes(
             26, "0.4.9",
             en = listOf(
                 "Drivers: each driver has their own colour everywhere (driver list, orders, assign lists). Driver cards are folded: name, status, zones and their orders as small chips; tap a card to open contact buttons, numbers, stock, shift and zones.",
