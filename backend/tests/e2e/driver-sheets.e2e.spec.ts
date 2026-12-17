@@ -334,7 +334,7 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     // Without email settings the run is recorded with a clear error, nothing is thrown.
     const st = (await h.http().post('/reports/driver-stock/send').set(auth(h.tokens.admin)).expect(200)).body;
     expect(st).toMatchObject({ sentTo: null, error: expect.stringMatching(/Email is not set up/) });
-    expect((await h.http().get('/reports/driver-stock').set(auth(h.tokens.admin)).expect(200)).body).toMatchObject({ emailConfigured: false, to: 'omybuds999@gmail.com', time: '21:30' });
+    expect((await h.http().get('/reports/driver-stock').set(auth(h.tokens.admin)).expect(200)).body).toMatchObject({ emailConfigured: false, to: 'omybuds999@gmail.com', time: '22:00' });
     await h.http().post('/reports/driver-stock/send').set(auth(h.tokens.driver)).expect(403);
     expect(torontoClock(new Date('2026-12-17T02:30:00Z'))).toEqual({ date: '2026-12-16', minutes: 21 * 60 + 30 });
   });

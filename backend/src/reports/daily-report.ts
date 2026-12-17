@@ -13,12 +13,14 @@ const log = new Logger('DailyReport');
 
 /**
  * End-of-day report (Paul, 2026-12-17): one main stock kept by the admin; deliveries take from it. Every evening at
- * 9:30 PM Toronto time the admin gets one Excel file for the day: what each driver delivered and the money they took
+ * 10 PM Toronto time (DRIVER_REPORT_TIME) the admin gets one Excel file for the day: what each driver delivered and the money they took
  * (cash / EMT), every order with its items, the items each driver handed out, and the main stock (start of day,
  * received, adjusted, delivered, left). The same file can be downloaded in the app for any day.
  */
 
 export const DAILY_LAST_KEY = 'reports.daily.latest';
+/** The last report built (nightly at the report time, or when an admin taps "Update now"), shown on the Dashboard. */
+export const DAILY_SNAPSHOT_KEY = 'reports.daily.snapshot';
 
 /** Toronto calendar day "YYYY-MM-DD" → [midnight, next midnight) as instants. */
 export function dayBounds(date: string): { from: Date; to: Date } {
@@ -202,6 +204,32 @@ export async function dailyReportXlsx(r: DailyReport): Promise<{ filename: strin
 
 export type DailyRun = { at: string; date: string; sentTo: string | null; error: string | null; scheduled: boolean };
 
+/** What the app shows for a day: totals, drivers, items handed out (summed per product) and every stock line. */
+export function reportView(r: DailyReport) {
+  const products = new Map<string, number>();
+  for (const i of r.items) products.set(i.product, (products.get(i.product) ?? 0) + i.qty);
+  return {
+    date: r.date,
+    from: r.from,
+    to: r.to,
+    drivers: r.drivers,
+    totals: r.totals,
+    products: [...products.entries()].map(([product, qty]) => ({ product, qty })).sort((a, b) => b.qty - a.qty || a.product.localeCompare(b.product)),
+    stock: { counted: r.stock.length, low: r.stock.filter((x) => x.status === 'LOW').length, out: r.stock.filter((x) => x.status === 'OUT').length },
+    stockRows: r.stock,
+  };
+}
+export type DailySnapshot = ReturnType<typeof reportView> & { builtAt: string; scheduled: boolean };
+
+/** Builds the day's report and keeps it for the Dashboard (Paul, 2026-12-17: updated about 10 PM or on demand). */
+export async function saveDailySnapshot(db: Prisma.DefaultPrismaClient, opts: { scheduled: boolean; date?: string; now?: Date; report?: DailyReport }): Promise<DailySnapshot> {
+  const now = opts.now ?? new Date();
+  const r = opts.report ?? (await buildDailyReport(db, opts.date ?? todayToronto(now), now));
+  const snap: DailySnapshot = { ...reportView(r), builtAt: now.toISOString(), scheduled: opts.scheduled };
+  await db.systemSetting.upsert({ where: { key: DAILY_SNAPSHOT_KEY }, create: { key: DAILY_SNAPSHOT_KEY, value: snap as unknown as Prisma.InputJsonValue }, update: { value: snap as unknown as Prisma.InputJsonValue } });
+  return snap;
+}
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Builds the day's report and emails it to the admin. */
@@ -212,6 +240,7 @@ export async function runDailyReport(db: Prisma.DefaultPrismaClient, opts: { sch
   const run: DailyRun = { at: now.toISOString(), date, sentTo: null, error: null, scheduled: opts.scheduled };
   try {
     const r = await buildDailyReport(db, date, now);
+    await saveDailySnapshot(db, { scheduled: opts.scheduled, now, report: r });
     const x = await dailyReportXlsx(r);
     if (!mailConfigured()) throw new Error('Email is not set up yet (SMTP_HOST, SMTP_USER, SMTP_PASS in hPanel)');
     const e = env();

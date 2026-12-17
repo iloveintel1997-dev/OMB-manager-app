@@ -2,7 +2,7 @@ import { Controller, Get, HttpCode, Module, Post, Query, Res } from '@nestjs/com
 import { PrismaService } from '../prisma/prisma.service';
 import { env } from '../config/env';
 import { LAST_RUN_KEY, LATEST_RUN_KEY, mailConfigured, runDriverStockReport } from './driver-stock-report';
-import { buildDailyReport, DAILY_LAST_KEY, dailyReportXlsx, runDailyReport, todayToronto } from './daily-report';
+import { buildDailyReport, DAILY_LAST_KEY, DAILY_SNAPSHOT_KEY, dailyReportXlsx, DailySnapshot, reportView, runDailyReport, saveDailySnapshot, todayToronto } from './daily-report';
 import { BadRequestException, Body } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -157,10 +157,28 @@ export class DailyReportController {
     const r = await buildDailyReport(this.prisma, date);
     const last = await this.prisma.systemSetting.findUnique({ where: { key: DAILY_LAST_KEY } });
     return {
-      date: r.date, from: r.from, to: r.to, drivers: r.drivers, totals: r.totals,
-      stock: { counted: r.stock.length, low: r.stock.filter((x) => x.status === 'LOW').length, out: r.stock.filter((x) => x.status === 'OUT').length },
+      ...reportView(r),
       email: { configured: mailConfigured(), to: env().REPORT_EMAIL_TO, time: env().DRIVER_REPORT_TIME, reminderTime: env().ORDERS_REMINDER_TIME, last: last?.value ?? null },
     };
+  }
+
+  /** Dashboard card: the last report kept (nightly or "Update now"); built live the first time. */
+  @Get('dashboard')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async dashboard() {
+    const saved = (await this.prisma.systemSetting.findUnique({ where: { key: DAILY_SNAPSHOT_KEY } }))?.value as DailySnapshot | undefined;
+    const snap = saved ?? (await saveDailySnapshot(this.prisma, { scheduled: false }));
+    return { ...snap, today: todayToronto(), time: env().DRIVER_REPORT_TIME };
+  }
+
+  /** "Update now" on the Dashboard: rebuilds today's report from the latest orders and stock. */
+  @Post('refresh')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async refresh(@CurrentUser() u: AuthUser) {
+    const snap = await saveDailySnapshot(this.prisma, { scheduled: false });
+    await this.audit.record({ actorUserId: u.id, action: 'report.daily.refresh', entityType: 'report', entityId: 'daily', after: { date: snap.date } });
+    return { ...snap, today: todayToronto(), time: env().DRIVER_REPORT_TIME };
   }
 
   /** The Excel file for one day. */

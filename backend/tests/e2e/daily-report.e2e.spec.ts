@@ -77,6 +77,20 @@ describe('One main stock and the daily report (e2e)', () => {
     expect(vapeRow![8]).toBe(8);
   });
 
+  it('Dashboard card: the last report kept, refreshed on demand, with items and every stock line', async () => {
+    await h.http().get('/reports/daily/dashboard').set(auth(h.tokens.driver)).expect(403);
+    const first = (await h.http().get('/reports/daily/dashboard').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(first).toMatchObject({ date: todayToronto(), today: todayToronto(), time: '22:00', scheduled: false, totals: { delivered: 1 } });
+    expect(first.products).toEqual(expect.arrayContaining([{ product: expect.any(String), qty: 2 }]));
+    const vape = first.stockRows.find((x: { product: string }) => x.product === 'Day Vape');
+    expect(vape).toMatchObject({ delivered: 2, end: 8, unit: 'pcs' });
+    const again = (await h.http().get('/reports/daily/dashboard').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(again.builtAt).toBe(first.builtAt); // kept, not rebuilt on every open
+    const fresh = (await h.http().post('/reports/daily/refresh').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(fresh.builtAt >= first.builtAt).toBe(true);
+    expect(fresh.stock.counted).toBeGreaterThanOrEqual(2);
+  });
+
   const download = (path: string) => h.http().get(path).set(auth(h.tokens.admin)).buffer(true).parse((res, cb) => {
     const chunks: Buffer[] = [];
     res.on('data', (c: Buffer) => chunks.push(c));

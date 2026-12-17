@@ -139,6 +139,7 @@ fun DailyReportScreen(api: OmbApi) {
                         }
                     }
                 }
+                DailyStockSection(r.products, r.stockRows)
                 Button(onClick = { saver.launch("Omybuds-daily-report-$day.xlsx") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Download, null, Modifier.size(18.dp)); Text(" " + t("Save Excel report"))
                 }

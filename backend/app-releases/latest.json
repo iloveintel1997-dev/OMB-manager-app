@@ -1,10 +1,10 @@
 {
-  "versionCode": 30,
-  "versionName": "0.6.2",
-  "file": "omybuds-manager-30.apk",
-  "sha256": "071d926cdf34a5b6a09c294743f848a9c2c193d58abbe8f6d4e67b9f056c0343",
-  "size": 6113834,
-  "notes": "Update stock: every box editable; products under their main category; Excel like the admin's sheet.",
-  "notesVi": "C\u1eadp nh\u1eadt kho: \u00f4 n\u00e0o c\u0169ng nh\u1eadp \u0111\u01b0\u1ee3c; s\u1ea3n ph\u1ea9m x\u1ebfp \u0111\u00fang danh m\u1ee5c (c\u00f3 Gummies 3000mg); file Excel gi\u1ed1ng file qu\u1ea3n tr\u1ecb.",
-  "publishedAt": "2026-12-17T10:21:33.124974+00:00"
+  "versionCode": 31,
+  "versionName": "0.6.3",
+  "file": "omybuds-manager-31.apk",
+  "sha256": "0f475303fb91abd87b1ee79e6b57477d18214a0a6c78ad6b798602de365a4e19",
+  "size": 6146602,
+  "notes": "Dashboard daily report: drivers, money, items delivered and stock left; updates at 10 PM or on demand.",
+  "notesVi": "Dashboard c\u00f3 m\u1ee5c B\u00e1o c\u00e1o ng\u00e0y: t\u00e0i x\u1ebf giao g\u00ec, ti\u1ec1n, h\u00e0ng \u0111\u00e3 giao v\u00e0 kho c\u00f2n l\u1ea1i; t\u1ef1 c\u1eadp nh\u1eadt 22h ho\u1eb7c b\u1ea5m c\u1eadp nh\u1eadt ngay.",
+  "publishedAt": "2026-12-17T10:41:51.736323+00:00"
 }

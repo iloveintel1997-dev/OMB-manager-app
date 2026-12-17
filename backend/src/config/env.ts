@@ -58,7 +58,7 @@ export const envSchema = z.object({
   SMTP_FROM: z.string().optional(),
   REPORT_EMAIL_TO: z.string().default('omybuds999@gmail.com'),
   /** Toronto time of the nightly driver stock report. */
-  DRIVER_REPORT_TIME: z.string().regex(/^\d{1,2}:\d{2}$/).default('21:30'),
+  DRIVER_REPORT_TIME: z.string().regex(/^\d{1,2}:\d{2}$/).default('22:00'),
   /** Toronto time when admins are reminded to finish the day's open orders (before the daily report). */
   ORDERS_REMINDER_TIME: z.string().regex(/^\d{1,2}:\d{2}$/).default('21:15'),
 

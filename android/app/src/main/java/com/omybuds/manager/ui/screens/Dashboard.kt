@@ -93,14 +93,14 @@ fun DashboardScreen(api: OmbApi, onOpen: (String) -> Unit = {}) {
     val loader = rememberLoader(preset) { val r = preset.toRange(); api.dashboard(r.from, r.to, r.tzOffsetMinutes) }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) { RangeChips(preset) { preset = it } }
-        LoadView(loader) { d -> DashboardBody(d, preset, onOpen) }
+        LoadView(loader) { d -> DashboardBody(d, preset, onOpen) { DailyReportCard(api, onOpen) } }
     }
 }
 
 private fun dec(v: String?): BigDecimal = v?.toBigDecimalOrNull() ?: BigDecimal.ZERO
 
 @Composable
-private fun DashboardBody(d: Dashboard, preset: RangePreset, onOpen: (String) -> Unit) {
+private fun DashboardBody(d: Dashboard, preset: RangePreset, onOpen: (String) -> Unit, daily: @Composable () -> Unit = {}) {
     val o = d.operations
     val f = d.financials
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
@@ -134,6 +134,9 @@ private fun DashboardBody(d: Dashboard, preset: RangePreset, onOpen: (String) ->
                 }
             }
         }
+
+        // Daily report: deliveries, money and the stock left (Paul, 2026-12-17).
+        daily()
 
         // 3. Orders pipeline.
         Section(t("Orders"))

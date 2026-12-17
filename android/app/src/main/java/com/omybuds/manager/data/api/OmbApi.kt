@@ -123,6 +123,8 @@ interface OmbApi {
 
     // Daily report and the stock update template (one main stock, 2026-12-17).
     @GET("reports/daily") suspend fun dailyReport(@Query("date") date: String?): DailyReport
+    @GET("reports/daily/dashboard") suspend fun dailyDashboard(): DailySnapshot
+    @POST("reports/daily/refresh") suspend fun refreshDaily(): DailySnapshot
     @Streaming @GET("reports/daily/file") suspend fun dailyReportFile(@Query("date") date: String?): ResponseBody
     @POST("reports/daily/send") suspend fun sendDailyReport(@Body body: DateRequest): DailyRun
     @Streaming @GET("inventory/template") suspend fun stockTemplate(): ResponseBody

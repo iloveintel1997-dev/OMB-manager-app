@@ -685,7 +685,12 @@ data class StockBlock(
 @Serializable data class DailyStockSum(val counted: Int = 0, val low: Int = 0, val out: Int = 0)
 @Serializable data class DailyRun(val at: String = "", val date: String = "", val sentTo: String? = null, val error: String? = null, val scheduled: Boolean = false)
 @Serializable data class DailyEmail(val configured: Boolean = false, val to: String = "", val time: String = "21:30", val reminderTime: String = "21:15", val last: DailyRun? = null)
-@Serializable data class DailyReport(val date: String, val from: String = "", val to: String = "", val drivers: List<DailyDriver> = emptyList(), val totals: DailyTotals = DailyTotals(), val stock: DailyStockSum = DailyStockSum(), val email: DailyEmail = DailyEmail())
+@Serializable data class DailyProduct(val product: String, val qty: Int = 0)
+/** One stock line for the day: grams (unit "g") or pieces; start, received, adjusted, delivered, end (left). */
+@Serializable data class DailyStockRow(val itemId: Int, val product: String, val size: String = "", val unit: String = "pcs", val start: Double = 0.0, val received: Double = 0.0, val adjusted: Double = 0.0, val delivered: Double = 0.0, val end: Double = 0.0, val reserved: Double = 0.0, val status: String = "OK")
+@Serializable data class DailyReport(val date: String, val from: String = "", val to: String = "", val drivers: List<DailyDriver> = emptyList(), val totals: DailyTotals = DailyTotals(), val products: List<DailyProduct> = emptyList(), val stock: DailyStockSum = DailyStockSum(), val stockRows: List<DailyStockRow> = emptyList(), val email: DailyEmail = DailyEmail())
+/** The Dashboard's daily report: kept from the nightly run or the last "Update now". */
+@Serializable data class DailySnapshot(val date: String, val builtAt: String = "", val scheduled: Boolean = false, val today: String = "", val time: String = "22:00", val drivers: List<DailyDriver> = emptyList(), val totals: DailyTotals = DailyTotals(), val products: List<DailyProduct> = emptyList(), val stock: DailyStockSum = DailyStockSum(), val stockRows: List<DailyStockRow> = emptyList())
 @Serializable data class DateRequest(val date: String? = null)
 @Serializable data class StockImportRequest(val fileBase64: String, val apply: Boolean = false)
 @Serializable data class StockImportLine(val row: Int = 0, val itemId: Int, val product: String = "", val size: String = "", val unit: String = "", val now: String = "", val action: String = "count", val amount: Double = 0.0, val result: String = "", val detail: String = "")

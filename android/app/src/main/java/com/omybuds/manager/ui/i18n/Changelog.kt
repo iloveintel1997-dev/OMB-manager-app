@@ -10,6 +10,19 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            31, "0.6.3",
+            en = listOf(
+                "Dashboard → \"Daily report\": money and deliveries per driver, items delivered, and the stock left (out and low first).",
+                "It updates by itself every night at 10 PM (Toronto time); tap ↻ to update it now.",
+                "The full report (More → Daily report) now lists every stock line: start, received, delivered, left, with \"Low / out only\".",
+            ),
+            vi = listOf(
+                "Dashboard → \"Báo cáo ngày\": tiền và số đơn từng tài xế, hàng đã giao, và kho còn lại (hết và sắp hết lên đầu).",
+                "Tự cập nhật mỗi tối lúc 22h (giờ Toronto); bấm ↻ để cập nhật ngay.",
+                "Báo cáo đầy đủ (Thêm → Báo cáo ngày) giờ có từng dòng kho: đầu ngày, nhập, đã giao, còn lại, kèm nút \"Chỉ sắp hết / hết\".",
+            ),
+        ),
+        ReleaseNotes(
             30, "0.6.2",
             en = listOf(
                 "Update stock: every box can be written in, also sizes the website does not list (flower in any weight, gummies / vapes in any strain).",
