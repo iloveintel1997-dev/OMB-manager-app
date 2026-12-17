@@ -94,13 +94,13 @@ private const val GRAMS_PER_OZ = 28
 private enum class StockAction { RECEIVE, COUNT, ALERT, ADD, REMOVE }
 
 @Composable
-fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}, onOpenDriver: (Int) -> Unit = {}) {
+fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}, onOpenDriver: (Int) -> Unit = {}, onUpdateStock: () -> Unit = {}, onHelp: () -> Unit = {}) {
     // One main stock kept by the admin (2026-12-17); deliveries take from it. Drivers' own stock is not in the app.
-    MainStock(api, me)
+    MainStock(api, me, onUpdateStock, onHelp)
 }
 
 @Composable
-private fun MainStock(api: OmbApi, me: Me) {
+private fun MainStock(api: OmbApi, me: Me, onUpdateStock: () -> Unit, onHelp: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf("all") }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
@@ -116,6 +116,7 @@ private fun MainStock(api: OmbApi, me: Me) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Spacer(Modifier.height(4.dp)) }
                 item { SummaryRow(data, filter) { filter = it } }
+                if (canEdit) item { StockUpdateCard(onUpdateStock, onHelp, Modifier.padding(horizontal = 16.dp)) }
                 if (canEdit) item { StockExcelBar(api, onApplied = { message = it; loader.reload() }, modifier = Modifier.padding(horizontal = 16.dp)) }
                 item {
                     OutlinedTextField(

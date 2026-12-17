@@ -126,6 +126,9 @@ interface OmbApi {
     @Streaming @GET("reports/daily/file") suspend fun dailyReportFile(@Query("date") date: String?): ResponseBody
     @POST("reports/daily/send") suspend fun sendDailyReport(@Body body: DateRequest): DailyRun
     @Streaming @GET("inventory/template") suspend fun stockTemplate(): ResponseBody
+    @GET("inventory/grid") suspend fun stockGrid(): StockGrid
+    @POST("inventory/grid") suspend fun saveStockGrid(@Header("Idempotency-Key") key: String, @Body body: GridRequest): StockImportResult
+    @GET("orders/attention") suspend fun ordersAttention(): OrdersAttention
     @POST("inventory/template/import") suspend fun importStockTemplate(@Body body: StockImportRequest): StockImportResult
 
     @POST("notifications/device-tokens") suspend fun registerDevice(@Body body: DeviceTokenRequest): retrofit2.Response<Unit>

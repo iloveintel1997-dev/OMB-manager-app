@@ -103,12 +103,14 @@ private fun titleFor(route: String?): String = when {
     route.startsWith("driverdetail/") -> tr("Driver")
     route.startsWith("driver/") -> tr("Delivery")
     route.startsWith("customer/") -> tr("Customer")
+    route == "stockupdate" -> tr("Update stock")
+    route == "stockhelp" -> tr("How to use Inventory")
     else -> (STAFF_TABS.firstOrNull { it.route == route }?.label ?: MORE_ENTRIES.firstOrNull { it.route == route }?.label)?.let { tr(it) } ?: "Omybuds"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable () -> Unit = {}, content: @Composable (Modifier) -> Unit) {
+private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable () -> Unit = {}, badges: Map<String, Int> = emptyMap(), content: @Composable (Modifier) -> Unit) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     com.omybuds.manager.util.CrashReporter.screen = route ?: ""
@@ -130,7 +132,12 @@ private fun Shell(nav: NavHostController, tabs: List<Tab>, actions: @Composable 
                         // A tab always opens at its start (list at the top, filters cleared), also when tapped again: nothing is kept
                         // from the last visit (Paul, 0.4.3).
                         onClick = { nav.navigate(t.route) { popUpTo(nav.graph.startDestinationId) { inclusive = t.route == tabs.first().route } } },
-                        icon = { Icon(t.icon, contentDescription = tr(t.label)) },
+                        icon = {
+                            val n = badges[t.route] ?: 0
+                            // Red dot with the count: orders waiting for a driver (Paul, 2026-12-17).
+                            if (n > 0) androidx.compose.material3.BadgedBox(badge = { androidx.compose.material3.Badge { Text(if (n > 99) "99+" else n.toString()) } }) { Icon(t.icon, contentDescription = tr(t.label)) }
+                            else Icon(t.icon, contentDescription = tr(t.label))
+                        },
                         label = { Text(tr(t.label), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.labelSmall) },
                     )
                 }
@@ -150,7 +157,16 @@ private fun StaffApp(c: AppDeps, me: Me) {
         com.omybuds.manager.data.push.Push.pendingLink.value = null
         runCatching { nav.navigate("order/$id") { launchSingleTop = true } }
     }
-    Shell(nav, tabs) { mod ->
+    // Orders waiting for a driver: refreshed every minute and whenever the screen changes.
+    val waitingState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val current by nav.currentBackStackEntryAsState()
+    if (me.can(Perm.ORDERS_READ)) androidx.compose.runtime.LaunchedEffect(current?.destination?.route) {
+        while (true) {
+            runCatching { c.api.ordersAttention() }.onSuccess { waitingState.intValue = it.total }
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+    Shell(nav, tabs, badges = mapOf("orders" to waitingState.intValue)) { mod ->
         NavHost(nav, startDestination = tabs.first().route, modifier = mod) {
             composable("dashboard") { DashboardScreen(c.api) { r -> nav.navigate(r) { launchSingleTop = true } } }
             composable("orders") { OrdersScreen(c.api, me) { nav.navigate("order/$it") } }
@@ -159,7 +175,9 @@ private fun StaffApp(c: AppDeps, me: Me) {
             composable("driverdetail/{id}?tab={tab}", arguments = listOf(navArgument("id") { type = NavType.IntType }, navArgument("tab") { type = NavType.IntType; defaultValue = 0 })) {
                 com.omybuds.manager.ui.screens.DriverDetailScreen(c.api, me, it.arguments!!.getInt("id"), it.arguments!!.getInt("tab")) { o -> nav.navigate("order/$o") }
             }
-            composable("inventory") { InventoryScreen(c.api, me, onMessageOrders = { nav.navigate("manual") }, onOpenDriver = { id -> nav.navigate("driverdetail/$id?tab=0") }) }
+            composable("inventory") { InventoryScreen(c.api, me, onMessageOrders = { nav.navigate("manual") }, onOpenDriver = { id -> nav.navigate("driverdetail/$id?tab=0") }, onUpdateStock = { nav.navigate("stockupdate") }, onHelp = { nav.navigate("stockhelp") }) }
+            composable("stockupdate") { com.omybuds.manager.ui.screens.StockUpdateScreen(c.api) { nav.popBackStack() } }
+            composable("stockhelp") { com.omybuds.manager.ui.screens.StockHelpScreen() }
             composable("reviews") { com.omybuds.manager.ui.screens.ReviewsScreen(c.api, me) { nav.navigate("customer/$it") } }
             composable("more") { MoreScreen(me, c.api) { r -> nav.navigate(r) } }
             composable("customers") { com.omybuds.manager.ui.screens.CustomersScreen(c.api, onReviews = { nav.navigate("reviews") }) { nav.navigate("customer/$it") } }

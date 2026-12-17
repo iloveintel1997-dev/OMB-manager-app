@@ -76,36 +76,59 @@ describe('One main stock and the daily report (e2e)', () => {
     expect(vapeRow![8]).toBe(8);
   });
 
-  it('stock template: matched by hidden key; preview, apply, and the same file never applies twice', async () => {
-    const tpl = await h.http().get('/inventory/template').set(auth(h.tokens.admin)).buffer(true).parse((res, cb) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (c: Buffer) => chunks.push(c));
-      res.on('end', () => cb(null, Buffer.concat(chunks)));
-    }).expect(200);
+  const download = (path: string) => h.http().get(path).set(auth(h.tokens.admin)).buffer(true).parse((res, cb) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (c: Buffer) => chunks.push(c));
+    res.on('end', () => cb(null, Buffer.concat(chunks)));
+  });
+
+  it('stock grid: sizes as columns; packs add up into the weight pool; preview then save', async () => {
+    const g = (await h.http().get('/inventory/grid').set(auth(h.tokens.admin)).expect(200)).body;
+    const flowers = g.sections.find((s: { title: string }) => s.title === 'Flowers');
+    expect(flowers.columns).toEqual(['1/2 oz', '1/4 oz']);
+    const kush = flowers.rows.find((r: { wcProductId: number }) => r.wcProductId === 2200);
+    expect(kush).toMatchObject({ pool: 'GRAM', counted: true });
+    const body = { mode: 'count', entries: [{ wcProductId: 2200, wcVariationId: 2201, qty: 4 }, { wcProductId: 2200, wcVariationId: 2202, qty: 1 }] };
+    const preview = (await h.http().post('/inventory/grid').set(auth(h.tokens.admin)).set('Idempotency-Key', 'grid-000001').send(body).expect(200)).body;
+    expect(preview.lines).toEqual([expect.objectContaining({ itemId: poolId, size: 'All sizes', result: '1.5', unit: 'oz' })]); // 4 × 7 g + 14 g = 42 g
+    expect(await onHand(poolId)).toBe(490);
+    await h.http().post('/inventory/grid').set(auth(h.tokens.admin)).set('Idempotency-Key', 'grid-000002').send({ ...body, apply: true }).expect(200);
+    await h.http().post('/inventory/grid').set(auth(h.tokens.admin)).set('Idempotency-Key', 'grid-000002').send({ ...body, apply: true }).expect(200);
+    expect(await onHand(poolId)).toBe(420);
+    await h.http().post('/inventory/grid').set(auth(h.tokens.admin)).set('Idempotency-Key', 'grid-000003').send({ mode: 'receive', entries: [{ wcProductId: 2100, wcVariationId: 0, qty: 2 }], apply: true }).expect(200);
+    expect(await onHand(vapeId)).toBe(10);
+  });
+
+  it('Excel template like the drivers\' sheets: Count now and Received tabs, matched by hidden key', async () => {
+    const tpl = await download('/inventory/template').expect(200);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(tpl.body);
-    const ws = wb.worksheets[0];
-    ws.eachRow((row) => {
-      if (row.getCell(1).value === `item:${vapeId}`) row.getCell(7).value = 5; // received 5
-      if (row.getCell(1).value === `item:${poolId}`) {
-        row.getCell(2).value = 'Day Kush (typo in name does not matter)';
-        row.getCell(6).value = 1.5; // counted 1.5 oz
-      }
-    });
-    ws.addRow(['', 'Something typed by hand', '', 'pcs', '', 3, '']);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Count now', 'Received']);
+    const fill = (ws: ExcelJS.Worksheet, key: string, column: string, v: number | string) => {
+      let header: string[] = [];
+      ws.eachRow((row) => {
+        if (row.getCell(1).value === 'h') header = (row.values as unknown[]).slice(3).map((x) => String(x ?? ''));
+        if (row.getCell(1).value === key) row.getCell(3 + header.indexOf(column)).value = v;
+      });
+    };
+    fill(wb.getWorksheet('Count now')!, 'p:2200', '1/4 oz', 8); // 56 g
+    fill(wb.getWorksheet('Received')!, 'p:2100', 'Qty', 5);
+    const count = wb.getWorksheet('Count now')!;
+    count.eachRow((row) => { if (row.getCell(1).value === 'p:2200') row.getCell(2).value = 'Day Kush (renamed by hand)'; });
+    count.addRow(['', 'Something typed by hand', 3]);
     const bad = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
     const preview = (await h.http().post('/inventory/template/import').set(auth(h.tokens.admin)).send({ fileBase64: bad }).expect(200)).body;
     expect(preview.lines).toHaveLength(2);
     expect(preview.errors).toHaveLength(1);
     await h.http().post('/inventory/template/import').set(auth(h.tokens.admin)).send({ fileBase64: bad, apply: true }).expect(400);
-    ws.spliceRows(ws.rowCount, 1);
+    count.spliceRows(count.rowCount, 1);
     const good = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
     const done = (await h.http().post('/inventory/template/import').set(auth(h.tokens.admin)).send({ fileBase64: good, apply: true }).expect(200)).body;
     expect(done.errors).toHaveLength(0);
-    expect(await onHand(vapeId)).toBe(13);
-    expect(await onHand(poolId)).toBe(420);
+    expect(await onHand(poolId)).toBe(560);
+    expect(await onHand(vapeId)).toBe(15);
     await h.http().post('/inventory/template/import').set(auth(h.tokens.admin)).send({ fileBase64: good, apply: true }).expect(200);
-    expect(await onHand(vapeId)).toBe(13);
+    expect(await onHand(vapeId)).toBe(15);
   });
 
   it('9:15 PM reminder counts the orders still open', async () => {
@@ -113,6 +136,12 @@ describe('One main stock and the daily report (e2e)', () => {
     await tick(h);
     const r = await h.app.get(SyncQueueService).remindOpenOrders(todayToronto());
     expect(r.open).toBeGreaterThanOrEqual(1);
+  });
+
+  it('Orders tab red dot: orders waiting for a driver', async () => {
+    const a = (await h.http().get('/orders/attention').set(auth(h.tokens.admin)).expect(200)).body;
+    expect(a.waitingForDriver).toBeGreaterThanOrEqual(1);
+    expect(a.latestAt).toEqual(expect.any(String));
   });
 
   it('app passwords need 8 characters, any characters', async () => {

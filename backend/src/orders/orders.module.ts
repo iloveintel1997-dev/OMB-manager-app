@@ -118,6 +118,22 @@ export class OrdersController {
     };
   }
 
+  /**
+   * Red dot on the Orders tab (Paul, 2026-12-17): open orders still waiting for a driver, and phone orders not
+   * delivered yet. `latestAt` lets the app tell whether anything new came in since the owner last looked.
+   */
+  @Get('attention')
+  @RequirePermissions(P.ORDERS_READ)
+  async attention() {
+    const waiting = await this.prisma.deliveryJob.findMany({
+      where: { status: 'READY', order: { status: { in: ['processing', 'on-hold', 'pending'] } } },
+      select: { order: { select: { dateCreated: true } } },
+    });
+    const phone = await this.prisma.manualSale.count({ where: { status: 'PENDING', driverId: null } });
+    const latest = waiting.reduce<Date | null>((m, w) => (!m || w.order.dateCreated > m ? w.order.dateCreated : m), null);
+    return { waitingForDriver: waiting.length, phoneWaiting: phone, total: waiting.length + phone, latestAt: latest?.toISOString() ?? null };
+  }
+
   @Get()
   @RequirePermissions(P.ORDERS_READ)
   async list(@Query(new ZodPipe(listSchema)) q: z.infer<typeof listSchema>) {

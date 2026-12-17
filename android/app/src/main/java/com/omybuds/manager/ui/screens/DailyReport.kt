@@ -219,54 +219,55 @@ fun StockExcelBar(api: OmbApi, onApplied: (String) -> Unit, modifier: Modifier =
         error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
     }
     preview?.let { (b64, r) ->
-        AlertDialog(
-            onDismissRequest = { preview = null },
-            title = { Text(t("Check before saving")) },
-            text = {
-                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (r.errors.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(10.dp)) {
-                        Column(Modifier.padding(10.dp)) {
-                            Text(tf("%s rows have problems. Fix them in the file and upload again:", r.errors.size), fontWeight = FontWeight.Bold)
-                            r.errors.take(20).forEach { e -> Text(tf("Row %s: %s", e.row, t(e.text)), style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
-                    if (r.lines.isEmpty() && r.errors.isEmpty()) Text(t("Nothing filled in: write numbers in \"Count now\" or \"Received\"."))
-                    if (r.lines.isNotEmpty()) Text(tf("%s lines will change:", r.lines.size), fontWeight = FontWeight.SemiBold)
-                    r.lines.forEach { l ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(l.product + if (l.size.isNotBlank()) " · ${l.size}" else "", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(
-                                    if (l.action == "count") tf("Counted %s %s", fmtAmount(l.amount), l.unit) else tf("Received +%s %s", fmtAmount(l.amount), l.unit),
-                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text("${l.now} → ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${l.result} ${l.unit}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
-                        }
+        StockPreviewDialog(r, busy, onDismiss = { preview = null }) {
+            busy = true
+            scope.launch {
+                error = try {
+                    val done = api.importStockTemplate(StockImportRequest(b64, apply = true))
+                    preview = null
+                    onApplied(tf("Stock updated: %s lines.", done.lines.size))
+                    null
+                } catch (e: Exception) { e.userMessage() }
+                busy = false
+            }
+        }
+    }
+}
+
+/** What a stock update will change (and the rows that are wrong), before anything is saved. */
+@Composable
+fun StockPreviewDialog(r: StockImportResult, busy: Boolean, onDismiss: () -> Unit, onSave: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Check before saving")) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (r.errors.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(10.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(tf("%s rows have problems. Fix them in the file and upload again:", r.errors.size), fontWeight = FontWeight.Bold)
+                        r.errors.take(20).forEach { e -> Text(tf("Row %s: %s", e.row, t(e.text)), style = MaterialTheme.typography.bodySmall) }
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            error = try {
-                                val done = api.importStockTemplate(StockImportRequest(b64, apply = true))
-                                preview = null
-                                onApplied(tf("Stock updated: %s lines.", done.lines.size))
-                                null
-                            } catch (e: Exception) { e.userMessage() }
-                            busy = false
+                if (r.lines.isEmpty() && r.errors.isEmpty()) Text(t("Nothing filled in yet."))
+                if (r.lines.isNotEmpty()) Text(tf("%s lines will change:", r.lines.size), fontWeight = FontWeight.SemiBold)
+                r.lines.forEach { l ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(l.product + if (l.size.isNotBlank()) " · ${t(l.size)}" else "", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                (if (l.action == "count") t("Counted") else t("Received")) + (if (l.detail.isNotBlank()) ": ${l.detail}" else ""),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                    },
-                    enabled = !busy && r.errors.isEmpty() && r.lines.isNotEmpty(),
-                ) { Text(t("Save to stock")) }
-            },
-            dismissButton = { TextButton(onClick = { preview = null }) { Text(t("Cancel")) } },
-        )
-    }
+                        Text("${l.now} → ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${l.result} ${l.unit}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onSave, enabled = !busy && r.errors.isEmpty() && r.lines.isNotEmpty()) { Text(t("Save to stock")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
 }
 
 private fun fmtAmount(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.')

@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            29, "0.6.1",
+            en = listOf(
+                "Inventory → \"Update stock\": the stock laid out like the drivers' sheets (one table per category, sizes as columns). Write packs as \"Count now\" or \"Received\", review, save. Flower sizes add up into ounces.",
+                "The Excel template now looks the same, with two tabs: \"Count now\" and \"Received\".",
+                "\"How it works\": a step-by-step guide with pictures for the Inventory tab.",
+                "Orders tab: a red dot with the number of orders still waiting for a driver.",
+            ),
+            vi = listOf(
+                "Kho hàng → \"Cập nhật kho\": kho hiển thị giống sheet tài xế (mỗi nhóm hàng một bảng, size là cột). Ghi số gói theo \"Đếm hiện có\" hoặc \"Hàng mới về\", xem lại rồi lưu. Các size hoa được cộng lại thành ounce.",
+                "File Excel mẫu giờ cũng giống vậy, có 2 tab: \"Count now\" (đếm hiện có) và \"Received\" (hàng mới về).",
+                "\"Cách dùng\": hướng dẫn từng bước có hình minh họa cho trang Kho.",
+                "Tab Đơn hàng: chấm đỏ kèm số đơn còn chờ giao tài xế.",
+            ),
+        ),
+        ReleaseNotes(
             28, "0.6.0",
             en = listOf(
                 "One main stock: drivers no longer have stock in the app (no more Google Sheets, driver sheets or shared stock). Every delivery and phone order takes from the main Inventory.",
