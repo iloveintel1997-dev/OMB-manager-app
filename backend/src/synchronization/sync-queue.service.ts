@@ -1,5 +1,12 @@
 import { bonusHistory } from '../customers/loyalty';
-import { reportMinutes, runDriverStockReport, torontoClock } from '../reports/driver-stock-report';
+import { reportMinutes, torontoClock } from '../reports/driver-stock-report';
+import { dayBounds, runDailyReport } from '../reports/daily-report';
+
+/** "21:15" → minutes since midnight. */
+function hhmm(v: string, fallback: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : fallback;
+}
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
@@ -8,7 +15,6 @@ import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { GRAM_SCALE, poolFactor, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
 import { syncWebsiteCities } from '../deliveries/website-cities';
-import { syncAllGoogleSheets } from '../inventory/driver-sheet-sync';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema, wooGmt } from '../woocommerce/woo-schemas';
 import { normalizeOrder } from '../woocommerce/order-mapper';
@@ -85,14 +91,11 @@ export class SyncQueueService {
         this.log.warn(`stock status compare failed: ${err instanceof Error ? err.message : err}`);
       }
     }
-    // Drivers' Google Sheets: read every 30 minutes (as a job, so a slow download never holds up this tick).
-    if (Date.now() < deadline) {
-      const linked = await this.prisma.driver.count({ where: { sheetUrl: { not: null } } });
-      if (linked) await this.enqueueJob('SYNC_DRIVER_SHEETS', {}, { dedupeKey: `driver-sheets:${Math.floor(now.getTime() / 1_800_000)}`, priority: 6 });
-    }
-    // Nightly driver stock report by email (9:30 PM Toronto): queued once per Toronto day, any time until midnight.
+    // Drivers' Google Sheets are no longer read (2026-12-17: one main stock kept by the admin).
+    // 9:15 PM Toronto: remind admins to finish the day's open orders; 9:30 PM: the daily report by email.
     if (Date.now() < deadline) {
       const clock = torontoClock(now);
+      if (clock.minutes >= hhmm(env().ORDERS_REMINDER_TIME, 21 * 60 + 15) && clock.minutes < reportMinutes() + 60) await this.enqueueJob('ORDERS_REMINDER', { date: clock.date }, { dedupeKey: `orders-reminder:${clock.date}`, priority: 7 });
       if (clock.minutes >= reportMinutes()) await this.enqueueJob('DRIVER_STOCK_REPORT', { date: clock.date }, { dedupeKey: `driver-stock-report:${clock.date}`, priority: 7 });
     }
     const webhookSetup = Date.now() < deadline ? await this.ensureWebhooks(now) : null;
@@ -101,6 +104,27 @@ export class SyncQueueService {
       data: { runId, kind: 'CRON_TICK', startedAt: new Date(started), finishedAt: new Date(), processed: webhooks.processed + jobs.processed, succeeded: webhooks.processed + jobs.processed, failed: webhooks.failed + jobs.failed, summary: { webhooks, jobs, reconcile, webhookSetup } },
     });
     return { runId, webhooks, jobs, reconcile, durationMs: Date.now() - started };
+  }
+
+  /**
+   * Evening reminder (Paul, 2026-12-17): before the daily report, tell admins how many of today's orders are not
+   * finished yet (delivered but not completed, still with a driver, or waiting for a driver), so the report is complete.
+   */
+  async remindOpenOrders(date: string): Promise<{ open: number }> {
+    const { from, to } = dayBounds(date);
+    const open = await this.prisma.orderCache.findMany({
+      where: { status: { in: ['processing', 'on-hold', 'pending'] }, dateCreated: { lt: to, gte: new Date(from.getTime() - 6 * 86400_000) } },
+      select: { deliveryJob: { select: { status: true } } },
+    });
+    const delivered = open.filter((o) => o.deliveryJob?.status === 'DELIVERED').length;
+    const out = open.filter((o) => o.deliveryJob && ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'].includes(o.deliveryJob.status)).length;
+    const waiting = open.filter((o) => !o.deliveryJob || o.deliveryJob.status === 'READY').length;
+    const phone = await this.prisma.manualSale.count({ where: { status: 'PENDING', createdAt: { lt: to } } });
+    const total = delivered + out + waiting + phone;
+    if (total === 0) return { open: 0 };
+    const parts = [delivered && `${delivered} delivered, not completed`, out && `${out} still with drivers`, waiting && `${waiting} without a driver`, phone && `${phone} phone orders not delivered`].filter(Boolean).join(' · ');
+    await this.notifications.notifyRoles(['ADMINISTRATOR'], 'orders.reminder', `⏰ ${total} orders to finish before the daily report`, `orders.reminder:${date}`, { body: `${parts}. Open Orders and complete them so tonight's report is right.` });
+    return { open: total };
   }
 
   async enqueueJob(type: string, payload: Prisma.InputJsonValue, opts: { dedupeKey?: string; priority?: number; createdBy?: number | null; tx?: Prisma.TransactionClient } = {}) {
@@ -264,17 +288,16 @@ export class SyncQueueService {
       case 'RECONCILE_ORDERS':
         await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
-      case 'SYNC_DRIVER_SHEETS': {
-        const r = await syncAllGoogleSheets(this.prisma);
-        const bad = r.filter((x) => x.status === 'error');
-        if (bad.length) this.log.warn(`driver sheets: ${bad.map((x) => `#${x.holderId} ${x.error}`).join('; ')}`);
-        return;
-      }
+      case 'SYNC_DRIVER_SHEETS':
+        return; // retired: drivers' sheets are no longer read
       case 'DRIVER_STOCK_REPORT': {
-        const r = await runDriverStockReport(this.prisma, { scheduled: true });
-        if (r.error) this.log.warn(`driver stock report: ${r.error}`);
+        const r = await runDailyReport(this.prisma, { scheduled: true, date: typeof p.date === 'string' ? p.date : undefined });
+        if (r.error) this.log.warn(`daily report: ${r.error}`);
         return;
       }
+      case 'ORDERS_REMINDER':
+        await this.remindOpenOrders(typeof p.date === 'string' ? p.date : torontoClock(new Date()).date);
+        return;
       case 'SYNC_WEBSITE_CITIES':
         await syncWebsiteCities(this.prisma);
         return;

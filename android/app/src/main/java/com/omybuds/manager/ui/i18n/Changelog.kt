@@ -10,6 +10,23 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            28, "0.6.0",
+            en = listOf(
+                "One main stock: drivers no longer have stock in the app (no more Google Sheets, driver sheets or shared stock). Every delivery and phone order takes from the main Inventory.",
+                "Daily report (More → Daily report): per driver, orders delivered, cash and EMT, plus the main stock. Save it as Excel for any day; it is also emailed every evening at 9:30 PM Toronto time.",
+                "9:15 PM reminder: admins get a notification with the orders still open, so they complete them before the report.",
+                "Inventory: Excel template with the website's own product names. Fill \"Count now\" or \"Received\", upload it, check the changes, then save. Lines are matched by a hidden key, never by typed names.",
+                "App passwords now need 8 characters (any characters, @ included).",
+            ),
+            vi = listOf(
+                "Một kho tổng: tài xế không còn kho riêng trong app (bỏ Google Sheet, sheet tài xế và kho dùng chung). Mọi đơn giao và đơn điện thoại đều trừ vào Kho hàng chính.",
+                "Báo cáo ngày (Thêm → Báo cáo ngày): từng tài xế giao bao nhiêu đơn, tiền mặt, EMT, và kho tổng. Lưu Excel cho bất kỳ ngày nào; mỗi tối 21:30 giờ Toronto cũng tự gửi email.",
+                "Nhắc lúc 21:15: admin nhận thông báo số đơn còn mở để hoàn tất trước khi ra báo cáo.",
+                "Kho hàng: file Excel mẫu có sẵn đúng tên sản phẩm trên web. Điền \"Count now\" hoặc \"Received\", tải lên, xem trước rồi mới lưu. App khớp theo mã ẩn, không theo tên gõ tay.",
+                "Mật khẩu tài khoản app giờ chỉ cần 8 ký tự (ký tự nào cũng được, kể cả @).",
+            ),
+        ),
+        ReleaseNotes(
             27, "0.5.0",
             en = listOf(
                 "Assigning asks first: every time you give an order to a driver (order page, Drivers, Delivery board) the app asks \"Give order #… to …?\". Nothing happens until you tap Yes.",

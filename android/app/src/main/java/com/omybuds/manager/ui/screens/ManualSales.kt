@@ -414,14 +414,8 @@ internal fun ManualSaleEditor(api: OmbApi, onDismiss: () -> Unit, onSaved: (Manu
                             }
                         }
                     }
-                    val chosenDriver = driverList.find { it.id == driverId }
-                    if (chosenDriver != null) {
-                        Button(
-                            onClick = { pickFromAll = false; picking = true }, modifier = Modifier.fillMaxWidth(),
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Brand),
-                        ) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(tf("Add from %s's stock", chosenDriver.name)) }
-                        TextButton(onClick = { pickFromAll = true; picking = true }, modifier = Modifier.fillMaxWidth()) { Text(t("Product not on the driver's stock (main stock)")) }
-                    } else OutlinedButton(onClick = { pickFromAll = true; picking = true }, modifier = Modifier.fillMaxWidth()) {
+                    // One main stock (2026-12-17): products always come from it, whoever delivers.
+                    OutlinedButton(onClick = { pickFromAll = true; picking = true }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text(t("Add product"))
                     }
 

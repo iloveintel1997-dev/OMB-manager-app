@@ -95,15 +95,8 @@ private enum class StockAction { RECEIVE, COUNT, ALERT, ADD, REMOVE }
 
 @Composable
 fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}, onOpenDriver: (Int) -> Unit = {}) {
-    var view by rememberSaveable { mutableStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        androidx.compose.material3.TabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.surface) {
-            // Drivers' stock first: it is what the owner checks most (Paul, 0.4.4).
-            androidx.compose.material3.Tab(view == 0, onClick = { view = 0 }, text = { Text(t("Drivers' stock"), fontWeight = FontWeight.SemiBold) })
-            androidx.compose.material3.Tab(view == 1, onClick = { view = 1 }, text = { Text(t("Main stock"), fontWeight = FontWeight.SemiBold) })
-        }
-        if (view == 0) DriversStockView(api, me.can(Perm.INVENTORY_APPROVE), onOpenDriver) else MainStock(api, me)
-    }
+    // One main stock kept by the admin (2026-12-17); deliveries take from it. Drivers' own stock is not in the app.
+    MainStock(api, me)
 }
 
 @Composable
@@ -123,6 +116,7 @@ private fun MainStock(api: OmbApi, me: Me) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Spacer(Modifier.height(4.dp)) }
                 item { SummaryRow(data, filter) { filter = it } }
+                if (canEdit) item { StockExcelBar(api, onApplied = { message = it; loader.reload() }, modifier = Modifier.padding(horizontal = 16.dp)) }
                 item {
                     OutlinedTextField(
                         query, { query = it }, singleLine = true, placeholder = { Text(t("Search product")) },

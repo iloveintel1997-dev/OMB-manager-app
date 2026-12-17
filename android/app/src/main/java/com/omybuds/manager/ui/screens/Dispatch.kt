@@ -306,7 +306,6 @@ private fun DriverCard(
                         Text(
                             listOfNotNull(
                                 when { !active -> t("Inactive"); d.activeDeliveries > 0 -> tf("Delivering %s orders", d.activeDeliveries); else -> t("Free") },
-                                shift?.stockPacks?.takeIf { it > 0 }?.let { tf("%s packs", it) },
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = stateColor, fontWeight = FontWeight.SemiBold,
                         )
@@ -347,15 +346,6 @@ private fun DriverCard(
                             Num(d.failed.toString(), t("Failed"), if (d.failed > 0) OmbError else null)
                         }
                         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(onClick = { onOpen(0) }, shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Inventory2, null, tint = color, modifier = Modifier.size(22.dp))
-                                    Column(Modifier.padding(start = 8.dp)) {
-                                        Text(t("Inventory"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                                        Text(tf("%s packs", shift?.stockPacks ?: 0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
                             Surface(onClick = { onOpen(1) }, shape = RoundedCornerShape(12.dp), color = Color(0xFF2F6FA5).copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.History, null, tint = Color(0xFF2F6FA5), modifier = Modifier.size(22.dp))

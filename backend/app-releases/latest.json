@@ -1,10 +1,10 @@
 {
-  "versionCode": 27,
-  "versionName": "0.5.0",
-  "file": "omybuds-manager-27.apk",
-  "sha256": "94f9afb6457d5ec802394def7f0dc69d4f24e93b81ae98d6b6c445127f6e5261",
-  "size": 6097450,
-  "notes": "Assign asks to confirm; driver message shows customer note and has a note box; Orders grouped by day, simpler rows.",
-  "notesVi": "Giao \u0111\u01a1n c\u00f3 x\u00e1c nh\u1eadn; tin nh\u1eafn t\u00e0i x\u1ebf c\u00f3 ghi ch\u00fa; trang \u0110\u01a1n h\u00e0ng chia theo ng\u00e0y, g\u1ecdn h\u01a1n.",
-  "publishedAt": "2026-12-17T02:07:47.201108+00:00"
+  "versionCode": 28,
+  "versionName": "0.6.0",
+  "file": "omybuds-manager-28.apk",
+  "sha256": "62bc3b1a1afb3bc4a5d04c97375a2db080c7828f86655e3efb099822b9f9ff05",
+  "size": 6048298,
+  "notes": "One main stock; daily Excel report (emailed 9:30 PM and in the app); 9:15 PM reminder to finish orders; Excel stock template; 8-character passwords.",
+  "notesVi": "M\u1ed9t kho t\u1ed5ng; b\u00e1o c\u00e1o ng\u00e0y Excel (email 21:30 v\u00e0 t\u1ea3i trong app); nh\u1eafc ho\u00e0n t\u1ea5t \u0111\u01a1n l\u00fac 21:15; nh\u1eadp kho b\u1eb1ng file Excel m\u1eabu; m\u1eadt kh\u1ea9u 8 k\u00fd t\u1ef1.",
+  "publishedAt": "2026-12-17T08:33:20.355808+00:00"
 }

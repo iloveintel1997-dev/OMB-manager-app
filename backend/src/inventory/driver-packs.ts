@@ -24,6 +24,25 @@ export async function holderOf(db: Db, driverId: number): Promise<number> {
   return d?.stockHolderId ?? driverId;
 }
 
+/**
+ * Drivers' own stock sheets. Turned off 2026-12-17 (Paul): the app keeps ONE main stock that the admin manages, and
+ * every delivery takes from it. Drivers keep their own files outside the app. Old sheet movements stay in the database.
+ */
+let sheetsOn = false;
+export function driverSheetsEnabled(): boolean {
+  return sheetsOn;
+}
+/** Tests of the old sheet behaviour turn it back on. */
+export function setDriverSheetsEnabled(on: boolean): void {
+  sheetsOn = on;
+}
+
+/** True when a delivered order line was already taken from a driver's sheet (before sheets were turned off). */
+export async function takenFromSheet(db: Db, ref: string): Promise<boolean> {
+  const posted = await postedForLine(db, ref);
+  return [...posted.values()].some((v) => v < 0);
+}
+
 export type ShareMode = 'NONE' | 'MERGED' | 'SEPARATE';
 
 /**
@@ -31,6 +50,7 @@ export type ShareMode = 'NONE' | 'MERGED' | 'SEPARATE';
  * teammates who keep separate stock. A delivered line comes off the first sheet that has it.
  */
 export async function sheetHoldersFor(db: Db, driverId: number): Promise<number[]> {
+  if (!sheetsOn) return [];
   const d = await db.driver.findUnique({ where: { id: driverId }, select: { id: true, stockHolderId: true, stockPartnerId: true } });
   if (!d) return [driverId];
   const own = d.stockHolderId ?? d.id;

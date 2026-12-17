@@ -85,7 +85,7 @@ class BackNavigationUiTest {
         compose.runOnUiThread { d.onBackPressed() }
     }
 
-    @Test fun `back from a driver's stock page returns to the inventory`() {
+    @Test fun `back from the daily report returns to More`() {
         val d = deps()
         compose.setContent { OmbTheme { OmbRoot(d) } }
         compose.onAllNodesWithText("Email or username").onFirst().performTextInput("admin")
@@ -94,34 +94,23 @@ class BackNavigationUiTest {
         waitText("Inventory")
         repeat(3) {
             compose.onAllNodesWithText("Inventory").onFirst().performClick()
-            waitText("Drivers' stock")
-            compose.onAllNodesWithText("Drivers' stock").onFirst().performClick()
-            waitText("JOSH")
-            compose.onAllNodesWithText("JOSH").onFirst().performClick()
-            waitText("Packs on hand")
+            compose.waitForIdle()
+            compose.onAllNodesWithText("More").onFirst().performClick()
+            waitText("Daily report")
+            compose.onAllNodesWithText("Daily report").onFirst().performClick()
             compose.waitForIdle()
             back()
             compose.waitForIdle()
-            waitText("Drivers' stock")
-            // Back again from the Drivers tab's driver page.
-            compose.onAllNodesWithText("Drivers").onFirst().performClick()
-            compose.waitForIdle()
-            back()
-            compose.waitForIdle()
+            waitText("My account")
         }
         // The top bar arrow tapped several times quickly (before the screen changes).
-        compose.onAllNodesWithText("Inventory").onFirst().performClick()
-        waitText("Drivers' stock")
-        compose.onAllNodesWithText("Drivers' stock").onFirst().performClick()
-        waitText("JOSH")
-        compose.onAllNodesWithText("JOSH").onFirst().performClick()
-        waitText("Packs on hand")
+        compose.onAllNodesWithText("Daily report").onFirst().performClick()
+        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         val arrow = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Back")).onFirst()
         repeat(3) { runCatching { arrow.performClick() } }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        back(); compose.waitForIdle()
         back(); compose.waitForIdle()
     }
 }

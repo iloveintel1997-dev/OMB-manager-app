@@ -121,5 +121,12 @@ interface OmbApi {
     @Streaming @GET("reports/financial.csv") suspend fun financialCsv(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): ResponseBody
     @Streaming @GET("reports/financial.pdf") suspend fun financialPdf(@Query("from") from: String, @Query("to") to: String, @Query("tzOffsetMinutes") tz: Int): ResponseBody
 
+    // Daily report and the stock update template (one main stock, 2026-12-17).
+    @GET("reports/daily") suspend fun dailyReport(@Query("date") date: String?): DailyReport
+    @Streaming @GET("reports/daily/file") suspend fun dailyReportFile(@Query("date") date: String?): ResponseBody
+    @POST("reports/daily/send") suspend fun sendDailyReport(@Body body: DateRequest): DailyRun
+    @Streaming @GET("inventory/template") suspend fun stockTemplate(): ResponseBody
+    @POST("inventory/template/import") suspend fun importStockTemplate(@Body body: StockImportRequest): StockImportResult
+
     @POST("notifications/device-tokens") suspend fun registerDevice(@Body body: DeviceTokenRequest): retrofit2.Response<Unit>
 }

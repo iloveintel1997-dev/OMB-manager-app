@@ -678,3 +678,16 @@ data class StockBlock(
     val review: LoyaltyReview? = null,
     val orderId: Int? = null,
 )
+
+// Daily report (one main stock, 2026-12-17).
+@Serializable data class DailyDriver(val driverId: Int, val name: String, val delivered: Int = 0, val website: Int = 0, val phone: Int = 0, val failed: Int = 0, val cash: String = "0", val emt: String = "0", val other: String = "0", val total: String = "0")
+@Serializable data class DailyTotals(val delivered: Int = 0, val failed: Int = 0, val cash: String = "0", val emt: String = "0", val other: String = "0", val total: String = "0")
+@Serializable data class DailyStockSum(val counted: Int = 0, val low: Int = 0, val out: Int = 0)
+@Serializable data class DailyRun(val at: String = "", val date: String = "", val sentTo: String? = null, val error: String? = null, val scheduled: Boolean = false)
+@Serializable data class DailyEmail(val configured: Boolean = false, val to: String = "", val time: String = "21:30", val reminderTime: String = "21:15", val last: DailyRun? = null)
+@Serializable data class DailyReport(val date: String, val from: String = "", val to: String = "", val drivers: List<DailyDriver> = emptyList(), val totals: DailyTotals = DailyTotals(), val stock: DailyStockSum = DailyStockSum(), val email: DailyEmail = DailyEmail())
+@Serializable data class DateRequest(val date: String? = null)
+@Serializable data class StockImportRequest(val fileBase64: String, val apply: Boolean = false)
+@Serializable data class StockImportLine(val row: Int, val itemId: Int, val product: String = "", val size: String = "", val unit: String = "", val now: String = "", val action: String = "count", val amount: Double = 0.0, val result: String = "")
+@Serializable data class StockImportError(val row: Int, val text: String)
+@Serializable data class StockImportResult(val applied: Boolean = false, val lines: List<StockImportLine> = emptyList(), val errors: List<StockImportError> = emptyList())

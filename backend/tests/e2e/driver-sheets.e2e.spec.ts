@@ -4,6 +4,7 @@ import { wooOrder } from '../fixtures/woo';
 import { ProductSyncService } from '../../src/synchronization/product-sync.service';
 import { googleSheetId, syncGoogleSheet } from '../../src/inventory/driver-sheet-sync';
 import { buildDriverStockReport, torontoClock } from '../../src/reports/driver-stock-report';
+import { setDriverSheetsEnabled } from '../../src/inventory/driver-packs';
 
 /**
  * Paul / Cat: every driver has their own inventory, like their spreadsheets (packs per product and size). The owner
@@ -16,6 +17,7 @@ describe('Driver stock sheets and shifts (e2e)', () => {
   let poolId: number;
   const now = () => new Date().toISOString().slice(0, 19);
   beforeAll(async () => {
+    setDriverSheetsEnabled(true); // the old per-driver sheets (turned off in the app since 2026-12-17)
     h = await createHarness();
     await h.prisma.productCache.create({ data: { wcProductId: 1100, name: 'Vape Pen', slug: 'vape-pen', type: 'simple', status: 'publish', manageStock: false, stockStatus: 'instock', price: '40.00', categories: ['Vape pen'], dateModified: new Date('2026-12-01') } });
     vapeId = (await h.prisma.inventoryItem.create({ data: { wcProductId: 1100, wcVariationId: 0, label: 'Vape Pen' } })).id;
@@ -29,7 +31,10 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     await h.http().post(`/inventory/items/${vapeId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'sh-cnt-000001').send({ amount: 10, unit: 'unit' }).expect(200);
     await h.http().post(`/inventory/items/${poolId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'sh-cnt-000002').send({ amount: 10, unit: 'oz' }).expect(200);
   });
-  afterAll(async () => h.close());
+  afterAll(async () => {
+    setDriverSheetsEnabled(false);
+    await h.close();
+  });
 
   type Cell = { wcVariationId: number; option: string; qty: number | null; forOrders: number; onSheet: boolean; price?: string | null };
   type Sheet = { holder: { id: number }; team: { id: number }[]; totals: { packs: number }; sections: { title: string; columns: string[]; rows: { wcProductId: number; name: string; cells: Cell[] }[] }[] };

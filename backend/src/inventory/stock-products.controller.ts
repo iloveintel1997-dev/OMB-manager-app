@@ -1,4 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import ExcelJS from 'exceljs';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { idsMatching } from '../common/search';
 import { Prisma } from '../generated/prisma/client';
@@ -34,6 +37,13 @@ const webStatusSchema = z.object({
 });
 
 type Item = Prisma.InventoryItemGetPayload<object>;
+
+const importSchema = z.object({ fileBase64: z.string().min(10).max(8_000_000), apply: z.boolean().default(false) });
+const KEY_HEADER = 'Key (do not change)';
+
+type ImportLine = { row: number; itemId: number; product: string; size: string; unit: 'oz' | 'pcs'; now: string; action: 'count' | 'receive'; amount: number; result: string };
+type ImportError = { row: number; text: string };
+
 
 const dec = (v: Prisma.Decimal | string | number) => new Prisma.Decimal(v);
 
@@ -149,6 +159,108 @@ export class StockProductsController {
       website: { writeEnabled: this.woo.writeEnabled, autoWebsiteStock: await this.queue.autoWebsiteStock() },
       products: filtered,
     };
+  }
+
+  /**
+   * Excel template for the daily stock update (Paul, 2026-12-17): one row per stock line with the website's own names
+   * and a hidden key, so nothing is matched by typed names. The admin fills "Count now" (what is really there) or
+   * "Received" (new stock to add) and uploads the file back. Weight products are in ounces (1 oz = 28 g).
+   */
+  @Get('template')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async template(@CurrentUser() u: AuthUser, @Res() res: Response) {
+    const list = await this.products(u, { filter: 'all' });
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Omybuds Manager';
+    const ws = wb.addWorksheet('Stock update', { views: [{ state: 'frozen', ySplit: 3, xSplit: 3 }] });
+    ws.columns = [{ width: 12, hidden: true }, { width: 42 }, { width: 14 }, { width: 7 }, { width: 12 }, { width: 13 }, { width: 13 }];
+    ws.addRow(['', 'Omybuds · stock update', '', '', '', '', '']).font = { bold: true, size: 14 };
+    ws.addRow(['', 'Fill ONLY "Count now" (what is really there) or "Received" (new stock to add). Weight in ounces: 1/4 oz = 0.25, 1/2 oz = 0.5. Do not change product names or add rows.', '', '', '', '', '']).font = { italic: true, color: { argb: 'FF666666' } };
+    const head = ws.addRow([KEY_HEADER, 'Product', 'Size', 'Unit', 'In app now', 'Count now', 'Received']);
+    head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    head.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F3D2E' } }; });
+    for (const p of list.products) {
+      for (const st of p.stocks) {
+        const oz = st.unit === 'g';
+        const now = oz ? Number(st.onHandOz ?? 0) : Number(st.onHand);
+        const row = ws.addRow([`item:${st.itemId}`, p.name, st.label === p.name ? '' : st.label, oz ? 'oz' : 'pcs', st.counted ? now : 'not counted', null, null]);
+        for (const c of [6, 7]) {
+          row.getCell(c).protection = { locked: false };
+          row.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF8E1' } };
+        }
+      }
+    }
+    await ws.protect('', { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true });
+    const file = Buffer.from(await wb.xlsx.writeBuffer());
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date());
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="Omybuds-stock-update-${day}.xlsx"`);
+    res.send(file);
+  }
+
+  /**
+   * Reads a filled template. Without `apply` it only shows what would change and which rows are wrong; with `apply`
+   * it posts the counts and receipts. Rows are matched by the hidden key only; the same file never applies twice.
+   */
+  @Post('template/import')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  @HttpCode(200)
+  async importTemplate(@CurrentUser() u: AuthUser, @Body(new ZodPipe(importSchema)) b: z.infer<typeof importSchema>) {
+    const buf = Buffer.from(b.fileBase64, 'base64');
+    const hash = createHash('sha256').update(buf).digest('hex').slice(0, 20);
+    const wb = new ExcelJS.Workbook();
+    try {
+      await wb.xlsx.load(buf as never);
+    } catch {
+      throw new BadRequestException('This is not an Excel (.xlsx) file');
+    }
+    const ws = wb.worksheets[0];
+    if (!ws) throw new BadRequestException('The file is empty');
+    let headRow = 0;
+    ws.eachRow((r, n) => { if (!headRow && String(r.getCell(1).value ?? '').trim() === KEY_HEADER) headRow = n; });
+    if (!headRow) throw new BadRequestException('Use the template from the app (Inventory → Excel template): the key column is missing');
+    const num = (v: ExcelJS.CellValue): number | null | 'bad' => {
+      const raw = v && typeof v === 'object' && 'result' in v ? (v as { result?: unknown }).result : v;
+      if (raw == null || String(raw).trim() === '') return null;
+      const n = Number(String(raw).replace(',', '.').trim());
+      return Number.isFinite(n) && n >= 0 && n <= 100000 ? n : 'bad';
+    };
+    const lines: ImportLine[] = [];
+    const errors: ImportError[] = [];
+    const ids: { row: number; itemId: number; count: number | null; received: number | null; product: string; size: string }[] = [];
+    ws.eachRow((r, n) => {
+      if (n <= headRow) return;
+      const key = String(r.getCell(1).value ?? '').trim();
+      const count = num(r.getCell(6).value);
+      const received = num(r.getCell(7).value);
+      if (count == null && received == null) return;
+      const m = /^item:(\d+)$/.exec(key);
+      if (!m) return void errors.push({ row: n, text: 'Row was added or its key changed: use the template rows only' });
+      if (count === 'bad' || received === 'bad') return void errors.push({ row: n, text: 'Not a number' });
+      if (count != null && received != null) return void errors.push({ row: n, text: 'Fill Count now OR Received, not both' });
+      ids.push({ row: n, itemId: Number(m[1]), count, received, product: String(r.getCell(2).value ?? ''), size: String(r.getCell(3).value ?? '') });
+    });
+    const items = ids.length ? await this.prisma.inventoryItem.findMany({ where: { id: { in: ids.map((x) => x.itemId) } } }) : [];
+    for (const x of ids) {
+      const it = items.find((i) => i.id === x.itemId);
+      if (!it) { errors.push({ row: x.row, text: 'This stock line no longer exists' }); continue; }
+      const oz = it.unit === 'GRAM';
+      const nowShown = oz ? (it.onHand / GRAM_SCALE / GRAMS_PER_OZ).toFixed(2) : String(it.onHand);
+      const amount = (x.count ?? x.received)!;
+      if (!oz && !Number.isInteger(amount)) { errors.push({ row: x.row, text: 'Pieces must be whole numbers' }); continue; }
+      lines.push({ row: x.row, itemId: it.id, product: x.product, size: x.size, unit: oz ? 'oz' : 'pcs', now: nowShown, action: x.count != null ? 'count' : 'receive', amount, result: x.count != null ? String(amount) : (Number(nowShown) + amount).toFixed(oz ? 2 : 0) });
+    }
+    if (b.apply) {
+      if (errors.length) throw new BadRequestException('Fix the rows with problems first, then upload again');
+      for (const l of lines) {
+        const key = `imp-${hash}-${l.itemId}`;
+        const unit = l.unit === 'oz' ? 'oz' : 'unit';
+        if (l.action === 'count') await this.count(u, key, l.itemId, { amount: l.amount, unit, note: `Excel stock update: counted ${l.amount} ${l.unit}` });
+        else if (l.amount > 0) await this.receive(u, key, l.itemId, { amount: l.amount, unit, note: `Excel stock update: received ${l.amount} ${l.unit}` });
+      }
+      await this.audit.record({ actorUserId: u.id, action: 'inventory.import_template', entityType: 'inventory', entityId: hash, after: { lines: lines.length } });
+    }
+    return { applied: b.apply, lines, errors };
   }
 
   /** Stock arrived: add it (in g, oz or pieces) and, optionally, record what it cost. */

@@ -67,6 +67,7 @@ import java.io.File
 data class MoreEntry(val route: String, val label: String, val permission: String?)
 
 val MORE_ENTRIES = listOf(
+    MoreEntry("dailyreport", "Daily report", Perm.INVENTORY_APPROVE),
     MoreEntry("delivered", "Delivered orders & profit", Perm.FINANCIALS_VIEW),
     MoreEntry("reviews", "Reviews & points", Perm.CUSTOMERS_READ),
     MoreEntry("financials", "Financial report", Perm.REPORTS_VIEW),
@@ -238,9 +239,9 @@ fun AccountScreen(session: Session, me: Me, api: OmbApi? = null) {
         if (me.mustChangePassword) Text(t("Please change your temporary password."), color = MaterialTheme.colorScheme.error)
         SectionTitle(t("Change password"))
         PasswordField(current, { current = it }, "Current password", Modifier.fillMaxWidth())
-        PasswordField(next, { next = it }, "New password (12+ characters)", Modifier.fillMaxWidth())
+        PasswordField(next, { next = it }, "New password (8+ characters)", Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(enabled = current.isNotBlank() && next.length >= 12, onClick = {
+        Button(enabled = current.isNotBlank() && next.length >= 8, onClick = {
             scope.launch { message = try { session.changePassword(current, next); null } catch (e: Exception) { e.userMessage() } }
         }, modifier = Modifier.padding(top = 8.dp)) { Text(t("Change password")) }
         Text(t("All devices are signed out after a password change."), style = MaterialTheme.typography.bodySmall)

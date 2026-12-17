@@ -178,6 +178,7 @@ private fun StaffApp(c: AppDeps, me: Me) {
                 com.omybuds.manager.ui.screens.UsersScreen(c.api, me)
             }
             composable("sync") { SyncStatusScreen(c.api) }
+            composable("dailyreport") { com.omybuds.manager.ui.screens.DailyReportScreen(c.api) }
             composable("manual") { com.omybuds.manager.ui.screens.ManualSalesScreen(c.api, me) }
             composable("guide") { com.omybuds.manager.ui.screens.UserGuideScreen() }
             composable("account") { AccountScreen(c.session, me, c.api) }

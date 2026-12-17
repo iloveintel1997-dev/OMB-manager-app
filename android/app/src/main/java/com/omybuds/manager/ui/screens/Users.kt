@@ -141,7 +141,7 @@ private fun AddUserDialog(onDismiss: () -> Unit, onSave: (CreateUserRequest) -> 
     var temp by remember { mutableStateOf("") }
     val roles = remember { mutableStateListOf("ADMINISTRATOR") }
     val user = username.trim().lowercase()
-    val ok = name.isNotBlank() && (user.isEmpty() || USERNAME.matches(user)) && (user.isNotEmpty() || email.contains('@')) && temp.length >= 12 && roles.isNotEmpty()
+    val ok = name.isNotBlank() && (user.isEmpty() || USERNAME.matches(user)) && (user.isNotEmpty() || email.contains('@')) && temp.length >= 8 && roles.isNotEmpty()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("Add user")) },
@@ -153,7 +153,7 @@ private fun AddUserDialog(onDismiss: () -> Unit, onSave: (CreateUserRequest) -> 
                 OutlinedTextField(email, { email = it.trim() }, label = { Text(t("Email (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
                 Text(t("Role"), fontWeight = FontWeight.SemiBold)
                 RolePicker(roles)
-                PasswordField(temp, { temp = it }, t("Temporary password (12+)"), Modifier.fillMaxWidth())
+                PasswordField(temp, { temp = it }, t("Temporary password (8+)"), Modifier.fillMaxWidth())
                 Text(t("Type it yourself and tell the person in person. They must choose a new password at first sign-in."), style = MaterialTheme.typography.bodySmall)
             }
         },

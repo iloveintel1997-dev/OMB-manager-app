@@ -19,6 +19,7 @@ export const NOTIFICATION_EVENTS = [
   'inventory.out',
   'financial.alert',
   'sync.failure',
+  'orders.reminder',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 

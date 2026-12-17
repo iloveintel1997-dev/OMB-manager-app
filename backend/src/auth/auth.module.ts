@@ -14,7 +14,8 @@ const loginSchema = z.object({
   deviceName: z.string().max(120).optional(),
 });
 const refreshSchema = z.object({ refreshToken: z.string().min(20).max(200) });
-export const passwordPolicy = z.string().min(12).max(200);
+/** At least 8 characters (any characters, @ included). */
+export const passwordPolicy = z.string().min(8, 'Password must have at least 8 characters').max(200);
 const changePasswordSchema = z.object({ currentPassword: z.string().min(1).max(200), newPassword: passwordPolicy });
 
 function clientInfo(req: AuthedRequest, deviceName?: string) {

@@ -1,7 +1,7 @@
 import { Prisma } from '../generated/prisma/client';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { RELEASED_STATUSES } from '../woocommerce/order-mapper';
-import { syncPackLine, trackedLines, sheetHoldersFor, packKey } from './driver-packs';
+import { syncPackLine, trackedLines, sheetHoldersFor, packKey, driverSheetsEnabled, takenFromSheet } from './driver-packs';
 
 type Tx = Prisma.TransactionClient;
 
@@ -98,7 +98,8 @@ export async function syncOrderStock(tx: Tx, ledger: InventoryLedgerService, ord
     const posted = await ledger.postedForPrefix(tx, `${prefix}:`, target.itemId); // negative = deducted
     // A line on the delivering driver's own stock sheet leaves their sheet, not the main stock. Cancelled / refunded
     // orders take nothing from a sheet (posted sheet sales are reversed: the packs never left the driver).
-    const fromSheet = await syncPackLine(tx, { ref: `pack:${prefix}`, driverId: released ? null : (o.deliveryJob?.driverId ?? null), wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, packs: delivered && !released ? line.quantity : 0, at: deliveredAt, label: `Order #${o.wcOrderNumber}` });
+    // Driver sheets are off: a line already taken from a sheet earlier stays there (never taken twice); the rest uses the main stock.
+    const fromSheet = !driverSheetsEnabled() ? delivered && !released && (await takenFromSheet(tx, `pack:${prefix}:`)) : await syncPackLine(tx, { ref: `pack:${prefix}`, driverId: released ? null : (o.deliveryJob?.driverId ?? null), wcProductId: line.wcProductId, wcVariationId: line.wcVariationId, packs: delivered && !released ? line.quantity : 0, at: deliveredAt, label: `Order #${o.wcOrderNumber}` });
     if (released) {
       if (posted < 0) {
         await tx.stockAdjustment.upsert({

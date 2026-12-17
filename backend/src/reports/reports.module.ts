@@ -2,6 +2,8 @@ import { Controller, Get, HttpCode, Module, Post, Query, Res } from '@nestjs/com
 import { PrismaService } from '../prisma/prisma.service';
 import { env } from '../config/env';
 import { LAST_RUN_KEY, LATEST_RUN_KEY, mailConfigured, runDriverStockReport } from './driver-stock-report';
+import { buildDailyReport, DAILY_LAST_KEY, dailyReportXlsx, runDailyReport, todayToronto } from './daily-report';
+import { BadRequestException, Body } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuthUser, CurrentUser, hasPermission, RequirePermissions } from '../common/auth-context';
@@ -134,5 +136,55 @@ export class DriverStockReportController {
   }
 }
 
-@Module({ providers: [ReportService], controllers: [ReportsController, DriverStockReportController] })
+const dateSchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
+
+/**
+ * Daily report (one main stock; 2026-12-17): per-driver deliveries and money, orders, items by driver and the main
+ * stock for one Toronto day. Shown in the app, downloadable as Excel, and emailed every evening.
+ */
+@Controller('reports/daily')
+export class DailyReportController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async view(@Query(new ZodPipe(dateSchema)) q: z.infer<typeof dateSchema>) {
+    const date = q.date ?? todayToronto();
+    if (date > todayToronto()) throw new BadRequestException('That day has not come yet');
+    const r = await buildDailyReport(this.prisma, date);
+    const last = await this.prisma.systemSetting.findUnique({ where: { key: DAILY_LAST_KEY } });
+    return {
+      date: r.date, from: r.from, to: r.to, drivers: r.drivers, totals: r.totals,
+      stock: { counted: r.stock.length, low: r.stock.filter((x) => x.status === 'LOW').length, out: r.stock.filter((x) => x.status === 'OUT').length },
+      email: { configured: mailConfigured(), to: env().REPORT_EMAIL_TO, time: env().DRIVER_REPORT_TIME, reminderTime: env().ORDERS_REMINDER_TIME, last: last?.value ?? null },
+    };
+  }
+
+  /** The Excel file for one day. */
+  @Get('file')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async file(@CurrentUser() u: AuthUser, @Query(new ZodPipe(dateSchema)) q: z.infer<typeof dateSchema>, @Res() res: Response) {
+    const date = q.date ?? todayToronto();
+    const x = await dailyReportXlsx(await buildDailyReport(this.prisma, date));
+    await this.audit.record({ actorUserId: u.id, action: 'report.daily.download', entityType: 'report', entityId: 'daily', after: { date } });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${x.filename}"`);
+    res.send(x.file);
+  }
+
+  /** Emails the day's report now. */
+  @Post('send')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async send(@CurrentUser() u: AuthUser, @Body(new ZodPipe(dateSchema)) b: z.infer<typeof dateSchema>) {
+    const run = await runDailyReport(this.prisma, { scheduled: false, date: b.date });
+    await this.audit.record({ actorUserId: u.id, action: 'report.daily.send', entityType: 'report', entityId: 'daily', after: run });
+    return run;
+  }
+}
+
+@Module({ providers: [ReportService], controllers: [ReportsController, DriverStockReportController, DailyReportController] })
 export class ReportsModule {}
