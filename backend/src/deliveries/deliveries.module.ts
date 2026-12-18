@@ -238,6 +238,9 @@ export class DeliveriesService {
   }
 }
 
+/** Sent to the customer (WhatsApp / SMS from the owner's phone) once a driver has the order; editable before sending. */
+export const CUSTOMER_ASSIGNED_TEXT = 'Eta 1-2 hours. Driver will message you 15m before arriving . Please make sure check the packages and notify us if anything unusual within 24hrs. Thank you 😊';
+
 @Controller()
 export class DeliveriesController {
   constructor(
@@ -313,6 +316,9 @@ export class DeliveriesController {
       text: buildDriverMessage(job.order, job.zone?.name ?? null, driver?.name ?? null),
       customerNote: job.order.customerNote?.trim() || null,
       orderNumber: job.order.wcOrderNumber,
+      // For the optional message to the customer after assigning (Paul, 2026-12-18).
+      customer: { name: job.order.customerName ?? null, phone: job.order.customerPhone?.trim() || null },
+      customerText: CUSTOMER_ASSIGNED_TEXT,
     };
   }
 

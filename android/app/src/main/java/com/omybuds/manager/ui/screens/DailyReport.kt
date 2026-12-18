@@ -115,31 +115,10 @@ fun DailyReportScreen(api: OmbApi) {
                         Text(tf("%s orders delivered", r.totals.delivered) + if (r.totals.failed > 0) " · " + tf("%s failed", r.totals.failed) else "", fontWeight = FontWeight.SemiBold)
                         Text(Fmt.money(r.totals.total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = OmbGreen)
                         Text(tf("Cash %s · EMT %s", Fmt.money(r.totals.cash), Fmt.money(r.totals.emt)), style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            tf("Stock: %s items counted · %s low · %s out", r.stock.counted, r.stock.low, r.stock.out),
-                            style = MaterialTheme.typography.labelMedium, color = if (r.stock.out > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
                     }
                 }
                 if (r.drivers.isEmpty()) Text(t("No deliveries on this day."), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                r.drivers.forEach { d ->
-                    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            DriverAvatar(d.driverId, d.name, 38.dp)
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(d.name, fontWeight = FontWeight.Bold)
-                                Text(
-                                    tf("%s delivered", d.delivered) + (if (d.phone > 0) " · " + tf("%s phone", d.phone) else "") + (if (d.failed > 0) " · " + tf("%s failed", d.failed) else ""),
-                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(tf("Cash %s · EMT %s", Fmt.money(d.cash), Fmt.money(d.emt)), style = MaterialTheme.typography.labelMedium)
-                            }
-                            Text(Fmt.money(d.total), fontWeight = FontWeight.Bold, color = OmbGreen)
-                        }
-                    }
-                }
-                DailyStockSection(r.products, r.stockRows)
+                r.drivers.forEach { d -> DriverReportCard(d) }
                 Button(onClick = { saver.launch("Omybuds-daily-report-$day.xlsx") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Download, null, Modifier.size(18.dp)); Text(" " + t("Save Excel report"))
                 }

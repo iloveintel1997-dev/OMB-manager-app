@@ -10,6 +10,19 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            32, "0.6.4",
+            en = listOf(
+                "After giving an order to a driver, the app offers a message to the customer (the phone on the order) by WhatsApp or SMS. Edit it if needed; it asks once more before sending.",
+                "Daily report per driver: each driver's orders, items and money on their own, to check against them. Stock left is no longer in the report.",
+                "The daily report is now the first, green card on the Dashboard.",
+            ),
+            vi = listOf(
+                "Sau khi giao đơn cho tài xế, app gợi ý nhắn tin cho khách (số điện thoại trong đơn) qua WhatsApp hoặc SMS. Sửa nội dung nếu cần; app hỏi lại một lần trước khi gửi.",
+                "Báo cáo ngày theo từng tài xế: đơn, hàng và tiền của từng người riêng để đối chiếu. Đã bỏ phần kho còn lại khỏi báo cáo.",
+                "Báo cáo ngày giờ là thẻ xanh đầu tiên trên Dashboard.",
+            ),
+        ),
+        ReleaseNotes(
             31, "0.6.3",
             en = listOf(
                 "Dashboard → \"Daily report\": money and deliveries per driver, items delivered, and the stock left (out and low first).",

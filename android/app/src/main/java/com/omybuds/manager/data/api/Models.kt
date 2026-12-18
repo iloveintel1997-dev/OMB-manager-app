@@ -645,7 +645,10 @@ data class StockBlock(
     val text: String = "",
     val customerNote: String? = null,
     val orderNumber: String? = null,
+    val customer: CustomerContact? = null,
+    val customerText: String = "",
 )
+@Serializable data class CustomerContact(val name: String? = null, val phone: String? = null)
 
 // Order reviews as the website has them (approved on the website, +5 points there).
 @Serializable data class OrderReviewLine(val product: String = "", val rating: Int? = null, val text: String = "")
@@ -680,7 +683,8 @@ data class StockBlock(
 )
 
 // Daily report (one main stock, 2026-12-17).
-@Serializable data class DailyDriver(val driverId: Int, val name: String, val delivered: Int = 0, val website: Int = 0, val phone: Int = 0, val failed: Int = 0, val cash: String = "0", val emt: String = "0", val other: String = "0", val total: String = "0")
+@Serializable data class DailyOrder(val at: String = "", val ref: String = "", val customer: String = "", val items: String = "", val total: String = "0", val pay: String = "", val outcome: String = "")
+@Serializable data class DailyDriver(val driverId: Int, val name: String, val delivered: Int = 0, val website: Int = 0, val phone: Int = 0, val failed: Int = 0, val cash: String = "0", val emt: String = "0", val other: String = "0", val total: String = "0", val orders: List<DailyOrder> = emptyList(), val items: List<DailyProduct> = emptyList())
 @Serializable data class DailyTotals(val delivered: Int = 0, val failed: Int = 0, val cash: String = "0", val emt: String = "0", val other: String = "0", val total: String = "0")
 @Serializable data class DailyStockSum(val counted: Int = 0, val low: Int = 0, val out: Int = 0)
 @Serializable data class DailyRun(val at: String = "", val date: String = "", val sentTo: String? = null, val error: String? = null, val scheduled: Boolean = false)

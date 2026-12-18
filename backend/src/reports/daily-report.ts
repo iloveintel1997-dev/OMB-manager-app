@@ -39,8 +39,8 @@ const fmtTime = (d: Date | string) => new Intl.DateTimeFormat('en-CA', { timeZon
 
 export type DriverDay = { driverId: number; name: string; delivered: number; website: number; phone: number; failed: number; cash: string; emt: string; other: string; total: string };
 export type StockDay = { itemId: number; product: string; size: string; unit: 'g' | 'pcs'; start: number; received: number; adjusted: number; delivered: number; end: number; reserved: number; status: 'OK' | 'LOW' | 'OUT' };
-type OrderDay = { at: string; ref: string; driver: string; customer: string; items: string; total: string; pay: string; outcome: string };
-type ItemDay = { driver: string; product: string; qty: number };
+type OrderDay = { at: string; ref: string; driverId: number; driver: string; customer: string; items: string; total: string; pay: string; outcome: string };
+type ItemDay = { driverId: number; driver: string; product: string; qty: number };
 
 export interface DailyReport {
   date: string;
@@ -112,11 +112,11 @@ export async function buildDailyReport(db: Db, date: string, now = new Date()): 
       const lines = o.kind === 'website'
         ? webLines.filter((l) => l.orderId === o.id).map((l) => ({ name: l.name, qty: l.quantity }))
         : phoneLines.filter((l) => l.saleId === o.id).map((l) => ({ name: l.grams ? l.name : l.name, qty: l.quantity }));
-      orders.push({ at: o.at, ref: o.kind === 'website' ? o.number : `Phone ${o.number}`, driver: d.name, customer: o.customer ?? '', items: lines.map((l) => `${l.name} × ${l.qty}`).join(', '), total: o.total, pay: o.pay === 'CASH' ? 'Cash' : o.pay === 'EMT' ? 'EMT' : (o.payLabel ?? 'Other'), outcome: o.outcome === 'DELIVERED' ? 'Delivered' : 'Failed' });
+      orders.push({ at: o.at, ref: o.kind === 'website' ? o.number : `Phone ${o.number}`, driverId: d.id, driver: d.name, customer: o.customer ?? '', items: lines.map((l) => `${l.name} × ${l.qty}`).join(', '), total: o.total, pay: o.pay === 'CASH' ? 'Cash' : o.pay === 'EMT' ? 'EMT' : (o.payLabel ?? 'Other'), outcome: o.outcome === 'DELIVERED' ? 'Delivered' : 'Failed' });
       if (o.outcome !== 'DELIVERED') continue;
       for (const l of lines) {
         const k = `${d.name}\u0000${l.name}`;
-        const cur = items.get(k) ?? { driver: d.name, product: l.name, qty: 0 };
+        const cur = items.get(k) ?? { driverId: d.id, driver: d.name, product: l.name, qty: 0 };
         cur.qty += l.qty;
         items.set(k, cur);
       }
@@ -212,7 +212,12 @@ export function reportView(r: DailyReport) {
     date: r.date,
     from: r.from,
     to: r.to,
-    drivers: r.drivers,
+    // Each driver on their own (Paul, 2026-12-18): their orders and the items they handed out, to check against them.
+    drivers: r.drivers.map((d) => ({
+      ...d,
+      orders: r.orders.filter((o) => o.driverId === d.driverId).map(({ driverId: _id, driver: _name, ...o }) => o),
+      items: r.items.filter((i) => i.driverId === d.driverId).map((i) => ({ product: i.product, qty: i.qty })).sort((a, b) => b.qty - a.qty || a.product.localeCompare(b.product)),
+    })),
     totals: r.totals,
     products: [...products.entries()].map(([product, qty]) => ({ product, qty })).sort((a, b) => b.qty - a.qty || a.product.localeCompare(b.product)),
     stock: { counted: r.stock.length, low: r.stock.filter((x) => x.status === 'LOW').length, out: r.stock.filter((x) => x.status === 'OUT').length },

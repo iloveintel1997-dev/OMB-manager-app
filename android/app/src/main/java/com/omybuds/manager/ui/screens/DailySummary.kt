@@ -1,6 +1,7 @@
 package com.omybuds.manager.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,9 +69,9 @@ internal fun stockQty(unit: String, v: Double): String {
 private fun statusColor(s: String) = when (s) { "OUT" -> OutRed; "LOW" -> LowOrange; else -> OmbGreen }
 
 /**
- * Dashboard → "Daily report" (Paul, 2026-12-17): what the drivers delivered, the money, and above all the stock left.
- * It is rebuilt every night at the report time (about 10 PM Toronto) and whenever an admin taps "Update now".
- * Hidden for staff who may not see it.
+ * Dashboard → "Daily report" (Paul, 2026-12-17/18): shown first on the Dashboard, in the brand green so it is not
+ * missed. One block per driver: orders, money and what they handed out, to check against each driver. Rebuilt every
+ * night at the report time (about 10 PM Toronto) and whenever an admin taps ↻. Hidden for staff who may not see it.
  */
 @Composable
 fun DailyReportCard(api: OmbApi, onOpen: (String) -> Unit) {
@@ -81,74 +84,92 @@ fun DailyReportCard(api: OmbApi, onOpen: (String) -> Unit) {
         try { snap = api.dailyDashboard() } catch (e: Exception) { hidden = true }
     }
     if (hidden) return
-    Section(t("Daily report"))
-    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
+    val onGreen = Color.White
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = OmbGreen), elevation = CardDefaults.cardElevation(3.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).background(OmbGreen.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Assessment, null, tint = OmbGreen, modifier = Modifier.size(20.dp))
+                Box(Modifier.size(38.dp).background(Color.White.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Assessment, null, tint = onGreen, modifier = Modifier.size(22.dp))
                 }
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     val s = snap
-                    Text(if (s == null || s.date == s.today) t("Today") else s.date, fontWeight = FontWeight.Bold)
+                    Text(t("Daily report") + " · " + (if (s == null || s.date == s.today) t("Today") else s.date), fontWeight = FontWeight.Bold, color = onGreen, style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (s == null) t("Loading…") else tf("Updated %s", Fmt.dateTime(s.builtAt)) + if (s.scheduled) " · " + t("automatic") else "",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall, color = onGreen.copy(alpha = 0.8f),
                     )
                 }
-                if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = onGreen)
                 else IconButton(onClick = {
                     busy = true
                     scope.launch {
                         try { snap = api.refreshDaily(); error = null } catch (e: Exception) { error = e.userMessage() }
                         busy = false
                     }
-                }) { Icon(Icons.Default.Refresh, t("Update now"), tint = OmbGreen) }
+                }) { Icon(Icons.Default.Refresh, t("Update now"), tint = onGreen) }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+            error?.let { Text(it, color = Color(0xFFFFCDD2), style = MaterialTheme.typography.labelSmall) }
             val s = snap ?: return@Column
-            if (s.date != s.today) Text(t("This is an older report. Tap ↻ to update it for today."), style = MaterialTheme.typography.labelSmall, color = OmbWarn, modifier = Modifier.padding(top = 4.dp))
-
-            // Money and deliveries.
+            if (s.date != s.today) Text(t("This is an older report. Tap ↻ to update it for today."), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFE082), modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Bottom) {
-                Text(Fmt.money(s.totals.total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = OmbGreen)
-                Text("  " + tf("%s delivered", s.totals.delivered) + if (s.totals.failed > 0) " · " + tf("%s failed", s.totals.failed) else "", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 4.dp))
+                Text(Fmt.money(s.totals.total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = onGreen)
+                Text("  " + tf("%s delivered", s.totals.delivered) + if (s.totals.failed > 0) " · " + tf("%s failed", s.totals.failed) else "", style = MaterialTheme.typography.labelMedium, color = onGreen, modifier = Modifier.padding(bottom = 4.dp))
             }
-            Text(tf("Cash %s · EMT %s", Fmt.money(s.totals.cash), Fmt.money(s.totals.emt)), style = MaterialTheme.typography.bodySmall)
+            Text(tf("Cash %s · EMT %s", Fmt.money(s.totals.cash), Fmt.money(s.totals.emt)), style = MaterialTheme.typography.bodySmall, color = onGreen.copy(alpha = 0.9f))
+            if (s.drivers.isEmpty()) Text(t("No deliveries on this day."), color = onGreen.copy(alpha = 0.9f), modifier = Modifier.padding(top = 10.dp))
+            // One white block per driver, so each driver can be checked on their own.
+            s.drivers.forEach { d ->
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        DriverDayRow(d)
+                        d.items.take(6).forEach { ProductDayRow(it) }
+                        if (d.items.size > 6) Text(tf("+ %s more items", d.items.size - 6), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tf("Updates by itself every day at %s (Toronto time).", s.time), style = MaterialTheme.typography.labelSmall, color = onGreen.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
+                TextButton(onClick = { onOpen("dailyreport") }) {
+                    Text(t("Details"), color = onGreen, fontWeight = FontWeight.Bold)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = onGreen)
+                }
+            }
+        }
+    }
+}
 
-            // Drivers.
-            if (s.drivers.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                s.drivers.forEach { DriverDayRow(it) }
+/** Full report: one card per driver; tap to see each order with its items, customer, payment and result. */
+@Composable
+internal fun DriverReportCard(d: DailyDriver) {
+    var open by rememberSaveable(d.driverId) { mutableStateOf(true) }
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { DriverDayRow(d) }
+                Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-
-            // Stock left.
-            HorizontalDivider(Modifier.padding(vertical = 10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t("Inventory left"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                StockPill(tf("%s out", s.stock.out), OutRed, s.stock.out > 0)
-                StockPill(tf("%s low", s.stock.low), LowOrange, s.stock.low > 0)
+            if (!open) return@Column
+            if (d.items.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text(t("Items delivered"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                d.items.forEach { ProductDayRow(it) }
             }
-            if (s.stockRows.isEmpty()) Text(t("No stock counted yet. Count it in Inventory → Update stock."), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-            else {
-                // Out and low first, then what moved most today.
-                val rank = mapOf("OUT" to 0, "LOW" to 1)
-                s.stockRows.sortedWith(compareBy<DailyStockRow> { rank[it.status] ?: 2 }.thenByDescending { it.delivered }).take(6).forEach { StockDayRow(it) }
-                if (s.stockRows.size > 6) Text(tf("+ %s more lines in the full report", s.stockRows.size - 6), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            if (d.orders.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text(tf("Orders (%s)", d.orders.size), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                d.orders.forEach { o ->
+                    val failed = o.outcome != "Delivered"
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("#" + o.ref.removePrefix("#") + "  ·  " + Fmt.dateTime(o.at, java.time.ZoneId.of("America/Toronto")).substringAfterLast(' '), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(Fmt.money(o.total), fontWeight = FontWeight.Bold, color = if (failed) OutRed else OmbGreen)
+                        }
+                        if (o.customer.isNotBlank()) Text(o.customer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(o.items, style = MaterialTheme.typography.bodySmall)
+                        Text(t(o.pay) + " · " + t(o.outcome), style = MaterialTheme.typography.labelSmall, color = if (failed) OutRed else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
-
-            // Items handed out.
-            if (s.products.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                Text(t("Items delivered"), fontWeight = FontWeight.Bold)
-                s.products.take(5).forEach { ProductDayRow(it) }
-            }
-
-            TextButton(onClick = { onOpen("dailyreport") }, modifier = Modifier.align(Alignment.End)) {
-                Text(t("Open full report"))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
-            }
-            Text(tf("Updates by itself every day at %s (Toronto time). Tap ↻ to update now.", s.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

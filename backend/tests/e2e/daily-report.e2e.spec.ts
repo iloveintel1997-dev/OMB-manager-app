@@ -82,6 +82,11 @@ describe('One main stock and the daily report (e2e)', () => {
     const first = (await h.http().get('/reports/daily/dashboard').set(auth(h.tokens.admin)).expect(200)).body;
     expect(first).toMatchObject({ date: todayToronto(), today: todayToronto(), time: '22:00', scheduled: false, totals: { delivered: 1 } });
     expect(first.products).toEqual(expect.arrayContaining([{ product: expect.any(String), qty: 2 }]));
+    // Each driver on their own: their orders and the items they handed out.
+    const mine = first.drivers.find((d: { driverId: number }) => d.driverId === h.driverIds.driver);
+    expect(mine.orders).toEqual([expect.objectContaining({ ref: expect.any(String), outcome: 'Delivered', pay: 'Cash' })]);
+    expect(mine.items).toHaveLength(2);
+    expect(mine.orders[0]).not.toHaveProperty('driverId');
     const vape = first.stockRows.find((x: { product: string }) => x.product === 'Day Vape');
     expect(vape).toMatchObject({ delivered: 2, end: 8, unit: 'pcs' });
     const again = (await h.http().get('/reports/daily/dashboard').set(auth(h.tokens.admin)).expect(200)).body;

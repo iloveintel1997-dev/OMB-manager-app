@@ -113,6 +113,9 @@ describe('Delivery zones, driver suggestion and delivery settlement (e2e)', () =
     expect(msg.text).toMatch(/Items:\n- \d+ x /);
     expect(msg.text).toMatch(/Payment: /);
     expect(msg.text).not.toMatch(/cost|profit/i);
+    // And the optional message for the customer (Paul, 2026-12-18).
+    expect(msg.customer).toHaveProperty('phone');
+    expect(msg.customerText).toMatch(/^Eta 1-2 hours\. Driver will message you 15m before arriving/);
     await h.http().get(`/deliveries/${job.id}/driver-message`).set(auth(h.tokens.driver2)).expect(403);
 
     const send = (body: object) => h.http().post(`/driver/deliveries/${job.id}/status`).set(auth(h.tokens.driver2)).send(body);

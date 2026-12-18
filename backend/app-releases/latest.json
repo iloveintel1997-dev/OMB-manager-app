@@ -1,10 +1,10 @@
 {
-  "versionCode": 31,
-  "versionName": "0.6.3",
-  "file": "omybuds-manager-31.apk",
-  "sha256": "0f475303fb91abd87b1ee79e6b57477d18214a0a6c78ad6b798602de365a4e19",
-  "size": 6146602,
-  "notes": "Dashboard daily report: drivers, money, items delivered and stock left; updates at 10 PM or on demand.",
-  "notesVi": "Dashboard c\u00f3 m\u1ee5c B\u00e1o c\u00e1o ng\u00e0y: t\u00e0i x\u1ebf giao g\u00ec, ti\u1ec1n, h\u00e0ng \u0111\u00e3 giao v\u00e0 kho c\u00f2n l\u1ea1i; t\u1ef1 c\u1eadp nh\u1eadt 22h ho\u1eb7c b\u1ea5m c\u1eadp nh\u1eadt ngay.",
-  "publishedAt": "2026-12-17T10:41:51.736323+00:00"
+  "versionCode": 32,
+  "versionName": "0.6.4",
+  "file": "omybuds-manager-32.apk",
+  "sha256": "5d7441bcc82f67264839389fd91033228c4a3348a4aa72916a71c00d292f0f30",
+  "size": 6162986,
+  "notes": "Customer message after assigning (WhatsApp/SMS, confirm before sending); daily report per driver; report first on the Dashboard.",
+  "notesVi": "Nh\u1eafn tin cho kh\u00e1ch sau khi giao t\u00e0i x\u1ebf (WhatsApp/SMS, x\u00e1c nh\u1eadn tr\u01b0\u1edbc khi g\u1eedi); b\u00e1o c\u00e1o ng\u00e0y theo t\u1eebng t\u00e0i x\u1ebf; b\u00e1o c\u00e1o n\u1eb1m \u0111\u1ea7u Dashboard.",
+  "publishedAt": "2026-12-18T01:28:41.918173+00:00"
 }

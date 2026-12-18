@@ -104,6 +104,8 @@ private fun DashboardBody(d: Dashboard, preset: RangePreset, onOpen: (String) ->
     val o = d.operations
     val f = d.financials
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+        // Daily report first, so it is not missed (Paul, 2026-12-18).
+        daily()
         // 1. Headline: money for the owner, order counts for staff without financial access.
         if (f != null) RevenueHero(f, d, preset) else OrdersHero(d)
 
@@ -134,9 +136,6 @@ private fun DashboardBody(d: Dashboard, preset: RangePreset, onOpen: (String) ->
                 }
             }
         }
-
-        // Daily report: deliveries, money and the stock left (Paul, 2026-12-17).
-        daily()
 
         // 3. Orders pipeline.
         Section(t("Orders"))

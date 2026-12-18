@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.omybuds.manager.data.api.DriverMessage
 import com.omybuds.manager.data.api.OmbApi
 import com.omybuds.manager.data.api.userMessage
 import com.omybuds.manager.ui.i18n.t
@@ -46,6 +47,8 @@ import com.omybuds.manager.ui.i18n.tf
 /** Which delivery to message the driver about, after it was assigned. */
 class DriverMessenger {
     internal var target by mutableStateOf<Pair<Int, Int?>?>(null)
+    /** After the driver's message: the optional message to the customer who placed the order. */
+    internal var customer by mutableStateOf<DriverMessage?>(null)
     /** Opens the message for delivery [jobId] (for [driverId], or the driver it is assigned to). */
     fun show(jobId: Int, driverId: Int? = null) { target = jobId to driverId }
 }
@@ -83,7 +86,8 @@ fun rememberAssignConfirm(): AssignConfirm {
 @Composable
 fun rememberDriverMessenger(api: OmbApi): DriverMessenger {
     val m = remember { DriverMessenger() }
-    m.target?.let { (job, driver) -> DriverMessageDialog(api, job, driver) { m.target = null } }
+    m.target?.let { (job, driver) -> DriverMessageDialog(api, job, driver, onCustomer = { m.customer = it }) { m.target = null } }
+    m.customer?.let { CustomerMessageDialog(it) { m.customer = null } }
     return m
 }
 
@@ -92,8 +96,11 @@ fun rememberDriverMessenger(api: OmbApi): DriverMessenger {
  * The owner can change the text, then send it by WhatsApp or SMS from their own phone.
  */
 @Composable
-fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onDismiss: () -> Unit) {
+fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onCustomer: (DriverMessage) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
+    var loaded by remember { mutableStateOf<DriverMessage?>(null) }
+    // Whichever way this closes (sent or "Not now"), offer the message to the customer next.
+    val onDismiss = { loaded?.takeIf { it.customer?.phone != null }?.let(onCustomer); onClose() }
     var text by remember { mutableStateOf("") }
     var name by remember { mutableStateOf<String?>(null) }
     var phone by remember { mutableStateOf<String?>(null) }
@@ -106,6 +113,7 @@ fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onDismiss: () -
     LaunchedEffect(jobId, driverId) {
         try {
             val m = api.driverMessage(jobId, driverId)
+            loaded = m
             text = m.text; name = m.driver?.name; phone = m.driver?.phone; whatsapp = m.driver?.whatsapp
             customerNote = m.customerNote?.takeIf { it.isNotBlank() }; orderNumber = m.orderNumber
         } catch (e: Exception) { error = e.userMessage() }
@@ -166,4 +174,78 @@ fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onDismiss: () -
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("Not now")) } },
     )
+}
+
+/**
+ * The message to the customer who placed the order, to the phone number on the order (Paul, 2026-12-18). The owner
+ * can edit it, picks WhatsApp or SMS, then confirms once more before the app opens; it is sent from the owner's phone.
+ */
+@Composable
+fun CustomerMessageDialog(m: DriverMessage, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val phone = m.customer?.phone ?: return
+    val who = m.customer.name?.takeIf { it.isNotBlank() } ?: t("the customer")
+    var text by remember { mutableStateOf(m.customerText) }
+    var channel by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val wa = whatsappFor(null, phone)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.Chat, null, tint = Color(0xFF25D366)) },
+        title = { Text(m.orderNumber?.let { tf("Message the customer of order #%s?", it) } ?: t("Message the customer?"), textAlign = TextAlign.Center) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(who, fontWeight = FontWeight.Bold)
+                        Text(phone, style = MaterialTheme.typography.bodyMedium)
+                        Text(t("Phone number from the order"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Text(t("Message (you can edit it):"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        enabled = wa != null && text.isNotBlank(), onClick = { channel = "WhatsApp" },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color.White), modifier = Modifier.weight(1f),
+                    ) { Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.size(18.dp)); Text(" WhatsApp", fontWeight = FontWeight.Bold) }
+                    OutlinedButton(enabled = text.isNotBlank(), onClick = { channel = "SMS" }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Sms, null, Modifier.size(18.dp)); Text(" SMS", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Don't send")) } },
+    )
+    // One more "yes" before anything opens, so a wrong tap sends nothing.
+    channel?.let { ch ->
+        AlertDialog(
+            onDismissRequest = { channel = null },
+            title = { Text(tf("Send to %s by %s?", who, ch), textAlign = TextAlign.Center) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(phone, fontWeight = FontWeight.Bold)
+                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
+                        Text(text.trim(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(10.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val ok = if (ch == "WhatsApp") openWhatsApp(context, wa, text.trim())
+                    else runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:" + android.net.Uri.encode(phone)))
+                                .putExtra("sms_body", text.trim()).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }.isSuccess
+                    channel = null
+                    if (ok) onDismiss() else error = if (ch == "WhatsApp") t("WhatsApp could not be opened.") else t("Messages could not be opened.")
+                }) { Text(t("Yes, send"), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { channel = null }) { Text(t("Cancel")) } },
+        )
+    }
 }
