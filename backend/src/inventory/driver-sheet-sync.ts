@@ -58,8 +58,15 @@ export async function buildSheetLines(db: Db, buf: Buffer): Promise<{ sheets: st
   if (!parsed.cells.length) throw new SheetSyncError('No stock table found. The sheet needs a PRODUCT column and size columns such as 1 oz, 1/2 oz, 1/4 oz.');
   const { matched, unmatched } = matchCells(parsed.cells, await loadCatalog(db));
   const lines = new Map<string, SheetLine>();
+  // The same product and size written on two rows with the same count is one stock listed twice (Uncle's sheet has
+  // ORANGE COOKIES 18 in both lists, 2026-12-18): counted once. Different counts, or the same row, add up.
+  const seen = new Map<string, { row: number; sheet: string; qty: number }[]>();
   for (const m of matched) {
     const k = `${m.wcProductId}:${m.wcVariationId}`;
+    const prev = seen.get(k) ?? [];
+    if (prev.some((p) => p.sheet === m.sheet && p.row !== m.row && p.qty === m.qty)) continue;
+    prev.push({ row: m.row, sheet: m.sheet, qty: m.qty ?? 0 });
+    seen.set(k, prev);
     const l = lines.get(k) ?? { wcProductId: m.wcProductId, wcVariationId: m.wcVariationId, productName: m.productName, option: m.option, quantity: 0, from: [] };
     l.quantity += m.qty ?? 0;
     if (!l.from.includes(m.product)) l.from.push(m.product);
@@ -150,7 +157,7 @@ export async function syncGoogleSheet(db: PrismaClient, holderId: number, opts: 
     const { lines, custom, unmatched, cells } = await buildSheetLines(db, buf);
     if (!lines.size) throw new SheetSyncError('No product in the sheet matches the app’s products. Nothing was changed.');
     // Hash what was read (not the file: Google adds timestamps to every export).
-    const hash = createHash('sha256').update(`v3:${JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))}`).digest('hex');
+    const hash = createHash('sha256').update(`v4:${JSON.stringify(cells.map((c) => [c.product, c.size, c.raw]))}`).digest('hex');
     const unmatchedJson = unmatched.slice(0, 40) as unknown as Prisma.InputJsonValue;
     if (!opts.force && hash === d.sheetHash) {
       await db.driver.update({ where: { id: holderId }, data: { sheetCheckedAt: now, sheetError: null } });

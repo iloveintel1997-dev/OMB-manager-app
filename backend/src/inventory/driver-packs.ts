@@ -163,8 +163,10 @@ export async function packsForOrders(db: Db, driverIds: number[]): Promise<Map<s
 
 export type SizeKey = { kind: 'g'; grams: number } | { kind: 'word'; word: string } | { kind: 'qty' };
 
-const WORDS = ['indica', 'sativa', 'hybrid', 'grabba'];
-const WORD_RE: [RegExp, string][] = [[/indica/, 'indica'], [/sativa/, 'sativa'], [/hybri\w*/, 'hybrid'], [/grabba/, 'grabba']];
+const WORDS = ['indica', 'sativa', 'hybrid', 'grabba', 'afghan', 'rosin', 'bubble'];
+// "Hyb" / "Hybrib" are how some drivers write Hybrid. The hash sample columns (Afghan | Rosin | Bubble) are names of
+// their own, matched only as the whole cell so "AFGHAN HASH" is never taken for a column header.
+const WORD_RE: [RegExp, string][] = [[/indica/, 'indica'], [/sativa/, 'sativa'], [/hybri\w*|^hyb\b/, 'hybrid'], [/grabba/, 'grabba'], [/^afghan$/, 'afghan'], [/^rosin$/, 'rosin'], [/^bubbl?e?$/, 'bubble']];
 
 /** Reads a size from a sheet header or a variation option: "1 oz", "1/4 OZ", "1G", "Hybrid", "Qty". */
 export function parseSize(text: string): SizeKey | null {
@@ -270,7 +272,8 @@ const sameWord = (a: string, b: string) => {
  */
 export function namesCompatible(sheetName: string, productName: string): boolean {
   const a = normName(sheetName).split(' ').filter(Boolean).map(stem);
-  const b = normName(productName).split(' ').filter(Boolean).map(stem);
+  // "(7 x 1g)" after a product name describes the pack; it is not part of the name drivers write.
+  const b = normName(productName.replace(/\([^)]*\)/g, ' ')).split(' ').filter(Boolean).map(stem);
   if (!a.length || !b.length) return false;
   const joinedA = a.join('');
   const joinedB = b.join('');
