@@ -42,6 +42,9 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -181,6 +184,7 @@ fun DriverSheetView(api: OmbApi, pageDriverId: Int?, canEdit: Boolean, canPair: 
     var importPreview by remember { mutableStateOf<Pair<String, SheetImportResult>?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf(false) }
+    var undoing by remember { mutableStateOf<String?>(null) } // time of the read to undo, while asking
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -229,10 +233,14 @@ fun DriverSheetView(api: OmbApi, pageDriverId: Int?, canEdit: Boolean, canPair: 
                     onSync = {
                         busy = true
                         scope.launch {
-                            message = try { val r = api.syncGoogleSheet(driverId); loader.reload(); r.result?.let { sheetResultText(it) } } catch (e: Exception) { e.userMessage() }
+                            message = try {
+                                val r = api.syncGoogleSheet(driverId); loader.reload()
+                                r.result?.let { sheetResultText(it) + if (it.status == "updated") "\n" + t("Pressed by mistake? Tap Undo last sync to put the stock back.") else "" }
+                            } catch (e: Exception) { e.userMessage() }
                             busy = false
                         }
                     },
+                    onUndo = { undoing = sheet.googleSheet?.undoAt },
                 )
             } else if (sheet.googleSheet != null) item {
                 Text(
@@ -314,6 +322,16 @@ fun DriverSheetView(api: OmbApi, pageDriverId: Int?, canEdit: Boolean, canPair: 
                 }
             }
         }
+        undoing?.let { at ->
+            if (driverId != null) UndoSyncDialog(at, onDismiss = { undoing = null }) {
+                undoing = null
+                busy = true
+                scope.launch {
+                    message = try { val r = api.undoSheetSync(driverId); loader.reload(); tf("Undone: %s lines are back to before the read of %s.", r.undone, Fmt.dateTime(at)) } catch (e: Exception) { e.userMessage() }
+                    busy = false
+                }
+            }
+        }
         if (linking && driverId != null) GoogleSheetLinkDialog(sheet.googleSheet?.url, onDismiss = { linking = false }) { url ->
             linking = false
             busy = true
@@ -351,7 +369,7 @@ private fun sheetResultText(r: GoogleSheetResult): String = when (r.status) {
 
 /** The driver's Google Sheet: the app reads it every 30 minutes and follows it. */
 @Composable
-private fun GoogleSheetCard(g: GoogleSheetLink?, busy: Boolean, modifier: Modifier, onLink: () -> Unit, onSync: () -> Unit) {
+private fun GoogleSheetCard(g: GoogleSheetLink?, busy: Boolean, modifier: Modifier, onLink: () -> Unit, onSync: () -> Unit, onUndo: () -> Unit) {
     val uri = LocalUriHandler.current
     var showUnmatched by remember { mutableStateOf(false) }
     Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)), modifier = modifier.fillMaxWidth()) {
@@ -385,6 +403,12 @@ private fun GoogleSheetCard(g: GoogleSheetLink?, busy: Boolean, modifier: Modifi
                     FilledTonalButton(onClick = onSync, enabled = !busy, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Sync, null, Modifier.size(18.dp)); Text(" " + t("Sync now"), maxLines = 1) }
                     OutlinedButton(onClick = { runCatching { uri.openUri(g.url) } }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.OpenInNew, null, Modifier.size(18.dp)); Text(" " + t("Open"), maxLines = 1) }
                     TextButton(onClick = onLink, enabled = !busy) { Text(t("Change")) }
+                }
+                g.undoAt?.let { at ->
+                    OutlinedButton(onClick = onUndo, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(18.dp), tint = OmbWarn)
+                        Text(" " + tf("Undo last sync (%s)", Fmt.dateTime(at)), color = OmbWarn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -743,4 +767,22 @@ private fun ShareCard(share: StockShare, onChange: () -> Unit) {
             Text(t("Change"), color = OmbGreen, style = MaterialTheme.typography.labelLarge)
         }
     }
+}
+
+/** Asks before putting the driver's stock back to how it was before the last Google Sheet read. */
+@Composable
+internal fun UndoSyncDialog(at: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.Undo, null, tint = OmbWarn) },
+        title = { Text(t("Undo last sync?")) },
+        text = {
+            Text(
+                tf("The stock goes back to how it was before the Google Sheet read of %s. Deliveries since then stay taken.", Fmt.dateTime(at)) + "\n\n" +
+                    t("The app reads the sheet again only after the driver changes it."),
+            )
+        },
+        confirmButton = { Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(containerColor = OmbWarn)) { Text(t("Undo")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+    )
 }

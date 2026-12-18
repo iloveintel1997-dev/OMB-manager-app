@@ -53,6 +53,7 @@ interface OmbApi {
     @POST("drivers/{id}/inventory/import") suspend fun sheetImport(@Path("id") id: Int, @Header("Idempotency-Key") key: String, @Body body: SheetImportRequest): SheetImportResult
     @POST("drivers/{id}/inventory/google-sheet") suspend fun linkGoogleSheet(@Path("id") id: Int, @Body body: GoogleSheetLinkRequest): GoogleSheetResponse
     @POST("drivers/{id}/inventory/google-sheet/sync") suspend fun syncGoogleSheet(@Path("id") id: Int): GoogleSheetResponse
+    @POST("drivers/{id}/inventory/google-sheet/undo") suspend fun undoSheetSync(@Path("id") id: Int): SheetUndoResult
     @GET("driver/shift") suspend fun myShift(): MyShift
     @GET("driver/inventory") suspend fun mySheet(): DriverSheet
     @DELETE("drivers/{id}") suspend fun deleteDriver(@Path("id") id: Int): DriverDeleteResult
@@ -131,6 +132,8 @@ interface OmbApi {
     @GET("inventory/grid") suspend fun stockGrid(): StockGrid
     @POST("inventory/grid") suspend fun saveStockGrid(@Header("Idempotency-Key") key: String, @Body body: GridRequest): StockImportResult
     @GET("orders/attention") suspend fun ordersAttention(): OrdersAttention
+    @POST("orders/complete-delivered") suspend fun completeDelivered(): CompleteAllResult
+    @POST("orders/{id}/items/swap") suspend fun swapOrderItem(@Path("id") id: Int, @Body body: SwapItemRequest): SwapItemResult
     @POST("inventory/template/import") suspend fun importStockTemplate(@Body body: StockImportRequest): StockImportResult
 
     @POST("notifications/device-tokens") suspend fun registerDevice(@Body body: DeviceTokenRequest): retrofit2.Response<Unit>

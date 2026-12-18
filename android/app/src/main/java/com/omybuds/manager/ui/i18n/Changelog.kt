@@ -10,6 +10,21 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            34, "0.6.6",
+            en = listOf(
+                "Sync pressed by mistake? Each driver's stock now has \"Undo last sync\": it goes back to how it was before that read. Sync now only applies a sheet that really changed.",
+                "Phone orders: blue cards with a \"Complete\" button; completing takes the items from that driver's stock. The Website / Phone switch is coloured green / blue.",
+                "Order detail: tap ⇄ on an item to give the customer another product (same price). The website order and the stock follow.",
+                "Orders: \"Complete all\" for every order the drivers marked delivered. Reviews: \"Approve all\".",
+            ),
+            vi = listOf(
+                "Lỡ bấm Sync nhầm? Kho mỗi tài xế có nút \"Hoàn tác lần sync\", trả kho về như trước lần đọc đó. Bấm Sync giờ chỉ áp dụng khi sheet thật sự thay đổi.",
+                "Đơn điện thoại: thẻ màu xanh dương có nút \"Complete\"; hoàn tất sẽ trừ hàng vào kho của tài xế giao. Tab Website / Phone có màu xanh lá / xanh dương.",
+                "Chi tiết đơn: bấm ⇄ ở một món để đổi sản phẩm khác cho khách (giữ giá). Đơn trên website và kho đều cập nhật theo.",
+                "Đơn hàng: nút \"Hoàn tất tất cả\" cho mọi đơn tài xế đã giao. Đánh giá: nút \"Duyệt tất cả\".",
+            ),
+        ),
+        ReleaseNotes(
             33, "0.6.5",
             en = listOf(
                 "Drivers' stock is back: Inventory → \"Drivers' stock\" shows each driver's Google Sheet, read by the app every 30 minutes (or tap Sync).",

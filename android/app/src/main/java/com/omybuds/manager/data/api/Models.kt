@@ -61,6 +61,9 @@ data class OrderItem(
     val total: String,
     val isBundleContainer: Boolean = false,
     val parentLineItemId: Int? = null,
+    val wcLineItemId: Int = 0,
+    val wcProductId: Int = 0,
+    val wcVariationId: Int = 0,
 )
 
 @Serializable data class OrderNote(val id: Int, val body: String, val createdAt: String, val wcNoteId: Int? = null)
@@ -603,8 +606,8 @@ data class StockBlock(
     val sections: List<SheetSection> = emptyList(),
     val recent: List<SheetMove> = emptyList(),
 )
-@Serializable data class GoogleSheetLink(val url: String, val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null, val unmatched: List<SheetUnmatched> = emptyList())
-@Serializable data class SheetSyncInfo(val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null)
+@Serializable data class GoogleSheetLink(val url: String, val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null, val unmatched: List<SheetUnmatched> = emptyList(), val undoAt: String? = null)
+@Serializable data class SheetSyncInfo(val checkedAt: String? = null, val changedAt: String? = null, val error: String? = null, val undoAt: String? = null)
 @Serializable data class HolderLine(val section: String = "", val wcProductId: Int = 0, val wcVariationId: Int = 0, val name: String, val size: String = "", val qty: Int = 0, val forOrders: Int = 0)
 @Serializable data class HolderStock(val holderId: Int, val group: Int? = null, val share: StockShare = StockShare(), val team: List<ShiftDriver> = emptyList(), val totals: SheetTotals = SheetTotals(), val googleSheet: SheetSyncInfo? = null, val lines: List<HolderLine> = emptyList())
 @Serializable data class ReportRun(val at: String = "", val from: String = "", val to: String = "", val sentTo: String? = null, val files: Int = 0, val error: String? = null, val scheduled: Boolean = false)
@@ -705,6 +708,12 @@ data class StockBlock(
 @Serializable data class StockGrid(val sections: List<GridSection> = emptyList())
 @Serializable data class GridEntry(val wcProductId: Int, val column: String, val qty: Int)
 @Serializable data class GridRequest(val mode: String, val entries: List<GridEntry>, val apply: Boolean = false)
-@Serializable data class OrdersAttention(val waitingForDriver: Int = 0, val phoneWaiting: Int = 0, val total: Int = 0, val latestAt: String? = null)
+@Serializable data class OrdersAttention(val waitingForDriver: Int = 0, val phoneWaiting: Int = 0, val total: Int = 0, val latestAt: String? = null, val deliveredNotCompleted: Int = 0)
 @Serializable data class StockImportError(val row: Int, val text: String)
 @Serializable data class StockImportResult(val applied: Boolean = false, val lines: List<StockImportLine> = emptyList(), val errors: List<StockImportError> = emptyList())
+
+// 0.6.6: undo a Google Sheet read, swap an item on an order, complete every delivered order.
+@Serializable data class SheetUndoResult(val undone: Int = 0, val at: String? = null, val sheet: DriverSheet)
+@Serializable data class SwapItemRequest(val wcLineItemId: Int, val wcProductId: Int, val wcVariationId: Int, val quantity: Int)
+@Serializable data class SwapItemResult(val text: String = "")
+@Serializable data class CompleteAllResult(val completed: Int = 0, val failed: Int = 0, val orders: List<String> = emptyList(), val retrying: List<String> = emptyList())

@@ -16,6 +16,7 @@ describe('WooCommerce REST integration (fake store)', () => {
   const orders = new Map<number, ReturnType<typeof wooOrder>>();
   const variationStock = new Map<number, string>([[601, 'instock']]);
   let failNextPut = false;
+  let putCount = 0;
   const reviewed: Record<string, unknown>[] = [
     { id: 9152, number: '9152', status: 'completed', billing: { first_name: 'Jay', last_name: 'M', email: 'jay@example.com' }, meta_data: [{ key: '_omb_rv_status', value: 'pending' }, { key: '_omb_rv_data', value: { 1: { r: 5, t: 'Very consistent', n: '2 OZ FOR 200', c: 11 } } }, { key: '_omb_rv_time', value: '1797343266' }] },
     { id: 9200, number: '9200', status: 'completed', customer_id: 9001, billing: { first_name: 'Rita', last_name: 'R', email: 'rita@example.com' }, meta_data: [{ key: '_omb_rv_status', value: 'pending' }, { key: '_omb_rv_data', value: { 3: { r: 5, t: '', n: 'Strain A' } } }, { key: '_omb_rv_time', value: '1797300000' }] },
@@ -54,7 +55,15 @@ describe('WooCommerce REST integration (fake store)', () => {
           if (body.status) o.status = body.status;
           if (body.shipping) (o as unknown as Record<string, unknown>).shipping = { ...((o as unknown as Record<string, Record<string, string>>).shipping ?? {}), ...body.shipping };
           if (body.billing) (o as unknown as Record<string, unknown>).billing = { ...((o as unknown as Record<string, Record<string, string>>).billing ?? {}), ...body.billing };
-          o.date_modified_gmt = '2026-12-13T12:00:00';
+          if (body.line_items) {
+            const li = (o as unknown as { line_items: Record<string, unknown>[] }).line_items;
+            const template = { ...li[0] };
+            for (const x of body.line_items as Record<string, unknown>[]) {
+              if (x.id && x.quantity === 0) li.splice(li.findIndex((y) => y.id === x.id), 1);
+              else if (!x.id) li.push({ ...template, ...x, total_tax: '0.00', subtotal_tax: '0.00', taxes: [], id: 7000 + li.length, name: 'Strain A - 1/4 OZ', variation_id: x.variation_id ?? 0, meta_data: [], price: Number(x.total) / Number(x.quantity) });
+            }
+          }
+          o.date_modified_gmt = new Date(Date.UTC(2026, 11, 13, 12, 0, ++putCount)).toISOString().slice(0, 19);
         }
         return json(200, o);
       }
@@ -196,6 +205,36 @@ describe('WooCommerce REST integration (fake store)', () => {
     const notes = await h.prisma.orderNote.findMany({ where: { orderId: o.id } });
     expect(notes.some((n) => n.body.startsWith('Address changed:'))).toBe(true);
     await h.http().post(`/orders/${o.id}/address`).set(auth(h.tokens.admin)).send({ address1: 'x', city: 'T' }).expect(400);
+  });
+
+  it('swaps an item that ran out for another product, at the same price, on the website and in the app', async () => {
+    const o = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2002 }, include: { items: true } });
+    const line = o.items[0];
+    const r = await h.http().post(`/orders/${o.id}/items/swap`).set(auth(h.tokens.admin)).send({ wcLineItemId: line.wcLineItemId, wcProductId: 501, wcVariationId: 601, quantity: 1 }).expect(200);
+    expect(r.body.text).toMatch(/^Item changed: .* → Strain A - 1\/4 OZ × 1$/);
+    const put = calls.filter((c) => c.method === 'PUT' && c.path === 'orders/2002').pop()!;
+    expect((put.body as { line_items: unknown }).line_items).toEqual([{ id: line.wcLineItemId, quantity: 0 }, { product_id: 501, variation_id: 601, quantity: 1, subtotal: line.subtotal.toFixed(2), total: line.total.toFixed(2) }]);
+    const items = await h.prisma.orderItemCache.findMany({ where: { orderId: o.id } });
+    expect(items.some((i) => i.wcLineItemId === line.wcLineItemId)).toBe(false);
+    expect(items.some((i) => i.wcProductId === 501 && i.wcVariationId === 601)).toBe(true);
+    expect(calls.some((c) => c.method === 'POST' && c.path === 'orders/2002/notes' && String((c.body as { note?: string }).note).startsWith('Item changed:'))).toBe(true);
+    // A variable product needs a size; the driver's role cannot do it.
+    await h.http().post(`/orders/${o.id}/items/swap`).set(auth(h.tokens.admin)).send({ wcLineItemId: items[0].wcLineItemId, wcProductId: 501, wcVariationId: 0, quantity: 1 }).expect(400);
+    await h.http().post(`/orders/${o.id}/items/swap`).set(auth(h.tokens.driver)).send({ wcLineItemId: items[0].wcLineItemId, wcProductId: 501, wcVariationId: 601, quantity: 1 }).expect(403);
+  });
+
+  it('completes every order the drivers marked delivered, and only those', async () => {
+    const o = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2001 }, include: { deliveryJob: true } });
+    // Re-open the order (an earlier test completed it) so the drivers' delivery is the only thing left.
+    orders.get(2001)!.status = 'processing';
+    await h.prisma.orderCache.update({ where: { id: o.id }, data: { status: 'processing' } });
+    await h.prisma.deliveryJob.update({ where: { id: o.deliveryJob!.id }, data: { status: 'DELIVERED' } });
+    expect((await h.http().get('/orders/attention').set(auth(h.tokens.admin)).expect(200)).body.deliveredNotCompleted).toBe(1);
+    const r = await h.http().post('/orders/complete-delivered').set(auth(h.tokens.admin)).expect(200);
+    expect(r.body).toMatchObject({ completed: 1, failed: 0, orders: [o.wcOrderNumber] });
+    expect(orders.get(2001)!.status).toBe('completed');
+    expect(orders.get(2002)!.status).not.toBe('completed');
+    expect((await h.http().get('/orders/attention').set(auth(h.tokens.admin)).expect(200)).body.deliveredNotCompleted).toBe(0);
   });
 
   it('shows order reviews as the website has them (approved there, +5 points); the app does not give points', async () => {

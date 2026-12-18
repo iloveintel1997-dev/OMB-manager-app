@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.automirrored.filled.Undo
+import com.omybuds.manager.ui.theme.OmbWarn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,6 +98,7 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
     var lowOnly by rememberSaveable { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
+    var undoing by remember { mutableStateOf<HolderStock?>(null) }
     val scope = rememberCoroutineScope()
     LoadView(loader) { data ->
         val q = query.trim()
@@ -110,7 +113,9 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
                                 val r = api.syncAllSheets()
                                 loader.reload()
                                 val bad = r.results.count { it.status == "error" }
-                                tf("Read %s Google Sheets.", r.results.size) + if (bad > 0) " " + tf("%s could not be read.", bad) else ""
+                                val changed = r.results.count { it.status == "updated" }
+                                tf("Read %s Google Sheets.", r.results.size) + (if (bad > 0) " " + tf("%s could not be read.", bad) else "") +
+                                    (if (changed > 0) "\n" + tf("%s changed. Pressed by mistake? Tap Undo on that driver.", changed) else " " + t("Nothing changed."))
                             } catch (e: Exception) { e.userMessage() }
                             syncing = false
                         }
@@ -136,17 +141,28 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
             if (data.holders.isEmpty()) item { EmptyBox(t("No driver has stock yet. Open a driver to add stock or link their Google Sheet.")) }
             items(data.holders, key = { it.holderId }) { h ->
                 val lines = h.lines.filter { (q.isBlank() || it.name.contains(q, ignoreCase = true)) && (!lowOnly || isLow(it)) }
-                if ((q.isBlank() && !lowOnly) || lines.isNotEmpty()) HolderCard(h, lines, lowOnly) { onOpenDriver(h.holderId) }
+                if ((q.isBlank() && !lowOnly) || lines.isNotEmpty()) HolderCard(h, lines, lowOnly, onUndo = if (canEdit && h.googleSheet?.undoAt != null) ({ undoing = h }) else null) { onOpenDriver(h.holderId) }
             }
 
             item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+    undoing?.let { h ->
+        val at = h.googleSheet?.undoAt ?: return@let
+        UndoSyncDialog(at, onDismiss = { undoing = null }) {
+            undoing = null
+            syncing = true
+            scope.launch {
+                message = try { val r = api.undoSheetSync(h.holderId); loader.reload(); tf("Undone for %s: %s lines are back to before the read of %s.", h.team.joinToString(" & ") { it.name }, r.undone, Fmt.dateTime(at)) } catch (e: Exception) { e.userMessage() }
+                syncing = false
+            }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HolderCard(h: HolderStock, lines: List<HolderLine>, lowOnly: Boolean, onOpen: () -> Unit) {
+private fun HolderCard(h: HolderStock, lines: List<HolderLine>, lowOnly: Boolean, onUndo: (() -> Unit)?, onOpen: () -> Unit) {
     val low = h.lines.filter { isLow(it) }
     val shown = lines
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -176,6 +192,10 @@ private fun HolderCard(h: HolderStock, lines: List<HolderLine>, lowOnly: Boolean
                     }
                     Icon(Icons.Default.ChevronRight, null, tint = Color.White)
                 }
+            }
+            if (onUndo != null) Row(Modifier.fillMaxWidth().background(OmbWarn.copy(alpha = 0.10f)).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tf("Last sync changed stock · %s", h.googleSheet?.undoAt?.let { Fmt.dateTime(it) } ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(16.dp), tint = OmbWarn); Text(" " + t("Undo"), color = OmbWarn) }
             }
             if (shown.isEmpty()) Text(if (lowOnly) "✓ " + t("Nothing low: every line has 3 or more.") else t("No stock on this sheet yet."), style = MaterialTheme.typography.bodySmall, color = StockColors.Ok, modifier = Modifier.padding(14.dp))
             // One line per product, its sizes as coloured counts.

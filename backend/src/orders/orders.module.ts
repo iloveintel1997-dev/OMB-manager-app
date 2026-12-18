@@ -38,6 +38,9 @@ const addressSchema = z.object({
   phone: z.string().trim().max(40).optional(),
 });
 const addrLine = (a: Record<string, string> | null | undefined) => (a ? [a.address_1, a.address_2, a.city, a.postcode].filter(Boolean).join(', ') : '');
+/** Driver marked it delivered; the order is not completed on the website yet. */
+const DELIVERED_OPEN = { status: { in: ['processing', 'on-hold'] }, deliveryJob: { status: 'DELIVERED' as const } };
+const swapSchema = z.object({ wcLineItemId: z.number().int().positive(), wcProductId: z.number().int().positive(), wcVariationId: z.number().int().min(0), quantity: z.number().int().min(1).max(100) });
 const statusSchema = z.object({ status: z.enum(STAFF_SETTABLE_STATUSES), reason: z.string().max(255).optional() });
 
 @Controller('orders')
@@ -119,6 +122,51 @@ export class OrdersController {
   }
 
   /**
+   * Swaps an item of an open order for another product (Paul, 2026-12-18: the item ran out before it was marked out of
+   * stock). Saved on the website first, at the same price as the line it replaces, so the order total does not change;
+   * then the app's copy follows, so the new item is what the delivery takes from stock. Not for delivered orders.
+   */
+  @Post(':id/items/swap')
+  @HttpCode(200)
+  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
+  async swapItem(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number, @Body(new ZodPipe(swapSchema)) b: z.infer<typeof swapSchema>) {
+    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to WooCommerce is not enabled yet');
+    const order = await this.prisma.orderCache.findUnique({ where: { id }, include: { items: true, deliveryJob: { select: { id: true, status: true, driver: { select: { name: true, userId: true } } } } } });
+    if (!order) throw new NotFoundException();
+    if (!['processing', 'on-hold', 'pending'].includes(order.status) || order.deliveryJob?.status === 'DELIVERED') throw new BadRequestException('Only open orders that are not delivered yet can change their items');
+    const line = order.items.find((l) => l.wcLineItemId === b.wcLineItemId);
+    if (!line) throw new NotFoundException('This item is not on the order');
+    if (line.isBundleContainer || line.parentLineItemId) throw new BadRequestException('Items inside a bundle cannot be swapped here; change the order on the website');
+    const product = await this.prisma.productCache.findUnique({ where: { wcProductId: b.wcProductId }, include: { variations: { select: { wcVariationId: true, attributes: true } } } });
+    if (!product) throw new BadRequestException('Unknown product');
+    if (product.variations.length && !product.variations.some((v) => v.wcVariationId === b.wcVariationId)) throw new BadRequestException('Pick a size of this product');
+    if (!product.variations.length && b.wcVariationId !== 0) throw new BadRequestException('This product has no sizes');
+    if (product.wcProductId === line.wcProductId && b.wcVariationId === line.wcVariationId && b.quantity === line.quantity) throw new BadRequestException('Nothing changed');
+    const option = (attrs: unknown) => (Array.isArray(attrs) ? (attrs as { option?: string }[]).map((a) => a.option ?? '').join(' / ') : '');
+    const newName = product.name + (b.wcVariationId ? ` - ${option(product.variations.find((v) => v.wcVariationId === b.wcVariationId)?.attributes)}` : '');
+    let updated;
+    try {
+      updated = await this.woo.updateOrderLines(order.wcOrderId, [
+        { id: line.wcLineItemId, quantity: 0 },
+        { product_id: b.wcProductId, ...(b.wcVariationId ? { variation_id: b.wcVariationId } : {}), quantity: b.quantity, subtotal: line.subtotal.toFixed(2), total: line.total.toFixed(2) },
+      ]);
+    } catch (err) {
+      throw new ServiceUnavailableException(`The website did not accept the change: ${(err as Error).message.slice(0, 160)}`);
+    }
+    await this.orderSync.apply(normalizeOrder(updated));
+    const text = `Item changed: ${line.name} × ${line.quantity} → ${newName} × ${b.quantity}`;
+    await this.woo.addOrderNote(order.wcOrderId, `${text} (Omybuds Manager)`).catch(() => undefined);
+    await this.prisma.orderNote.create({ data: { orderId: id, authorUserId: u.id, body: text.slice(0, 4000), isInternal: true } });
+    await this.audit.record({ actorUserId: u.id, action: 'order.item.swap', entityType: 'order', entityId: order.wcOrderId, before: { line: line.wcLineItemId, product: line.wcProductId, variation: line.wcVariationId, qty: line.quantity }, after: { product: b.wcProductId, variation: b.wcVariationId, qty: b.quantity } });
+    const stamp = Date.now();
+    if (order.deliveryJob?.driver?.userId) {
+      await this.notifications.notifyUser(order.deliveryJob.driver.userId, 'delivery.reassigned', `🔁 Item changed on #${order.wcOrderNumber}`, `order.swap:${id}:${stamp}:driver`, { body: text, deliveryJobId: order.deliveryJob.id });
+    }
+    const fresh = await this.prisma.orderCache.findUniqueOrThrow({ where: { id }, select: { total: true, items: { select: { wcLineItemId: true, name: true, quantity: true, total: true } } } });
+    return { text, total: fresh.total.toFixed(2), items: fresh.items.map((i) => ({ ...i, total: i.total.toFixed(2) })) };
+  }
+
+  /**
    * Red dot on the Orders tab (Paul, 2026-12-17): open orders still waiting for a driver, and phone orders not
    * delivered yet. `latestAt` lets the app tell whether anything new came in since the owner last looked.
    */
@@ -131,7 +179,29 @@ export class OrdersController {
     });
     const phone = await this.prisma.manualSale.count({ where: { status: 'PENDING', driverId: null } });
     const latest = waiting.reduce<Date | null>((m, w) => (!m || w.order.dateCreated > m ? w.order.dateCreated : m), null);
-    return { waitingForDriver: waiting.length, phoneWaiting: phone, total: waiting.length + phone, latestAt: latest?.toISOString() ?? null };
+    const delivered = await this.prisma.orderCache.count({ where: DELIVERED_OPEN });
+    return { waitingForDriver: waiting.length, phoneWaiting: phone, total: waiting.length + phone, latestAt: latest?.toISOString() ?? null, deliveredNotCompleted: delivered };
+  }
+
+  /**
+   * "Complete all" (Paul, 2026-12-18): every order the driver marked delivered but not completed yet is completed on
+   * the website, one after another, exactly like tapping Complete on each. Orders still on the road are left alone.
+   */
+  @Post('complete-delivered')
+  @HttpCode(200)
+  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
+  async completeDelivered(@CurrentUser() u: AuthUser) {
+    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to WooCommerce is not enabled yet');
+    const orders = await this.prisma.orderCache.findMany({ where: DELIVERED_OPEN, select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true }, orderBy: { dateCreated: 'asc' }, take: 100 });
+    const done: string[] = [];
+    const failed: string[] = [];
+    for (const o of orders) {
+      const j = await this.queue.enqueueJob('PUSH_ORDER_STATUS', { wcOrderId: o.wcOrderId, status: 'completed', requestedBy: u.id }, { dedupeKey: `order-complete-all:${o.wcOrderId}`, createdBy: u.id, priority: 2 });
+      await this.audit.record({ actorUserId: u.id, action: 'order.status.request', entityType: 'order', entityId: o.wcOrderId, before: { status: o.status }, after: { status: 'completed', reason: 'Complete all', jobId: j.id } });
+      const ok = await this.queue.runNow(j.id).catch(() => false);
+      (ok ? done : failed).push(o.wcOrderNumber);
+    }
+    return { completed: done.length, failed: failed.length, orders: done, retrying: failed };
   }
 
   @Get()

@@ -157,8 +157,16 @@ export async function syncGoogleSheet(db: PrismaClient, holderId: number, opts: 
       return { holderId, status: 'unchanged', changed: 0, lines: lines.size + custom.size, unmatched: unmatched.length };
     }
     const changed = await db.$transaction(async (tx) => {
-      const n = (await applySheetLines(tx, holderId, lines, { ref: `gsheet:${holderId}:${now.getTime()}`, actorUserId: opts.actorUserId ?? null, note: 'Google Sheet', replace: true })) + (await applyCustomLines(tx, holderId, custom, true));
+      const ref = `gsheet:${holderId}:${now.getTime()}`;
+      // Kept so this read can be undone (Paul, 2026-12-18: a sync pressed before the driver updated their sheet).
+      const before = await tx.driver.findUniqueOrThrow({ where: { id: holderId }, select: { sheetChangedAt: true } });
+      const customBefore = await tx.driverCustomLine.findMany({ where: { holderDriverId: holderId }, select: { name: true, size: true, quantity: true } });
+      const n = (await applySheetLines(tx, holderId, lines, { ref, actorUserId: opts.actorUserId ?? null, note: 'Google Sheet', replace: true })) + (await applyCustomLines(tx, holderId, custom, true));
       await tx.driver.update({ where: { id: holderId }, data: { sheetHash: hash, sheetCheckedAt: now, sheetChangedAt: now, sheetError: null, sheetUnmatched: unmatchedJson } });
+      if (n > 0) {
+        const undo: SheetUndo = { ref, at: now.toISOString(), changedAtBefore: before.sheetChangedAt?.toISOString() ?? null, custom: customBefore };
+        await tx.systemSetting.upsert({ where: { key: undoKey(holderId) }, create: { key: undoKey(holderId), value: undo as unknown as Prisma.InputJsonValue }, update: { value: undo as unknown as Prisma.InputJsonValue } });
+      }
       return n;
     });
     return { holderId, status: 'updated', changed, lines: lines.size + custom.size, unmatched: unmatched.length };
@@ -168,6 +176,52 @@ export async function syncGoogleSheet(db: PrismaClient, holderId: number, opts: 
     await db.driver.update({ where: { id: holderId }, data: { sheetCheckedAt: now, sheetError: message.slice(0, 500) } });
     return { holderId, status: 'error', changed: 0, lines: 0, unmatched: 0, error: message };
   }
+}
+
+// ── Undo the last read ──
+
+export interface SheetUndo { ref: string; at: string; changedAtBefore: string | null; custom: { name: string; size: string; quantity: number }[] }
+export const undoKey = (holderId: number) => `driverSheets.undo.${holderId}`;
+
+export async function sheetUndoInfo(db: Db, holderId: number): Promise<{ at: string } | null> {
+  const v = (await db.systemSetting.findUnique({ where: { key: undoKey(holderId) } }))?.value as SheetUndo | undefined;
+  return v ? { at: v.at } : null;
+}
+
+/**
+ * Puts the driver's stock back as it was just before the last Google Sheet read: every count that read set is
+ * reversed (deliveries taken since stay taken), lines it took off come back, and the Other items return to their
+ * counts. The sheet is not read again until the driver changes it.
+ */
+export async function undoLastSheetSync(tx: Prisma.TransactionClient, holderId: number, actorUserId: number | null): Promise<{ undone: number; at: string }> {
+  const v = (await tx.systemSetting.findUnique({ where: { key: undoKey(holderId) } }))?.value as SheetUndo | undefined;
+  if (!v) throw new SheetSyncError('There is no Google Sheet read to undo.');
+  const rows = await tx.driverPackMovement.findMany({ where: { holderDriverId: holderId, reference: { startsWith: `${v.ref}:` } }, orderBy: { id: 'asc' } });
+  const firstId = rows[0]?.id ?? 0;
+  // Lines tracked before the read (the newest sheet movement before it was not a CLEAR).
+  const prior = rows.length
+    ? await tx.driverPackMovement.findMany({ where: { holderDriverId: holderId, id: { lt: firstId }, type: { in: ['ADD', 'REMOVE', 'COUNT', 'CLEAR'] } }, orderBy: { id: 'desc' }, select: { wcProductId: true, wcVariationId: true, type: true } })
+    : [];
+  const wasTracked = new Map<string, boolean>();
+  for (const m of prior) {
+    const k = `${m.wcProductId}:${m.wcVariationId}`;
+    if (!wasTracked.has(k)) wasTracked.set(k, m.type !== 'CLEAR');
+  }
+  const net = new Map<string, number>();
+  for (const r of rows) net.set(`${r.wcProductId}:${r.wcVariationId}`, (net.get(`${r.wcProductId}:${r.wcVariationId}`) ?? 0) + r.quantityDelta);
+  const data: Prisma.DriverPackMovementCreateManyInput[] = [];
+  for (const [k, d] of net) {
+    const [p, vId] = k.split(':').map(Number);
+    const tracked = wasTracked.get(k) ?? false;
+    data.push({ holderDriverId: holderId, wcProductId: p, wcVariationId: vId, type: tracked ? 'COUNT' : 'CLEAR', quantityDelta: -d, reference: `undo:${v.ref}:${k}`.slice(0, 160), actorUserId, note: 'Google Sheet read undone' });
+  }
+  if (data.length) await tx.driverPackMovement.createMany({ data, skipDuplicates: true });
+  await tx.driverCustomLine.deleteMany({ where: { holderDriverId: holderId } });
+  if (v.custom.length) await tx.driverCustomLine.createMany({ data: v.custom.map((c) => ({ holderDriverId: holderId, ...c })) });
+  // Keep the sheet's hash: the same sheet is not applied again until the driver edits it.
+  await tx.driver.update({ where: { id: holderId }, data: { sheetChangedAt: v.changedAtBefore ? new Date(v.changedAtBefore) : null } });
+  await tx.systemSetting.delete({ where: { key: undoKey(holderId) } });
+  return { undone: data.length, at: v.at };
 }
 
 /** Every linked sheet, one after another (a handful of drivers; each read is one small download). */

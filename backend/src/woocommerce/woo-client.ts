@@ -158,6 +158,11 @@ export class WooClient {
     return parseWooOrder(await this.request('PUT', `orders/${id}`, { shipping, ...(phone ? { billing: { phone } } : {}) }));
   }
 
+  /** Replaces order lines (Paul, 2026-12-18: an item ran out, the owner gives the customer another one). Quantity 0 removes a line. */
+  async updateOrderLines(id: number, lineItems: Record<string, unknown>[]): Promise<WooOrder> {
+    return parseWooOrder(await this.request('PUT', `orders/${id}`, { line_items: lineItems }));
+  }
+
   async addOrderNote(id: number, note: string, customerNote = false): Promise<{ id: number }> {
     return (await this.request('POST', `orders/${id}/notes`, { note, customer_note: customerNote })) as { id: number };
   }

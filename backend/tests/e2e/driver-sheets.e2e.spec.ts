@@ -305,14 +305,27 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     expect(await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher })).toMatchObject({ status: 'updated', changed: 1 });
     s = await sheet();
     expect(cell(s, 1200, 1201)).toMatchObject({ qty: 12 });
-    expect((s as unknown as { googleSheet: { error: string | null } }).googleSheet).toMatchObject({ error: null });
+    expect((s as unknown as { googleSheet: { error: string | null; undoAt: string | null } }).googleSheet).toMatchObject({ error: null, undoAt: expect.any(String) });
+    // Read too early (the driver had not updated the sheet yet): undo puts the stock back as it was, deliveries kept.
+    const undone = (await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet/undo`, {}).expect(200)).body;
+    expect(undone.undone).toBe(1);
+    s = await sheet();
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 5, onSheet: true });
+    expect(s.sections.find((x) => x.title === 'Other items')!.rows).toEqual([expect.objectContaining({ name: 'ROSIN HASH 3G', total: 1 })]);
+    expect((s as unknown as { googleSheet: { undoAt: string | null } }).googleSheet.undoAt).toBeNull();
+    await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet/undo`, {}).expect(400);
+    // The same sheet is not applied again by a Sync tap or the 30-minute read, until the driver edits it.
+    const again = (await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet/sync`, {}).expect(200)).body;
+    expect(again.result.status).not.toBe('updated');
+    expect(await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher })).toMatchObject({ status: 'unchanged' });
+    expect(cell(await sheet(), 1200, 1201)).toMatchObject({ qty: 5 });
     // Not shared: Google answers with a sign-in page; nothing changes and the reason shows.
     const privateFetch = (async () => new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })) as unknown as typeof fetch;
     expect(await syncGoogleSheet(h.prisma, h.driverIds.driver, { fetcher: privateFetch, force: true })).toMatchObject({ status: 'error' });
     s = await sheet();
-    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 12 });
+    expect(cell(s, 1200, 1201)).toMatchObject({ qty: 5 });
     expect((s as unknown as { googleSheet: { error: string } }).googleSheet.error).toMatch(/not shared/);
-    expect(calls).toBe(3);
+    expect(calls).toBe(4);
     await post(`/drivers/${h.driverIds.driver}/inventory/google-sheet`, { url: null }).expect(200);
     expect((await sheet() as unknown as { googleSheet: unknown }).googleSheet).toBeNull();
   });

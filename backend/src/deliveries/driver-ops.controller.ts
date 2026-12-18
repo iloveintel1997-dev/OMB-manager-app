@@ -8,7 +8,7 @@ import { P } from '../common/permissions';
 import { idParam, parseIdempotencyKey, ZodPipe } from '../common/validation';
 import { packBalances, packsForOrders, shareOf, sizeRank, trackedLines } from '../inventory/driver-packs';
 import { loadCatalog, shortSize } from '../inventory/driver-catalog';
-import { applyCustomLines, applySheetLines, buildSheetLines, googleSheetId, SheetSyncError, sortLines, syncGoogleSheet } from '../inventory/driver-sheet-sync';
+import { applyCustomLines, applySheetLines, buildSheetLines, googleSheetId, sheetUndoInfo, SheetSyncError, sortLines, syncGoogleSheet, undoLastSheetSync } from '../inventory/driver-sheet-sync';
 import { computeShift, currentShiftStart } from './driver-shift';
 
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
@@ -129,7 +129,7 @@ export class DriverOpsController {
         ),
       );
       if (!lines.length && !v.googleSheet) continue;
-      out.push({ holderId: h, group: groupOf.get(h) ?? null, share: v.share, team: v.team, totals: v.totals, googleSheet: v.googleSheet ? { checkedAt: v.googleSheet.checkedAt, changedAt: v.googleSheet.changedAt, error: v.googleSheet.error } : null, lines });
+      out.push({ holderId: h, group: groupOf.get(h) ?? null, share: v.share, team: v.team, totals: v.totals, googleSheet: v.googleSheet ? { checkedAt: v.googleSheet.checkedAt, changedAt: v.googleSheet.changedAt, error: v.googleSheet.error, undoAt: v.googleSheet.undoAt } : null, lines });
     }
     return { holders: out };
   }
@@ -141,7 +141,8 @@ export class DriverOpsController {
   async syncAllSheets(@CurrentUser() u: AuthUser) {
     const holders = await this.prisma.driver.findMany({ where: { sheetUrl: { not: null }, employmentStatus: { not: 'TERMINATED' } }, select: { id: true } });
     const results = [];
-    for (const h of holders) results.push(await syncGoogleSheet(this.prisma, h.id, { force: true, actorUserId: u.id }));
+    // Applied only where the sheet really changed, so a tap on Sync never wipes the day's deliveries (Paul, 2026-12-18).
+    for (const h of holders) results.push(await syncGoogleSheet(this.prisma, h.id, { actorUserId: u.id }));
     return { results, ...(await this.overview()) };
   }
 
@@ -298,15 +299,33 @@ export class DriverOpsController {
     return { result, sheet: await this.sheetView(id) };
   }
 
-  /** Reads the linked Google Sheet now and applies it (also when it did not change). */
+  /** Reads the linked Google Sheet now; applies it only when it changed since the last read. */
   @Post('drivers/:id/inventory/google-sheet/sync')
   @HttpCode(200)
   @RequirePermissions(P.INVENTORY_APPROVE)
   async syncSheetNow(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
     const d = await this.driver(id);
     const holder = d.stockHolderId ?? d.id;
-    const result = await syncGoogleSheet(this.prisma, holder, { force: true, actorUserId: u.id });
+    const result = await syncGoogleSheet(this.prisma, holder, { actorUserId: u.id });
     return { result, sheet: await this.sheetView(id) };
+  }
+
+  /** Undoes the last Google Sheet read for this driver's stock (e.g. read before the driver had updated the sheet). */
+  @Post('drivers/:id/inventory/google-sheet/undo')
+  @HttpCode(200)
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async undoSheetSync(@CurrentUser() u: AuthUser, @Param('id', new ZodPipe(idParam)) id: number) {
+    const d = await this.driver(id);
+    const holder = d.stockHolderId ?? d.id;
+    let r: { undone: number; at: string };
+    try {
+      r = await this.prisma.$transaction((tx) => undoLastSheetSync(tx, holder, u.id));
+    } catch (e) {
+      if (e instanceof SheetSyncError) throw new BadRequestException(e.message);
+      throw e;
+    }
+    await this.audit.record({ actorUserId: u.id, action: 'driver.sheet.undo', entityType: 'driver', entityId: holder, after: r });
+    return { ...r, sheet: await this.sheetView(id) };
   }
 
   // ── Driver's own view ──
@@ -440,7 +459,7 @@ export class DriverOpsController {
       totals: { packs, products: catalog.length + customProducts, low },
       updatedAt: last?.createdAt.toISOString() ?? null,
       googleSheet: holder?.sheetUrl
-        ? { url: holder.sheetUrl, checkedAt: holder.sheetCheckedAt?.toISOString() ?? null, changedAt: holder.sheetChangedAt?.toISOString() ?? null, error: holder.sheetError, unmatched: Array.isArray(holder.sheetUnmatched) ? holder.sheetUnmatched : [] }
+        ? { url: holder.sheetUrl, checkedAt: holder.sheetCheckedAt?.toISOString() ?? null, changedAt: holder.sheetChangedAt?.toISOString() ?? null, error: holder.sheetError, unmatched: Array.isArray(holder.sheetUnmatched) ? holder.sheetUnmatched : [], undoAt: (await sheetUndoInfo(this.prisma, holderId))?.at ?? null }
         : null,
       sections: [...sections.values()]
         .sort((a, c) => sectionRank(a.title) - sectionRank(c.title) || a.title.localeCompare(c.title))

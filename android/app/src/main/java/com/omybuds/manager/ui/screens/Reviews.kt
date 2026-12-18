@@ -80,6 +80,25 @@ fun ReviewsScreen(api: OmbApi, me: com.omybuds.manager.data.api.Me, onOpenCustom
     var busy by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var rejecting by remember { mutableStateOf<OrderReviewItem?>(null) }
+    var askAll by remember { mutableStateOf<List<OrderReviewItem>?>(null) }
+    var allProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) } // done, of
+    // "Approve all" (Paul, 2026-12-18): one after another through the website's own approval, so each customer gets
+    // their points once, exactly as approving one by one.
+    fun approveAll(list: List<OrderReviewItem>) {
+        allProgress = 0 to list.size
+        scope.launch {
+            var ok = 0
+            val failed = mutableListOf<String>()
+            list.forEachIndexed { i, r ->
+                try { api.approveOrderReview(r.wcOrderId); acted = acted + (r.wcOrderId to "approved"); ok++ } catch (e: Exception) { failed += "#" + r.orderNumber }
+                allProgress = (i + 1) to list.size
+            }
+            message = tf("%s reviews approved. Points added on the website.", ok) + if (failed.isNotEmpty()) " " + tf("Not approved: %s. Try them again.", failed.joinToString(", ")) else ""
+            allProgress = null
+            fresh = true
+            loader.reload()
+        }
+    }
     fun act(r: OrderReviewItem, approve: Boolean) {
         busy = r.wcOrderId
         scope.launch {
@@ -114,6 +133,15 @@ fun ReviewsScreen(api: OmbApi, me: com.omybuds.manager.data.api.Me, onOpenCustom
                                 colors = ButtonDefaults.textButtonColors(contentColor = Color.White), modifier = Modifier.padding(top = 4.dp),
                             ) { Icon(Icons.Filled.OpenInNew, null, Modifier.size(16.dp)); Text(" " + t("Open the website page"), style = MaterialTheme.typography.labelMedium) }
                         }
+                        val waiting = loaded.reviews.filter { it.status == "pending" && acted[it.wcOrderId] == null }
+                        if (canAct && waiting.size > 1) Button(
+                            onClick = { askAll = waiting }, enabled = allProgress == null && busy == null,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = OmbGreen),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        ) {
+                            val pr = allProgress
+                            Text(if (pr != null) tf("Approving %s of %s…", pr.first, pr.second) else tf("Approve all (%s)", waiting.size), fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -140,6 +168,22 @@ fun ReviewsScreen(api: OmbApi, me: com.omybuds.manager.data.api.Me, onOpenCustom
             text = { Text(t("The review is not published (it goes to the website's trash) and the customer gets no points. This cannot be approved later.")) },
             confirmButton = { TextButton(onClick = { rejecting = null; act(r, false) }) { Text(t("Reject"), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { rejecting = null }) { Text(t("Keep")) } },
+        )
+    }
+    askAll?.let { list ->
+        val points = list.sumOf { it.points }
+        AlertDialog(
+            onDismissRequest = { askAll = null },
+            title = { Text(tf("Approve all %s reviews?", list.size)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tf("Each review is published on the website and its customer gets their points once (%s points in all).", points))
+                    Text(list.take(8).joinToString("\n") { "• #" + it.orderNumber + " · " + (it.customer ?: "—") }, style = MaterialTheme.typography.bodySmall)
+                    if (list.size > 8) Text(tf("and %s more", list.size - 8), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { Button(onClick = { askAll = null; approveAll(list) }, colors = ButtonDefaults.buttonColors(containerColor = OmbGreen)) { Text(t("Approve all")) } },
+            dismissButton = { TextButton(onClick = { askAll = null }) { Text(t("Cancel")) } },
         )
     }
 }

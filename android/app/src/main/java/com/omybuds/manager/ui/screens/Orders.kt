@@ -2,6 +2,8 @@ package com.omybuds.manager.ui.screens
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -152,16 +154,18 @@ private fun SourceSwitch(source: String, onPick: (String) -> Unit) {
         Row(Modifier.padding(3.dp)) {
             listOf("all" to "All orders", "website" to "Website", "phone" to "Phone & message").forEach { (v, l) ->
                 val on = source == v
+                val tint = sourceColor(v)
                 Surface(
-                    shape = RoundedCornerShape(50), color = if (on) MaterialTheme.colorScheme.surface else Color.Transparent,
+                    shape = RoundedCornerShape(50), color = if (on) tint ?: MaterialTheme.colorScheme.surface else Color.Transparent,
                     shadowElevation = if (on) 1.dp else 0.dp,
                     modifier = Modifier.weight(1f).height(34.dp).clickable { onPick(v) },
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        if (tint != null && !on) Box(Modifier.size(8.dp).background(tint, androidx.compose.foundation.shape.CircleShape))
                         Text(
-                            t(l), style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                            (if (tint != null && !on) " " else "") + t(l), style = MaterialTheme.typography.labelLarge, maxLines = 1,
                             fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when { on && tint != null -> Color.White; on -> MaterialTheme.colorScheme.onSurface; else -> tint ?: MaterialTheme.colorScheme.onSurfaceVariant },
                         )
                     }
                 }
@@ -169,6 +173,10 @@ private fun SourceSwitch(source: String, onPick: (String) -> Unit) {
         }
     }
 }
+
+/** Website orders are green, phone / message orders blue: the switch, the row stripes and the phone row tint. */
+internal val PhoneBlue = Color(0xFF2F6FA5)
+private fun sourceColor(source: String): Color? = when (source) { "website" -> OmbGreen; "phone" -> PhoneBlue; else -> null }
 
 /** A row of the combined list: a website order or a phone / message order. */
 private sealed interface OrderEntry {
@@ -223,6 +231,39 @@ private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePho
     // Days the owner opened or closed by hand; by default today and yesterday are open, older days folded.
     val toggled = remember { androidx.compose.runtime.mutableStateMapOf<java.time.LocalDate, Boolean>() }
     var openPhone by remember { mutableStateOf<Int?>(null) }
+    val canComplete = me.can(Perm.ORDERS_UPDATE_STATUS)
+    val attention = rememberLoader("orders-complete-all", canComplete) { if (!canComplete) null else runCatching { api.ordersAttention() }.getOrNull() }
+    val deliveredOpen = (attention.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.deliveredNotCompleted ?: 0
+    var askCompleteAll by remember { mutableStateOf(false) }
+    var completingAll by remember { mutableStateOf(false) }
+    var askPhone by remember { mutableStateOf<com.omybuds.manager.data.api.ManualSale?>(null) }
+    fun completePhone(s: com.omybuds.manager.data.api.ManualSale) {
+        delivering = s.id
+        scope.launch {
+            message = try {
+                val r = api.deliverManualSale(s.id)
+                phone.reload()
+                tf("%s delivered. Stock updated.", s.number) + (r.stockSummary?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
+            } catch (x: Exception) { x.userMessage() }
+            delivering = null
+        }
+    }
+    if (askCompleteAll) CompleteAllDialog(deliveredOpen, onDismiss = { askCompleteAll = false }) {
+        askCompleteAll = false
+        completingAll = true
+        scope.launch {
+            message = try {
+                val r = api.completeDelivered()
+                loader.reload(); attention.reload()
+                tf("%s orders completed on the website.", r.completed) + if (r.failed > 0) " " + tf("%s will retry automatically: %s", r.failed, r.retrying.joinToString(", ") { "#$it" }) else ""
+            } catch (x: Exception) { x.userMessage() }
+            completingAll = false
+        }
+    }
+    askPhone?.let { s ->
+        val names = (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
+        CompletePhoneDialog(s.number, names[s.driverId], onDismiss = { askPhone = null }) { askPhone = null; completePhone(s) }
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (searching || submitted.isNotEmpty()) OutlinedTextField(
@@ -242,6 +283,23 @@ private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePho
                 }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) }
+            if (deliveredOpen > 0) Card(
+                shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = CompleteOrange.copy(alpha = 0.12f)),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+            ) {
+                Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tf("%s delivered, not completed yet", deliveredOpen), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { askCompleteAll = true }, enabled = !completingAll,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CompleteOrange),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        if (completingAll) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Icon(Icons.Default.DoneAll, null, Modifier.size(18.dp))
+                        Text(" " + tf("Complete all (%s)", deliveredOpen))
+                    }
+                }
+            }
             LoadView(loader) { page ->
                 val phoneList = (phone.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
                 val names = (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value.orEmpty()
@@ -270,20 +328,13 @@ private fun WebsiteOrders(api: OmbApi, me: Me, onOpen: (Int) -> Unit, includePho
                                     is OrderEntry.Phone -> if (openPhone == e.s.id) Column {
                                         ManualSaleCard(
                                             e.s, canEdit = false, driverName = names[e.s.driverId], delivering = delivering == e.s.id,
-                                            onDeliver = if (canPhoneOrder) ({
-                                                delivering = e.s.id
-                                                scope.launch {
-                                                    message = try {
-                                                        val r = api.deliverManualSale(e.s.id)
-                                                        phone.reload()
-                                                        tf("%s delivered. Stock updated.", e.s.number) + (r.stockSummary?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: "")
-                                                    } catch (x: Exception) { x.userMessage() }
-                                                    delivering = null
-                                                }
-                                            }) else null,
+                                            onDeliver = if (canPhoneOrder) ({ askPhone = e.s }) else null,
                                         ) {}
                                         TextButton(onClick = { openPhone = null }, modifier = Modifier.padding(horizontal = 16.dp)) { Text(t("Show less")) }
-                                    } else PhoneOrderRow(e.s, time, names[e.s.driverId]) { openPhone = e.s.id }
+                                    } else PhoneOrderRow(
+                                        e.s, time, names[e.s.driverId], completing = delivering == e.s.id,
+                                        onComplete = if (canPhoneOrder && e.s.status == "PENDING") ({ askPhone = e.s }) else null,
+                                    ) { openPhone = e.s.id }
                                 }
                             }
                         }
@@ -360,7 +411,8 @@ private fun OrderRow(o: OrderSummary, time: String, onClick: () -> Unit) {
             Box(Modifier.width(4.dp).fillMaxHeight().background(stripe))
             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("#${o.wcOrderNumber}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = OmbGreen)
+                    Text(" #${o.wcOrderNumber}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
                         "  " + (o.customerName ?: "—"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
@@ -388,19 +440,20 @@ private fun OrderRow(o: OrderSummary, time: String, onClick: () -> Unit) {
 
 /** A phone / message order folded to two lines; tap shows the full card. */
 @Composable
-private fun PhoneOrderRow(s: com.omybuds.manager.data.api.ManualSale, time: String, driverName: String?, onClick: () -> Unit) {
+private fun PhoneOrderRow(s: com.omybuds.manager.data.api.ManualSale, time: String, driverName: String?, completing: Boolean = false, onComplete: (() -> Unit)? = null, onClick: () -> Unit) {
     val voided = s.status == "VOIDED"
     val waiting = s.status == "PENDING"
-    val stripe = when { voided -> MaterialTheme.colorScheme.error; waiting -> Color(0xFFF57C00); else -> Color(0xFF2F6FA5) }
+    val stripe = when { voided -> MaterialTheme.colorScheme.error; waiting -> CompleteOrange; else -> PhoneBlue }
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onClick), shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp),
+        // A light blue card so phone / message orders stand apart from website orders (white, green stripe).
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, PhoneBlue, 0.08f)), elevation = CardDefaults.cardElevation(1.dp),
     ) {
         Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
-            Box(Modifier.width(4.dp).fillMaxHeight().background(stripe))
+            Box(Modifier.width(5.dp).fillMaxHeight().background(PhoneBlue))
             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Call, null, Modifier.size(14.dp), tint = Color(0xFF2F6FA5))
+                    Icon(Icons.Default.Call, null, Modifier.size(14.dp), tint = PhoneBlue)
                     Text(" " + s.number, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
                         "  " + (s.customerName ?: s.customerPhone ?: "—"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
@@ -423,6 +476,14 @@ private fun PhoneOrderRow(s: com.omybuds.manager.data.api.ManualSale, time: Stri
                     )
                     Spacer(Modifier.weight(1f))
                     if (s.driverId != null && driverName != null) DriverPill(s.driverId, driverName)
+                    if (onComplete != null) Button(
+                        onClick = onComplete, enabled = !completing,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CompleteOrange),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.padding(start = 6.dp).height(32.dp),
+                    ) {
+                        if (completing) CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text(t("Complete"), style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -516,6 +577,14 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
     var completing by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var pushNote by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf<com.omybuds.manager.data.api.OrderItem?>(null) }
+    swapping?.let { item ->
+        SwapItemDialog(api, o.id, o.wcOrderNumber, item, onDismiss = { swapping = null }) { text ->
+            swapping = null
+            message = text
+            reload()
+        }
+    }
 
     val job = o.deliveryJob
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -646,6 +715,8 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
             }
         }
 
+        // Owner can give the customer another product when one ran out (not after delivery, not inside a bundle).
+        val canSwap = me.can(Perm.ORDERS_UPDATE_STATUS) && o.status in setOf("processing", "on-hold", "pending") && job?.status != "DELIVERED"
         SectionCard(t("Items")) {
             o.items.forEach { i ->
                 val child = i.parentLineItemId != null
@@ -655,8 +726,15 @@ private fun OrderDetailBody(api: OmbApi, me: Me, o: OrderDetail, reload: () -> U
                     }
                     Text((if (child) "↳ " else "") + i.name, modifier = Modifier.weight(1f).padding(start = 10.dp), style = if (child) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
                     if (i.isBundleContainer || !child) Text(Fmt.money(i.total), fontWeight = FontWeight.Medium)
+                    if (canSwap && !child && !i.isBundleContainer && i.wcLineItemId != 0) IconButton(onClick = { swapping = i }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.SwapHoriz, t("Change item"), tint = OmbGreen, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
+            if (canSwap && o.items.any { it.parentLineItemId == null && !it.isBundleContainer }) Text(
+                t("Item ran out? Tap ⇄ to give the customer another product."),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+            )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             KeyValue(t("Subtotal"), Fmt.money(o.subtotal))
             if (Fmt.moneyValue(o.discountTotal).signum() != 0) KeyValue(t("Discounts"), "−" + Fmt.money(o.discountTotal))
