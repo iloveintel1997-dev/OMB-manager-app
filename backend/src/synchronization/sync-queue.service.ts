@@ -15,6 +15,7 @@ import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 import { GRAM_SCALE, poolFactor, reservedByItem } from '../inventory/stock-units';
 import { env } from '../config/env';
 import { syncWebsiteCities } from '../deliveries/website-cities';
+import { syncAllGoogleSheets } from '../inventory/driver-sheet-sync';
 import { parseWooOrder, WooApiError, WooClient, WooOrderDataError } from '../woocommerce/woo-client';
 import { wooOrderSchema, wooProductSchema, wooCustomerSchema, wooGmt } from '../woocommerce/woo-schemas';
 import { normalizeOrder } from '../woocommerce/order-mapper';
@@ -91,7 +92,11 @@ export class SyncQueueService {
         this.log.warn(`stock status compare failed: ${err instanceof Error ? err.message : err}`);
       }
     }
-    // Drivers' Google Sheets are no longer read (2026-12-17: one main stock kept by the admin).
+    // Drivers' Google Sheets (back on 2026-12-18): read every 30 minutes, as a job so a slow download never holds up this tick.
+    if (Date.now() < deadline) {
+      const linked = await this.prisma.driver.count({ where: { sheetUrl: { not: null } } });
+      if (linked) await this.enqueueJob('SYNC_DRIVER_SHEETS', {}, { dedupeKey: `driver-sheets:${Math.floor(now.getTime() / 1_800_000)}`, priority: 6 });
+    }
     // 9:15 PM Toronto: remind admins to finish the day's open orders; 9:30 PM: the daily report by email.
     if (Date.now() < deadline) {
       const clock = torontoClock(now);
@@ -288,8 +293,12 @@ export class SyncQueueService {
       case 'RECONCILE_ORDERS':
         await this.reconcileOrders({ sinceDays: typeof p.sinceDays === 'number' ? p.sinceDays : undefined });
         return;
-      case 'SYNC_DRIVER_SHEETS':
-        return; // retired: drivers' sheets are no longer read
+      case 'SYNC_DRIVER_SHEETS': {
+        const r = await syncAllGoogleSheets(this.prisma);
+        const bad = r.filter((x) => x.status === 'error');
+        if (bad.length) this.log.warn(`driver sheets: ${bad.map((x) => `#${x.holderId} ${x.error}`).join('; ')}`);
+        return;
+      }
       case 'DRIVER_STOCK_REPORT': {
         const r = await runDailyReport(this.prisma, { scheduled: true, date: typeof p.date === 'string' ? p.date : undefined });
         if (r.error) this.log.warn(`daily report: ${r.error}`);

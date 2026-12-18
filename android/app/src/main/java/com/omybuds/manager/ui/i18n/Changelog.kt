@@ -10,6 +10,19 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            33, "0.6.5",
+            en = listOf(
+                "Drivers' stock is back: Inventory → \"Drivers' stock\" shows each driver's Google Sheet, read by the app every 30 minutes (or tap Sync).",
+                "A delivered order comes off the stock of the driver who delivered it; lines not on their sheet come off the main stock.",
+                "Tap a driver to see and change their stock; drivers see theirs under \"My stock\".",
+            ),
+            vi = listOf(
+                "Kho tài xế đã quay lại: Kho hàng → \"Kho tài xế\" hiện Google Sheet của từng tài xế, app tự đọc mỗi 30 phút (hoặc bấm Đồng bộ).",
+                "Đơn giao thành công được trừ vào kho của đúng tài xế đã giao; món không có trong sheet của họ thì trừ kho tổng.",
+                "Bấm vào tài xế để xem và sửa kho của họ; tài xế xem kho của mình ở mục \"Kho của tôi\".",
+            ),
+        ),
+        ReleaseNotes(
             32, "0.6.4",
             en = listOf(
                 "After giving an order to a driver, the app offers a message to the customer (the phone on the order) by WhatsApp or SMS. Edit it if needed; it asks once more before sending.",

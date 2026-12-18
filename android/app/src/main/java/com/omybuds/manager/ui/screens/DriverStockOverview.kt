@@ -138,7 +138,7 @@ fun DriversStockView(api: OmbApi, canEdit: Boolean, onOpenDriver: (Int) -> Unit)
                 val lines = h.lines.filter { (q.isBlank() || it.name.contains(q, ignoreCase = true)) && (!lowOnly || isLow(it)) }
                 if ((q.isBlank() && !lowOnly) || lines.isNotEmpty()) HolderCard(h, lines, lowOnly) { onOpenDriver(h.holderId) }
             }
-            if (canEdit) item { NightlyReportCard(api) }
+
             item { Spacer(Modifier.height(24.dp)) }
         }
     }

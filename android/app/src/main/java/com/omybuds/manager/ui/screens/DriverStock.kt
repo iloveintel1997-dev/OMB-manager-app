@@ -134,8 +134,14 @@ fun DriverDetailScreen(api: OmbApi, me: Me, driverId: Int, startTab: Int = 0, on
     val driver = (drivers.state as? Load.Ok)?.value?.find { it.id == driverId }
     Column(Modifier.fillMaxSize()) {
         driver?.let { DriverHeader(it) }
-        // Drivers no longer have stock in the app (one main stock, 2026-12-17): the driver page is their shift.
-        DriverShiftContent(api, driverId, canManage = me.can(Perm.DRIVERS_MANAGE), onOpenOrder = onOpenOrder)
+        TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface, contentColor = OmbGreen) {
+            Tab(tab == 0, onClick = { tab = 0 }, text = { Text(t("Inventory")) }, icon = { Icon(Icons.Filled.Inventory2, null) })
+            Tab(tab == 1, onClick = { tab = 1 }, text = { Text(t("Shift")) }, icon = { Icon(Icons.Filled.History, null) })
+        }
+        when (tab) {
+            0 -> DriverSheetView(api, driverId, canEdit = me.can(Perm.INVENTORY_APPROVE), canPair = me.can(Perm.DRIVERS_MANAGE), allDrivers = (drivers.state as? Load.Ok)?.value.orEmpty(), onPaired = { drivers.reload() })
+            else -> DriverShiftContent(api, driverId, canManage = me.can(Perm.DRIVERS_MANAGE), onOpenOrder = onOpenOrder)
+        }
     }
 }
 

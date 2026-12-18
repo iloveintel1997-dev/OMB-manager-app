@@ -5,6 +5,7 @@ import { ProductSyncService } from '../../src/synchronization/product-sync.servi
 import { SyncQueueService } from '../../src/synchronization/sync-queue.service';
 import { todayToronto } from '../../src/reports/daily-report';
 import { loadCatalog } from '../../src/inventory/driver-catalog';
+import { setDriverSheetsEnabled } from '../../src/inventory/driver-packs';
 
 /**
  * Paul, 2026-12-17: one main stock kept by the admin (drivers' sheets are out of the app); deliveries take from it;
@@ -17,6 +18,7 @@ describe('One main stock and the daily report (e2e)', () => {
   let poolId: number;
   const now = () => new Date().toISOString().slice(0, 19);
   beforeAll(async () => {
+    setDriverSheetsEnabled(false); // these cases are about the main stock alone
     h = await createHarness();
     await h.prisma.productCache.create({ data: { wcProductId: 2100, name: 'Day Vape', slug: 'day-vape', type: 'simple', status: 'publish', manageStock: false, stockStatus: 'instock', price: '40.00', categories: ['Vape pen'], dateModified: new Date('2026-12-01') } });
     vapeId = (await h.prisma.inventoryItem.create({ data: { wcProductId: 2100, wcVariationId: 0, label: 'Day Vape' } })).id;
@@ -30,7 +32,7 @@ describe('One main stock and the daily report (e2e)', () => {
     await h.http().post(`/inventory/items/${vapeId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'dr-cnt-000001').send({ amount: 10, unit: 'unit' }).expect(200);
     await h.http().post(`/inventory/items/${poolId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'dr-cnt-000002').send({ amount: 2, unit: 'oz' }).expect(200);
   });
-  afterAll(async () => h.close());
+  afterAll(async () => { setDriverSheetsEnabled(true); await h.close(); });
   const onHand = async (id: number) => (await h.prisma.inventoryItem.findUniqueOrThrow({ where: { id } })).onHand;
 
   it('a delivery takes from the main stock even when the driver had a sheet line', async () => {

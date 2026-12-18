@@ -1,10 +1,10 @@
 {
-  "versionCode": 32,
-  "versionName": "0.6.4",
-  "file": "omybuds-manager-32.apk",
-  "sha256": "5d7441bcc82f67264839389fd91033228c4a3348a4aa72916a71c00d292f0f30",
-  "size": 6162986,
-  "notes": "Customer message after assigning (WhatsApp/SMS, confirm before sending); daily report per driver; report first on the Dashboard.",
-  "notesVi": "Nh\u1eafn tin cho kh\u00e1ch sau khi giao t\u00e0i x\u1ebf (WhatsApp/SMS, x\u00e1c nh\u1eadn tr\u01b0\u1edbc khi g\u1eedi); b\u00e1o c\u00e1o ng\u00e0y theo t\u1eebng t\u00e0i x\u1ebf; b\u00e1o c\u00e1o n\u1eb1m \u0111\u1ea7u Dashboard.",
-  "publishedAt": "2026-12-18T01:28:41.918173+00:00"
+  "versionCode": 33,
+  "versionName": "0.6.5",
+  "file": "omybuds-manager-33.apk",
+  "sha256": "750635abc86f3395bd356b5ed50d06bd2d72c7add84e86a9b96eeb8a4d9a1666",
+  "size": 6277674,
+  "notes": "Drivers' stock is back: Google Sheets read every 30 min; deliveries come off the delivering driver's stock.",
+  "notesVi": "Kho t\u00e0i x\u1ebf quay l\u1ea1i: \u0111\u1ecdc Google Sheet t\u1eebng t\u00e0i x\u1ebf m\u1ed7i 30 ph\u00fat, \u0111\u01a1n giao xong tr\u1eeb v\u00e0o kho t\u00e0i x\u1ebf \u0111\u00e3 giao.",
+  "publishedAt": "2026-12-18T02:38:48.024828+00:00"
 }

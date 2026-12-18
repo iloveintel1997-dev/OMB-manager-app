@@ -95,8 +95,16 @@ private enum class StockAction { RECEIVE, COUNT, ALERT, ADD, REMOVE }
 
 @Composable
 fun InventoryScreen(api: OmbApi, me: Me, onMessageOrders: () -> Unit = {}, onOpenDriver: (Int) -> Unit = {}, onUpdateStock: () -> Unit = {}, onHelp: () -> Unit = {}) {
-    // One main stock kept by the admin (2026-12-17); deliveries take from it. Drivers' own stock is not in the app.
-    MainStock(api, me, onUpdateStock, onHelp)
+    // Drivers' stock is back (Paul, 2026-12-18): each driver's Google Sheet is read into the app and their deliveries
+    // come off it; lines not on their sheet come off the main stock.
+    var view by rememberSaveable { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        androidx.compose.material3.TabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.surface) {
+            androidx.compose.material3.Tab(view == 0, onClick = { view = 0 }, text = { Text(t("Drivers' stock"), fontWeight = FontWeight.SemiBold) })
+            androidx.compose.material3.Tab(view == 1, onClick = { view = 1 }, text = { Text(t("Main stock"), fontWeight = FontWeight.SemiBold) })
+        }
+        if (view == 0) DriversStockView(api, me.can(Perm.INVENTORY_APPROVE), onOpenDriver) else MainStock(api, me, onUpdateStock, onHelp)
+    }
 }
 
 @Composable

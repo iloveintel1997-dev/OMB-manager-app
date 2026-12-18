@@ -17,7 +17,7 @@ describe('Driver stock sheets and shifts (e2e)', () => {
   let poolId: number;
   const now = () => new Date().toISOString().slice(0, 19);
   beforeAll(async () => {
-    setDriverSheetsEnabled(true); // the old per-driver sheets (turned off in the app since 2026-12-17)
+    setDriverSheetsEnabled(true); // drivers' own sheets (off 2026-12-17, back on 2026-12-18)
     h = await createHarness();
     await h.prisma.productCache.create({ data: { wcProductId: 1100, name: 'Vape Pen', slug: 'vape-pen', type: 'simple', status: 'publish', manageStock: false, stockStatus: 'instock', price: '40.00', categories: ['Vape pen'], dateModified: new Date('2026-12-01') } });
     vapeId = (await h.prisma.inventoryItem.create({ data: { wcProductId: 1100, wcVariationId: 0, label: 'Vape Pen' } })).id;
@@ -32,7 +32,7 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     await h.http().post(`/inventory/items/${poolId}/count`).set(auth(h.tokens.admin)).set('Idempotency-Key', 'sh-cnt-000002').send({ amount: 10, unit: 'oz' }).expect(200);
   });
   afterAll(async () => {
-    setDriverSheetsEnabled(false);
+    setDriverSheetsEnabled(true);
     await h.close();
   });
 
@@ -337,5 +337,20 @@ describe('Driver stock sheets and shifts (e2e)', () => {
     expect((await h.http().get('/reports/driver-stock').set(auth(h.tokens.admin)).expect(200)).body).toMatchObject({ emailConfigured: false, to: 'omybuds999@gmail.com', time: '22:00' });
     await h.http().post('/reports/driver-stock/send').set(auth(h.tokens.driver)).expect(403);
     expect(torontoClock(new Date('2026-12-17T02:30:00Z'))).toEqual({ date: '2026-12-16', minutes: 21 * 60 + 30 });
+  });
+
+  it('a delivery made before the driver last changed their Google Sheet is already in it: nothing is taken again', async () => {
+    const before = cell(await sheet(), 1200, 1201)!.qty!;
+    const main = await onHand(poolId);
+    await signedWebhook(h, 'order.created', wooOrder({ id: 7601, payment: 'cod', created: now(), lines: [{ id: 76011, productId: 1200, variationId: 1201, qty: 1, subtotal: '75.00' }] })).expect(200);
+    await tick(h);
+    const job = await h.prisma.deliveryJob.findFirstOrThrow({ where: { order: { wcOrderId: 7601 } } });
+    await h.http().post(`/deliveries/${job.id}/assign`).set(auth(h.tokens.admin)).send({ driverId: h.driverIds.driver }).expect(200);
+    // The driver edits their sheet (the app reads it) after delivering.
+    await h.prisma.driver.update({ where: { id: h.driverIds.driver }, data: { sheetChangedAt: new Date(Date.now() + 60_000) } });
+    await deliver(job.id, 'gs');
+    expect(cell(await sheet(), 1200, 1201)!.qty).toBe(before);
+    expect(await onHand(poolId)).toBe(main);
+    await h.prisma.driver.update({ where: { id: h.driverIds.driver }, data: { sheetChangedAt: null } });
   });
 });

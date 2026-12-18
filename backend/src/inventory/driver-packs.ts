@@ -25,14 +25,14 @@ export async function holderOf(db: Db, driverId: number): Promise<number> {
 }
 
 /**
- * Drivers' own stock sheets. Turned off 2026-12-17 (Paul): the app keeps ONE main stock that the admin manages, and
- * every delivery takes from it. Drivers keep their own files outside the app. Old sheet movements stay in the database.
+ * Drivers' own stock sheets. Turned off 2026-12-17, back on 2026-12-18 (Paul): each driver's Google Sheet is read into
+ * the app and a delivered line on their sheet comes off it (not off the main stock).
  */
-let sheetsOn = false;
+let sheetsOn = true;
 export function driverSheetsEnabled(): boolean {
   return sheetsOn;
 }
-/** Tests of the old sheet behaviour turn it back on. */
+/** Tests of the one-main-stock behaviour turn it off. */
 export function setDriverSheetsEnabled(on: boolean): void {
   sheetsOn = on;
 }
@@ -124,6 +124,11 @@ export async function syncPackLine(
   const onSheet = holder != null && tracked.has(packKey(holder, a.wcProductId, a.wcVariationId));
   const posted = await postedForLine(tx, `${a.ref}:`);
   const holders = new Set<number>([...posted.keys(), ...(holder != null ? [holder] : [])]);
+  // The Google Sheet is the master (Paul, 2026-12-18): a delivery made before the driver's latest sheet change is
+  // already in that sheet (the driver took it off), so the app takes nothing for it, and what it took before that
+  // change was absorbed by the sheet's counts and stays as it is. Only deliveries after the change come off here.
+  const changedAt = holder != null && onSheet && a.packs > 0 ? (await tx.driver.findUnique({ where: { id: holder }, select: { sheetChangedAt: true } }))?.sheetChangedAt ?? null : null;
+  if (changedAt && a.at < changedAt) return onSheet;
   for (const h of holders) {
     const wanted = onSheet && h === holder ? -a.packs : 0;
     const have = posted.get(h) ?? 0;
