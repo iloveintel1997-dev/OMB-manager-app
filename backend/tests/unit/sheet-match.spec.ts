@@ -23,4 +23,19 @@ describe('driver sheet reading', () => {
     const { cells } = await readDriverSheet(Buffer.from(await wb.xlsx.writeBuffer()));
     expect(cells.map((c) => `${c.product}|${c.size}|${c.qty}`)).toEqual(['ASTRO PINK|1/4 oz|6', 'ASTRO PINK|1G|5', 'PHANTOM OG|1/2 oz|12', 'ELECTRIC LIGHTER|Qty|3']);
   });
+
+  it('a workbook with the stock tab and a "Copy of" it reads the stock tab only (Barrie, 2026-12-18)', async () => {
+    const wb = new ExcelJS.Workbook();
+    for (const name of ['Copy of LINH-SAM', 'LINH-SAM']) {
+      const ws = wb.addWorksheet(name);
+      ws.addRow(['PRODUCT', '1 oz', '1/2 oz', '1/4 oz']);
+      ws.addRow(['TANGILOPE', '', '', name.startsWith('Copy') ? 9 : 4]);
+    }
+    const hidden = wb.addWorksheet('Old', { state: 'hidden' });
+    hidden.addRow(['PRODUCT', '1 oz', '1/2 oz', '1/4 oz']);
+    hidden.addRow(['RUNTZ', 1, 1, 1]);
+    const { cells, sheets } = await readDriverSheet(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(sheets).toEqual(['LINH-SAM']);
+    expect(cells.map((c) => `${c.product}|${c.size}|${c.qty}`)).toEqual(['TANGILOPE|1/4 oz|4']);
+  });
 });

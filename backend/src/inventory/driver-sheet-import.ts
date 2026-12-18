@@ -38,6 +38,8 @@ export async function readDriverSheet(buf: Buffer): Promise<{ cells: SheetCell[]
   const cells: SheetCell[] = [];
   const sheets: string[] = [];
   for (const ws of wb.worksheets) {
+    // Hidden tabs are not the driver's stock.
+    if (ws.state && ws.state !== 'visible') continue;
     // Calculation / pay sheets have no size headers and give no cells.
     const grid: string[][] = [];
     ws.eachRow({ includeEmpty: true }, (row, r) => {
@@ -103,6 +105,13 @@ export async function readDriverSheet(buf: Buffer): Promise<{ cells: SheetCell[]
       }
     }
     if (found) sheets.push(ws.name);
+  }
+  // A workbook with several stock tabs (e.g. "LINH/SAM" and "Copy of LINH/SAM", Barrie 2026-12-18): read only the
+  // tabs that are not copies, so the same stock is never counted twice.
+  const copy = (n: string) => /^copy of\b|\(copy\)|\bcopy$|\bbackup\b|\bold\b/i.test(n.trim());
+  if (sheets.length > 1 && sheets.some((n) => !copy(n))) {
+    const keep = new Set(sheets.filter((n) => !copy(n)));
+    return { cells: cells.filter((c) => keep.has(c.sheet)), sheets: sheets.filter((n) => keep.has(n)) };
   }
   return { cells, sheets };
 }
