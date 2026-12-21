@@ -10,6 +10,19 @@ data class ReleaseNotes(val versionCode: Int, val versionName: String, val en: L
 object Changelog {
     val releases = listOf(
         ReleaseNotes(
+            35, "0.6.7",
+            en = listOf(
+                "Orders: \"Complete orders\" lists every open website and phone order, all ticked. Untick the ones not delivered yet and complete the rest in one tap.",
+                "Change item: tap ⇄ on ANY item, also a strain inside a deal. The deal price stays the same.",
+                "Phone orders: after saving with a driver, a ready WhatsApp message for the driver opens (you can edit it). Each phone order also has a \"Message the driver\" button.",
+            ),
+            vi = listOf(
+                "Đơn hàng: nút \"Hoàn tất đơn\" liệt kê mọi đơn website và đơn điện thoại đang mở, đã chọn sẵn hết. Bỏ chọn đơn chưa giao rồi hoàn tất phần còn lại một lần.",
+                "Đổi sản phẩm: bấm ⇄ trên BẤT KỲ món nào, kể cả strain trong deal. Giá deal giữ nguyên.",
+                "Đơn điện thoại: lưu đơn có driver xong sẽ mở sẵn tin nhắn WhatsApp cho driver (sửa được). Mỗi đơn điện thoại cũng có nút \"Nhắn driver\".",
+            ),
+        ),
+        ReleaseNotes(
             34, "0.6.6",
             en = listOf(
                 "Sync pressed by mistake? Each driver's stock now has \"Undo last sync\": it goes back to how it was before that read. Sync now only applies a sheet that really changed.",

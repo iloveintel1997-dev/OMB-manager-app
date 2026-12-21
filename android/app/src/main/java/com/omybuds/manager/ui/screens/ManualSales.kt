@@ -129,6 +129,7 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
     val scope = rememberCoroutineScope()
     val canEdit = me.can(Perm.INVENTORY_APPROVE)
     var delivering by remember { mutableStateOf<Int?>(null) }
+    val messenger = rememberDriverMessenger(api)
     fun deliver(sale: ManualSale) {
         delivering = sale.id
         scope.launch {
@@ -182,7 +183,10 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
                 message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp)) } }
                 if (data.items.isEmpty()) item { EmptyBox(if (submitted.isNotBlank()) t("No match") else t("No message orders yet")) }
                 items(data.items, key = { it.id }) { s ->
-                    ManualSaleCard(s, canEdit, (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.get(s.driverId), delivering = delivering == s.id, onDeliver = if (canEdit) ({ deliver(s) }) else null) { voiding = s }
+                    ManualSaleCard(
+                        s, canEdit, (driverNames.state as? com.omybuds.manager.ui.components.Load.Ok)?.value?.get(s.driverId), delivering = delivering == s.id,
+                        onDeliver = if (canEdit) ({ deliver(s) }) else null, onMessageDriver = if (canEdit) ({ messenger.showPhone(s.id, s.driverId) }) else null,
+                    ) { voiding = s }
                 }
                 item { Spacer(Modifier.height(88.dp)) }
             }
@@ -200,6 +204,8 @@ fun ManualSalesScreen(api: OmbApi, me: Me) {
         editing = false
         message = savedMessage(saved)
         loader.reload()
+        // A phone order given to a driver: the message for them opens right away, like after assigning a website order.
+        saved.driverId?.let { messenger.showPhone(saved.id, it) }
     }
     voiding?.let { s ->
         var reason by remember { mutableStateOf("") }
@@ -240,7 +246,7 @@ private fun SummaryFigure(label: String, value: String) {
 }
 
 @Composable
-internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, delivering: Boolean = false, onDeliver: (() -> Unit)? = null, onVoid: () -> Unit) {
+internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String? = null, delivering: Boolean = false, onDeliver: (() -> Unit)? = null, onMessageDriver: (() -> Unit)? = null, onVoid: () -> Unit) {
     val voided = s.status == "VOIDED"
     val waiting = s.status == "PENDING"
     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -279,6 +285,11 @@ internal fun ManualSaleCard(s: ManualSale, canEdit: Boolean, driverName: String?
                 Text(tf("Stock used: %s", l.stockUsed), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+            // The order written out for the driver, ready for WhatsApp (editable before sending), like website orders.
+            if (onMessageDriver != null && !voided && s.driverId != null) OutlinedButton(onClick = onMessageDriver, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.width(16.dp), tint = Color(0xFF25D366))
+                Text(" " + (driverName?.let { tf("Message %s (WhatsApp)", it) } ?: t("Message the driver")))
+            }
             if (waiting) {
                 Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFFFF3E0), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text(

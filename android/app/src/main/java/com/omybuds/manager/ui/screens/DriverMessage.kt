@@ -46,12 +46,15 @@ import com.omybuds.manager.ui.i18n.tf
 
 /** Which delivery to message the driver about, after it was assigned. */
 class DriverMessenger {
-    internal var target by mutableStateOf<Pair<Int, Int?>?>(null)
+    internal var target by mutableStateOf<MessageTarget?>(null)
     /** After the driver's message: the optional message to the customer who placed the order. */
     internal var customer by mutableStateOf<DriverMessage?>(null)
     /** Opens the message for delivery [jobId] (for [driverId], or the driver it is assigned to). */
-    fun show(jobId: Int, driverId: Int? = null) { target = jobId to driverId }
+    fun show(jobId: Int, driverId: Int? = null) { target = MessageTarget(jobId, driverId, phone = false) }
+    /** Same message for phone order [saleId] (Paul, 2026-12-21). */
+    fun showPhone(saleId: Int, driverId: Int? = null) { target = MessageTarget(saleId, driverId, phone = true) }
 }
+internal data class MessageTarget(val id: Int, val driverId: Int?, val phone: Boolean)
 
 /** An assignment waiting for the owner's "yes". */
 class AssignConfirm {
@@ -86,7 +89,7 @@ fun rememberAssignConfirm(): AssignConfirm {
 @Composable
 fun rememberDriverMessenger(api: OmbApi): DriverMessenger {
     val m = remember { DriverMessenger() }
-    m.target?.let { (job, driver) -> DriverMessageDialog(api, job, driver, onCustomer = { m.customer = it }) { m.target = null } }
+    m.target?.let { tg -> DriverMessageDialog(api, tg.id, tg.driverId, phoneOrder = tg.phone, onCustomer = { m.customer = it }) { m.target = null } }
     m.customer?.let { CustomerMessageDialog(it) { m.customer = null } }
     return m
 }
@@ -96,7 +99,7 @@ fun rememberDriverMessenger(api: OmbApi): DriverMessenger {
  * The owner can change the text, then send it by WhatsApp or SMS from their own phone.
  */
 @Composable
-fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onCustomer: (DriverMessage) -> Unit = {}, onClose: () -> Unit) {
+fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, phoneOrder: Boolean = false, onCustomer: (DriverMessage) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
     var loaded by remember { mutableStateOf<DriverMessage?>(null) }
     // Whichever way this closes (sent or "Not now"), offer the message to the customer next.
@@ -112,7 +115,7 @@ fun DriverMessageDialog(api: OmbApi, jobId: Int, driverId: Int?, onCustomer: (Dr
     var orderNumber by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(jobId, driverId) {
         try {
-            val m = api.driverMessage(jobId, driverId)
+            val m = if (phoneOrder) api.phoneDriverMessage(jobId, driverId) else api.driverMessage(jobId, driverId)
             loaded = m
             text = m.text; name = m.driver?.name; phone = m.driver?.phone; whatsapp = m.driver?.whatsapp
             customerNote = m.customerNote?.takeIf { it.isNotBlank() }; orderNumber = m.orderNumber

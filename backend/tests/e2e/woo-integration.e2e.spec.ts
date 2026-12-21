@@ -60,7 +60,11 @@ describe('WooCommerce REST integration (fake store)', () => {
             const template = { ...li[0] };
             for (const x of body.line_items as Record<string, unknown>[]) {
               if (x.id && x.quantity === 0) li.splice(li.findIndex((y) => y.id === x.id), 1);
-              else if (!x.id) li.push({ ...template, ...x, total_tax: '0.00', subtotal_tax: '0.00', taxes: [], id: 7000 + li.length, name: 'Strain A - 1/4 OZ', variation_id: x.variation_id ?? 0, meta_data: [], price: Number(x.total) / Number(x.quantity) });
+              else if (x.id && x.product_id) {
+                // WooCommerce puts the new product on the same line and keeps its price and other meta.
+                const y = li.find((z) => z.id === x.id)!;
+                Object.assign(y, { product_id: x.product_id, variation_id: x.variation_id ?? 0, quantity: x.quantity ?? y.quantity, name: 'Strain A - 1/4 OZ' });
+              } else if (!x.id) li.push({ ...template, ...x, total_tax: '0.00', subtotal_tax: '0.00', taxes: [], id: 7000 + li.length, name: 'Strain A - 1/4 OZ', variation_id: x.variation_id ?? 0, meta_data: [], price: Number(x.total) / Number(x.quantity) });
             }
           }
           o.date_modified_gmt = new Date(Date.UTC(2026, 11, 13, 12, 0, ++putCount)).toISOString().slice(0, 19);
@@ -213,9 +217,9 @@ describe('WooCommerce REST integration (fake store)', () => {
     const r = await h.http().post(`/orders/${o.id}/items/swap`).set(auth(h.tokens.admin)).send({ wcLineItemId: line.wcLineItemId, wcProductId: 501, wcVariationId: 601, quantity: 1 }).expect(200);
     expect(r.body.text).toMatch(/^Item changed: .* → Strain A - 1\/4 OZ × 1$/);
     const put = calls.filter((c) => c.method === 'PUT' && c.path === 'orders/2002').pop()!;
-    expect((put.body as { line_items: unknown }).line_items).toEqual([{ id: line.wcLineItemId, quantity: 0 }, { product_id: 501, variation_id: 601, quantity: 1, subtotal: line.subtotal.toFixed(2), total: line.total.toFixed(2) }]);
+    expect((put.body as { line_items: unknown }).line_items).toEqual([{ id: line.wcLineItemId, product_id: 501, variation_id: 601, quantity: 1, subtotal: line.subtotal.toFixed(2), total: line.total.toFixed(2) }]);
     const items = await h.prisma.orderItemCache.findMany({ where: { orderId: o.id } });
-    expect(items.some((i) => i.wcLineItemId === line.wcLineItemId)).toBe(false);
+    expect(items.find((i) => i.wcLineItemId === line.wcLineItemId)).toMatchObject({ wcProductId: 501, wcVariationId: 601 });
     expect(items.some((i) => i.wcProductId === 501 && i.wcVariationId === 601)).toBe(true);
     expect(calls.some((c) => c.method === 'POST' && c.path === 'orders/2002/notes' && String((c.body as { note?: string }).note).startsWith('Item changed:'))).toBe(true);
     // A variable product needs a size; the driver's role cannot do it.
@@ -235,6 +239,19 @@ describe('WooCommerce REST integration (fake store)', () => {
     expect(orders.get(2001)!.status).toBe('completed');
     expect(orders.get(2002)!.status).not.toBe('completed');
     expect((await h.http().get('/orders/attention').set(auth(h.tokens.admin)).expect(200)).body.deliveredNotCompleted).toBe(0);
+  });
+
+  it('completes the open orders the owner ticked, delivered in the app or not', async () => {
+    const o = await h.prisma.orderCache.findUniqueOrThrow({ where: { wcOrderId: 2001 } });
+    orders.get(2001)!.status = 'processing';
+    await h.prisma.orderCache.update({ where: { id: o.id }, data: { status: 'processing' } });
+    await h.prisma.deliveryJob.updateMany({ where: { orderId: o.id }, data: { status: 'ASSIGNED' } });
+    expect((await h.http().get('/orders/attention').set(auth(h.tokens.admin)).expect(200)).body.openOrders).toBeGreaterThanOrEqual(1);
+    const r = await h.http().post('/orders/complete-many').set(auth(h.tokens.admin)).send({ orderIds: [o.id, 999999] }).expect(200);
+    expect(r.body).toMatchObject({ completed: 1, failed: 0, skipped: 1, orders: [o.wcOrderNumber] });
+    expect(orders.get(2001)!.status).toBe('completed');
+    await h.http().post('/orders/complete-many').set(auth(h.tokens.admin)).send({ orderIds: [] }).expect(400);
+    await h.http().post('/orders/complete-many').set(auth(h.tokens.driver)).send({ orderIds: [o.id] }).expect(403);
   });
 
   it('shows order reviews as the website has them (approved there, +5 points); the app does not give points', async () => {

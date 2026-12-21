@@ -14,6 +14,7 @@ import { GRAM_SCALE, resolveTarget } from './stock-units';
 import { loadCostLookup } from '../financials/cost-resolver';
 import { idsByPhoneDigits, idsMatching } from '../common/search';
 import { loadBlockList, phoneKey } from '../customers/blocking';
+import { CUSTOMER_ASSIGNED_TEXT } from '../deliveries/deliveries.module';
 
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
 const lineSchema = z
@@ -223,6 +224,27 @@ export class ManualSalesController {
   }
 
   /**
+   * WhatsApp / SMS text for the driver of a phone order (Paul, 2026-12-21), laid out like the website orders' message;
+   * the owner can edit it before sending from their own phone. Also the customer's number for the "ETA" message.
+   */
+  @Get(':id/driver-message')
+  @RequirePermissions(P.INVENTORY_APPROVE)
+  async driverMessage(@Param('id', new ZodPipe(idParam)) id: number, @Query(new ZodPipe(z.object({ driverId: z.coerce.number().int().positive().optional() }))) q: { driverId?: number }) {
+    const s = await this.prisma.manualSale.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } });
+    if (!s) throw new NotFoundException('Unknown message order');
+    const driverId = q.driverId ?? s.driverId;
+    const driver = driverId ? await this.prisma.driver.findUnique({ where: { id: driverId }, select: { id: true, name: true, phone: true, whatsapp: true } }) : null;
+    return {
+      driver,
+      text: buildPhoneOrderMessage(s, driver?.name ?? null),
+      customerNote: s.note?.trim() || null,
+      orderNumber: `M${s.id}`,
+      customer: { name: s.customerName ?? null, phone: s.customerPhone?.trim() || null },
+      customerText: CUSTOMER_ASSIGNED_TEXT,
+    };
+  }
+
+  /**
    * The driver handed a waiting phone order to the customer: its stock comes off now (lines on the driver's sheet
    * leave the sheet, the rest the main stock) and the owners get a notification of what was taken.
    */
@@ -359,3 +381,28 @@ export class ManualSalesController {
   }
 }
 
+
+/** Same layout as the website orders' driver message: who, where, what, how they pay. */
+export function buildPhoneOrderMessage(
+  s: { id: number; customerName: string | null; customerPhone: string | null; address: string | null; note: string | null; total: Prisma.Decimal; paymentMethod: string | null; lines: { name: string; quantity: number; grams: Prisma.Decimal | null }[] },
+  driverName: string | null,
+): string {
+  const due = s.total.toFixed(2);
+  const method = (s.paymentMethod ?? '').toUpperCase();
+  const pay = method === 'CASH' ? `Collect $${due} cash` : method === 'EMT' ? `$${due} by e-Transfer (EMT): check it is received` : `$${due}`;
+  const address = s.address?.replace(/\s+/g, ' ').trim() ?? '';
+  return [
+    `${driverName ? `Hi ${driverName}, ` : ''}new delivery M${s.id} (phone order)`,
+    '',
+    `Customer: ${s.customerName ?? '-'}`,
+    ...(s.customerPhone ? [`Phone: ${s.customerPhone}`] : []),
+    `Address: ${address || '-'}`,
+    ...(address ? [`Map: https://maps.google.com/?q=${encodeURIComponent(address)}`] : []),
+    '',
+    'Items:',
+    ...s.lines.map((l) => `- ${l.grams ? `${l.grams.toString()} g` : `${l.quantity} x`} ${l.name.replace(/\s+/g, ' ').trim()}`),
+    '',
+    `Payment: ${pay}`,
+    ...(s.note?.trim() ? [`Note: ${s.note.trim()}`] : []),
+  ].join('\n');
+}

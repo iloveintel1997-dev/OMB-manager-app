@@ -708,7 +708,7 @@ data class StockBlock(
 @Serializable data class StockGrid(val sections: List<GridSection> = emptyList())
 @Serializable data class GridEntry(val wcProductId: Int, val column: String, val qty: Int)
 @Serializable data class GridRequest(val mode: String, val entries: List<GridEntry>, val apply: Boolean = false)
-@Serializable data class OrdersAttention(val waitingForDriver: Int = 0, val phoneWaiting: Int = 0, val total: Int = 0, val latestAt: String? = null, val deliveredNotCompleted: Int = 0)
+@Serializable data class OrdersAttention(val waitingForDriver: Int = 0, val phoneWaiting: Int = 0, val total: Int = 0, val latestAt: String? = null, val deliveredNotCompleted: Int = 0, val openOrders: Int = 0, val phoneOpen: Int = 0)
 @Serializable data class StockImportError(val row: Int, val text: String)
 @Serializable data class StockImportResult(val applied: Boolean = false, val lines: List<StockImportLine> = emptyList(), val errors: List<StockImportError> = emptyList())
 
@@ -716,4 +716,5 @@ data class StockBlock(
 @Serializable data class SheetUndoResult(val undone: Int = 0, val at: String? = null, val sheet: DriverSheet)
 @Serializable data class SwapItemRequest(val wcLineItemId: Int, val wcProductId: Int, val wcVariationId: Int, val quantity: Int)
 @Serializable data class SwapItemResult(val text: String = "")
-@Serializable data class CompleteAllResult(val completed: Int = 0, val failed: Int = 0, val orders: List<String> = emptyList(), val retrying: List<String> = emptyList())
+@Serializable data class CompleteAllResult(val completed: Int = 0, val failed: Int = 0, val orders: List<String> = emptyList(), val retrying: List<String> = emptyList(), val skipped: Int = 0)
+@Serializable data class CompleteManyRequest(val orderIds: List<Int>)

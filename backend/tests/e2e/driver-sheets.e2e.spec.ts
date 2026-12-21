@@ -111,6 +111,15 @@ describe('Driver stock sheets and shifts (e2e)', () => {
       lines: [{ wcProductId: 1200, wcVariationId: 1203, quantity: 1 }, { wcProductId: -papers.id, wcVariationId: -papers.id, quantity: 2, lineTotal: '6.00' }],
     }).expect(200)).body;
     expect(sale).toMatchObject({ status: 'PENDING', total: '266.00' });
+    // A WhatsApp text for the driver, laid out like the website orders' one (Paul, 2026-12-21).
+    const msg = (await h.http().get(`/manual-sales/${sale.id}/driver-message`).set(auth(h.tokens.admin)).expect(200)).body;
+    expect(msg.driver.id).toBe(h.driverIds.driver);
+    expect(msg.orderNumber).toBe(`M${sale.id}`);
+    expect(msg.text).toContain(`new delivery M${sale.id} (phone order)`);
+    expect(msg.text).toContain('Customer: Wait');
+    expect(msg.text).toContain('- 2 x Rolling Papers');
+    expect(msg.text).toContain('Payment: Collect $266.00 cash');
+    await h.http().get(`/manual-sales/${sale.id}/driver-message`).set(auth(h.tokens.driver)).expect(403);
     // Nothing taken yet: reserved for the order.
     const s1 = await sheet();
     expect(cell(s1, 1200, 1203)).toMatchObject({ qty: 4, forOrders: 1 });

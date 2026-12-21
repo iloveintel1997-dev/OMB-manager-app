@@ -133,6 +133,8 @@ interface OmbApi {
     @POST("inventory/grid") suspend fun saveStockGrid(@Header("Idempotency-Key") key: String, @Body body: GridRequest): StockImportResult
     @GET("orders/attention") suspend fun ordersAttention(): OrdersAttention
     @POST("orders/complete-delivered") suspend fun completeDelivered(): CompleteAllResult
+    @POST("orders/complete-many") suspend fun completeMany(@Body body: CompleteManyRequest): CompleteAllResult
+    @GET("manual-sales/{id}/driver-message") suspend fun phoneDriverMessage(@Path("id") id: Int, @Query("driverId") driverId: Int? = null): DriverMessage
     @POST("orders/{id}/items/swap") suspend fun swapOrderItem(@Path("id") id: Int, @Body body: SwapItemRequest): SwapItemResult
     @POST("inventory/template/import") suspend fun importStockTemplate(@Body body: StockImportRequest): StockImportResult
 

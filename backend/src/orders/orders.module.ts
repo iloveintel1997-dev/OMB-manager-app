@@ -136,7 +136,9 @@ export class OrdersController {
     if (!['processing', 'on-hold', 'pending'].includes(order.status) || order.deliveryJob?.status === 'DELIVERED') throw new BadRequestException('Only open orders that are not delivered yet can change their items');
     const line = order.items.find((l) => l.wcLineItemId === b.wcLineItemId);
     if (!line) throw new NotFoundException('This item is not on the order');
-    if (line.isBundleContainer || line.parentLineItemId) throw new BadRequestException('Items inside a bundle cannot be swapped here; change the order on the website');
+    // Any item can change, also a strain picked inside a deal (mix and match): Paul, 2026-12-21. Only the deal line
+    // itself (its price and box) stays as it is.
+    if (line.isBundleContainer) throw new BadRequestException('Change the items inside this deal, not the deal itself');
     const product = await this.prisma.productCache.findUnique({ where: { wcProductId: b.wcProductId }, include: { variations: { select: { wcVariationId: true, attributes: true } } } });
     if (!product) throw new BadRequestException('Unknown product');
     if (product.variations.length && !product.variations.some((v) => v.wcVariationId === b.wcVariationId)) throw new BadRequestException('Pick a size of this product');
@@ -146,12 +148,18 @@ export class OrdersController {
     const newName = product.name + (b.wcVariationId ? ` - ${option(product.variations.find((v) => v.wcVariationId === b.wcVariationId)?.attributes)}` : '');
     let updated;
     try {
+      // The same line item gets the new product (WooCommerce keeps its price and, inside a deal, its link to the deal),
+      // so the order total does not change.
       updated = await this.woo.updateOrderLines(order.wcOrderId, [
-        { id: line.wcLineItemId, quantity: 0 },
-        { product_id: b.wcProductId, ...(b.wcVariationId ? { variation_id: b.wcVariationId } : {}), quantity: b.quantity, subtotal: line.subtotal.toFixed(2), total: line.total.toFixed(2) },
+        { id: line.wcLineItemId, product_id: b.wcProductId, ...(b.wcVariationId ? { variation_id: b.wcVariationId } : {}), quantity: b.quantity, subtotal: line.subtotal.toFixed(2), total: line.total.toFixed(2) },
       ]);
     } catch (err) {
       throw new ServiceUnavailableException(`The website did not accept the change: ${(err as Error).message.slice(0, 160)}`);
+    }
+    const after = (updated as { line_items?: { id?: number; product_id?: number; variation_id?: number }[] }).line_items?.find((l) => l.id === line.wcLineItemId);
+    if (!after || after.product_id !== b.wcProductId || (after.variation_id ?? 0) !== b.wcVariationId) {
+      await this.orderSync.apply(normalizeOrder(updated));
+      throw new ServiceUnavailableException('The website did not change the item. Open the order on the website and check it.');
     }
     await this.orderSync.apply(normalizeOrder(updated));
     const text = `Item changed: ${line.name} × ${line.quantity} → ${newName} × ${b.quantity}`;
@@ -180,7 +188,9 @@ export class OrdersController {
     const phone = await this.prisma.manualSale.count({ where: { status: 'PENDING', driverId: null } });
     const latest = waiting.reduce<Date | null>((m, w) => (!m || w.order.dateCreated > m ? w.order.dateCreated : m), null);
     const delivered = await this.prisma.orderCache.count({ where: DELIVERED_OPEN });
-    return { waitingForDriver: waiting.length, phoneWaiting: phone, total: waiting.length + phone, latestAt: latest?.toISOString() ?? null, deliveredNotCompleted: delivered };
+    const open = await this.prisma.orderCache.count({ where: { status: { in: ['processing', 'on-hold'] } } });
+    const phoneOpen = await this.prisma.manualSale.count({ where: { status: 'PENDING' } });
+    return { waitingForDriver: waiting.length, phoneWaiting: phone, total: waiting.length + phone, latestAt: latest?.toISOString() ?? null, deliveredNotCompleted: delivered, openOrders: open, phoneOpen };
   }
 
   /**
@@ -191,12 +201,28 @@ export class OrdersController {
   @HttpCode(200)
   @RequirePermissions(P.ORDERS_UPDATE_STATUS)
   async completeDelivered(@CurrentUser() u: AuthUser) {
-    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to WooCommerce is not enabled yet');
     const orders = await this.prisma.orderCache.findMany({ where: DELIVERED_OPEN, select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true }, orderBy: { dateCreated: 'asc' }, take: 100 });
+    return this.completeOrders(u, orders);
+  }
+
+  /**
+   * "Complete orders" (Paul, 2026-12-21): the owner ticks open orders (all ticked by default) and completes them in one
+   * go, delivered by a driver in the app or not. Only open orders (processing / on-hold / pending) are touched.
+   */
+  @Post('complete-many')
+  @HttpCode(200)
+  @RequirePermissions(P.ORDERS_UPDATE_STATUS)
+  async completeMany(@CurrentUser() u: AuthUser, @Body(new ZodPipe(z.object({ orderIds: z.array(z.number().int().positive()).min(1).max(100) }))) b: { orderIds: number[] }) {
+    const orders = await this.prisma.orderCache.findMany({ where: { id: { in: b.orderIds }, status: { in: ['processing', 'on-hold', 'pending'] } }, select: { id: true, wcOrderId: true, wcOrderNumber: true, status: true }, orderBy: { dateCreated: 'asc' } });
+    return { ...(await this.completeOrders(u, orders)), skipped: b.orderIds.length - orders.length };
+  }
+
+  private async completeOrders(u: AuthUser, orders: { id: number; wcOrderId: number; wcOrderNumber: string; status: string }[]) {
+    if (!this.woo.writeEnabled) throw new ServiceUnavailableException('Writing to WooCommerce is not enabled yet');
     const done: string[] = [];
     const failed: string[] = [];
     for (const o of orders) {
-      const j = await this.queue.enqueueJob('PUSH_ORDER_STATUS', { wcOrderId: o.wcOrderId, status: 'completed', requestedBy: u.id }, { dedupeKey: `order-complete-all:${o.wcOrderId}`, createdBy: u.id, priority: 2 });
+      const j = await this.queue.enqueueJob('PUSH_ORDER_STATUS', { wcOrderId: o.wcOrderId, status: 'completed', requestedBy: u.id }, { dedupeKey: `order-complete-all:${o.wcOrderId}:${Date.now()}`, createdBy: u.id, priority: 2 });
       await this.audit.record({ actorUserId: u.id, action: 'order.status.request', entityType: 'order', entityId: o.wcOrderId, before: { status: o.status }, after: { status: 'completed', reason: 'Complete all', jobId: j.id } });
       const ok = await this.queue.runNow(j.id).catch(() => false);
       (ok ? done : failed).push(o.wcOrderNumber);
